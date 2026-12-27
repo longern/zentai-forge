@@ -718,7 +718,7 @@ main {
   justify-content: space-between;
   align-items: center;
 }
-.help button {
+.help header button {
   border-radius: 50%;
   background: #e8ebf1;
   width: 34px;

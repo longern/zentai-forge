@@ -4,6 +4,8 @@ import measurements from './landmarks.json' with { type: 'json' }
 export type V3 = [number, number, number]
 export type MeshData = {
   positions: Float32Array
+  /** Topological vertex ID shared by all duplicates at print boundaries. */
+  weld: Uint16Array
   normals: Float32Array
   uv: Float32Array
   index: Uint16Array
@@ -133,6 +135,15 @@ export async function createTemplate(buffer: ArrayBuffer) {
         normals[3 * i + c] = sums[j + c] / len
       }
     }
-    return { positions, normals, uv, index, guides, residual, backend: accelerated ? 'WebGPU' : 'CPU' }
+    return {
+      positions,
+      normals,
+      uv,
+      index,
+      weld: ids,
+      guides,
+      residual,
+      backend: accelerated ? 'WebGPU' : 'CPU',
+    }
   }
 }

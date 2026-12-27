@@ -1,7 +1,9 @@
+import Simulation from './components/Simulation'
 import { panels, PatternGuide, guideTexture } from './components/PatternGuide'
 import { render } from 'preact'
 import { useState, useEffect, useMemo, useRef } from 'preact/hooks'
 import {
+  Activity,
   CircleHelp,
   ChevronRight,
   Copy,
@@ -34,6 +36,7 @@ import {
   type Artwork,
 } from './engine/art'
 import './style.css'
+import './components/simulation.css'
 
 const steps = [
   { name: '量体建模', Icon: PersonStanding },
@@ -122,6 +125,11 @@ function Details({ close }: { close: () => void }) {
           这套 11 区 UV
           以参考图的中央连片和左右五对轮廓为基础。点「版型对照」可以查看各片对应的身体部位和候选缝边。后头、掌片、拇指、鞋底的分区为推测。导出文件为像素图稿，未校准实物比例、缝份或面料缩率，打样前须由版师复核。
         </p>
+        <h2>弹力实验</h2>
+        <p>
+          从顶部心电波形图标进入。按当前量体数据试算贴合、压强和拉伸，或对照原 UV
+          的缝边差异。实验用的弹性与阈值可自行修改，结果不能用于医疗或穿戴安全判断。
+        </p>
       </div>
     </div>
   )
@@ -140,6 +148,21 @@ function App({
   const [guide, setGuide] = useState(() =>
     new URLSearchParams(location.search).get('view') === 'pattern' ? 0 : -1,
   )
+  const [lab, setLab] = useState(() => new URLSearchParams(location.search).get('view') === 'simulation')
+  function toggleLab(v: boolean) {
+    setLab(v)
+    setSheet(false)
+    setGuide(-1)
+    setExpanded(false)
+    const url = new URL(location.href)
+    if (v) url.searchParams.set('view', 'simulation')
+    else {
+      url.searchParams.delete('view')
+      url.searchParams.delete('cut')
+      url.searchParams.delete('map')
+    }
+    history.replaceState(null, '', url)
+  }
   const reference = useMemo(() => (guide < 0 ? undefined : guideTexture(guide)), [guide])
   const [step, setStep] = useState(0),
     [more, setMore] = useState(false),
@@ -195,6 +218,7 @@ function App({
   function go(next: number) {
     if (busy || fitting) return
     setGuide(-1)
+    if (lab) toggleLab(false)
     setStep(next)
     setError('')
     setSheet(false)
@@ -248,12 +272,32 @@ function App({
         if (help) setHelp(false)
         else if (expanded) setExpanded(false)
         else if (guide >= 0) setGuide(-1)
+        else if (lab && !sheet) toggleLab(false)
         else setSheet(false)
       }
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [help, expanded, guide])
+  }, [help, expanded, guide, lab, sheet])
+  const grip = (
+    <button
+      class="grip"
+      aria-label={sheet ? '收起面板' : '展开面板'}
+      onPointerDown={(e) => {
+        swipe.current = e.clientY
+        e.currentTarget.setPointerCapture(e.pointerId)
+      }}
+      onPointerUp={(e) => {
+        const dy = e.clientY - swipe.current
+        if (Math.abs(dy) > 15) setSheet(dy < 0)
+      }}
+      onClick={(e) => {
+        if (Math.abs(e.clientY - swipe.current) < 15 || !e.detail) setSheet(!sheet)
+      }}
+    >
+      <i />
+    </button>
+  )
   const display = reference ?? (step === 0 ? undefined : art)
   const render3D = guide >= 0 || step !== 2 || !art
   return (
@@ -263,7 +307,7 @@ function App({
           'app ' +
           (expanded ? 'expanded ' : '') +
           (sheet ? 'pulled ' : '') +
-          (guide >= 0 ? 'show-guide' : '')
+          (guide >= 0 ? 'show-guide' : lab ? 'show-guide sim-open' : '')
         }
       >
         <header class="navbar">
@@ -277,7 +321,7 @@ function App({
                 key={name}
                 disabled={busy || fitting}
                 onClick={() => go(i)}
-                aria-current={guide < 0 && step === i ? 'page' : undefined}
+                aria-current={!lab && guide < 0 && step === i ? 'page' : undefined}
               >
                 <Icon size={18} />
                 {name}
@@ -287,10 +331,22 @@ function App({
           <div class="nav-tools">
             <button
               class="support"
+              title="弹力实验"
+              aria-label="弹力实验"
+              aria-pressed={lab}
+              disabled={busy || fitting}
+              onClick={() => toggleLab(!lab)}
+            >
+              <Activity size={21} />
+              <span>弹力实验</span>
+            </button>
+            <button
+              class="support"
               aria-label="版型对照"
               aria-pressed={guide >= 0}
               disabled={busy || fitting}
               onClick={() => {
+                if (lab) toggleLab(false)
                 setGuide(guide >= 0 ? -1 : 0)
                 setSheet(false)
               }}
@@ -305,259 +361,271 @@ function App({
           </div>
         </header>
         <main>
-          {render3D ? (
-            <StudioView
-              m={m}
+          {lab ? (
+            <Simulation
+              grip={grip}
               mesh={mesh}
-              art={display}
-              guideYaw={panels[guide]?.yaw}
-              unit={unit}
-              focus={focus}
-              onPick={pick}
+              m={m}
               expanded={expanded}
               expand={() => setExpanded(!expanded)}
+              close={() => toggleLab(false)}
             />
           ) : (
-            <Layout art={art} lines={lines} expanded={expanded} expand={() => setExpanded(!expanded)} />
-          )}
-          <aside class="panel">
-            <button
-              class="grip"
-              aria-label={sheet ? '收起面板' : '展开面板'}
-              onPointerDown={(e) => {
-                swipe.current = e.clientY
-                e.currentTarget.setPointerCapture(e.pointerId)
-              }}
-              onPointerUp={(e) => {
-                const dy = e.clientY - swipe.current
-                if (Math.abs(dy) > 15) setSheet(dy < 0)
-              }}
-              onClick={(e) => {
-                if (Math.abs(e.clientY - swipe.current) < 15 || !e.detail) setSheet(!sheet)
-              }}
-            >
-              <i />
-            </button>
-            <div key={guide >= 0 ? -1 : step} class="panel-inner">
-              {guide >= 0 ? (
-                <PatternGuide
-                  index={guide}
-                  choose={setGuide}
-                  close={() => {
-                    setSheet(false)
-                    setGuide(-1)
-                  }}
-                />
-              ) : step === 0 ? (
-                <Inspector
+            <>
+              {render3D ? (
+                <StudioView
                   m={m}
-                  change={change}
+                  mesh={mesh}
+                  art={display}
+                  guideYaw={panels[guide]?.yaw}
                   unit={unit}
-                  setUnit={setUnit}
                   focus={focus}
-                  pick={setFocus}
-                  download={() => task(() => exportModel(mesh))}
-                  more={more}
-                  setMore={(v) => {
-                    setMore(v)
-                    setSheet(v)
-                  }}
-                  busy={busy}
-                  fitting={fitting}
+                  onPick={pick}
+                  expanded={expanded}
+                  expand={() => setExpanded(!expanded)}
                 />
-              ) : step === 1 ? (
-                <>
-                  <header class="panel-title">
-                    <h1>导入设计</h1>
-                  </header>
-                  <div class="panel-scroll import">
-                    <button
-                      class={'drop ' + (drag ? 'over' : '')}
-                      disabled={busy}
-                      onClick={openInput}
-                      onDragOver={(e) => {
-                        e.preventDefault()
-                        setDrag(true)
-                      }}
-                      onDragLeave={() => setDrag(false)}
-                      onDrop={(e) => {
-                        e.preventDefault()
-                        setDrag(false)
-                        load(e.dataTransfer?.files[0])
-                      }}
-                    >
-                      {busy ? (
-                        <>
-                          <span class="loader" />
-                          <b>正在检查模型…</b>
-                        </>
-                      ) : art ? (
-                        <>
-                          <FileBox />
-                          <b>{art.name}</b>
-                          <span>
-                            {art.canvas.width} × {art.canvas.height} px　·　轻点替换
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <Upload />
-                          <b>选择或拖入设计文件</b>
-                          <span>GLB 或 3:4 的 PNG、JPG、WebP 贴图</span>
-                        </>
-                      )}
-                    </button>
-                    {art?.blank && <p class="hint">当前贴图是纯色。请确认 AI 工具是否已经写入设计。</p>}
-                    {error && (
-                      <p role="alert" class="error">
-                        {error}
-                      </p>
-                    )}
-                    <h2>交给自己的 AI 工具</h2>
-                    <p>把标准 GLB 和设计图一起交给支持保留 UV 的纹理工具。要求它只更改基础色贴图。</p>
-                    <button
-                      class="row-btn"
-                      onClick={async () => {
-                        try {
-                          await navigator.clipboard.writeText(hints)
-                          toast('已复制设计提示词')
-                        } catch {
-                          setPrompt(!showPrompt)
-                        }
-                      }}
-                    >
-                      <Copy />
-                      复制设计提示词
-                      <ChevronRight />
-                    </button>
-                    {showPrompt && (
-                      <textarea readOnly onFocus={(e) => e.currentTarget.select()} value={hints} />
-                    )}
-                    <button
-                      class="row-btn"
-                      disabled={busy}
-                      onClick={() => task(() => exportGuide(mesh))}
-                    >
-                      <ScanLine />
-                      下载 UV 模板
-                      <Download />
-                    </button>
-                    {art && (
-                      <button
-                        class="row-btn"
-                        disabled={busy}
-                        onClick={() => task(() => exportModel(mesh, art))}
-                      >
-                        <Box />
-                        下载设计 GLB
-                        <Download />
-                      </button>
-                    )}
-                  </div>
-                  <footer class="actions">
-                    <button class="primary" disabled={busy} onClick={() => (art ? go(2) : openInput())}>
-                      {art ? (
-                        <>
-                          <Layers />
-                          展开版图
-                        </>
-                      ) : (
-                        <>
-                          <Upload />
-                          导入设计
-                        </>
-                      )}
-                    </button>
-                    <button
-                      class="reset"
-                      disabled={busy}
-                      onClick={() => (art ? (setArt(undefined), setError('')) : showExample())}
-                    >
-                      {art ? '移除设计' : '试用示例设计'}
-                    </button>
-                  </footer>
-                </>
-              ) : !art ? (
-                <>
-                  <header class="panel-title">
-                    <h1>展开版图</h1>
-                  </header>
-                  <div class="empty">
-                    <Layers />
-                    <h2>先导入一份设计</h2>
-                    <p>使用自己的文件，或通过示例查看 11 个印花分区。</p>
-                  </div>
-                  <footer class="actions">
-                    <button class="primary" onClick={() => go(1)}>
-                      前往导入设计
-                      <ArrowRight />
-                    </button>
-                    <button class="reset" onClick={showExample}>
-                      试用示例设计
-                    </button>
-                  </footer>
-                </>
               ) : (
-                <>
-                  <header class="panel-title">
-                    <h1>展开版图</h1>
-                  </header>
-                  <div class="panel-scroll import">
-                    <div class="file">
-                      <FileImage />
-                      <div>
-                        <b>{art.name}</b>
-                        <small>
-                          {art.canvas.width} × {art.canvas.height} px · 11 个分区
-                        </small>
-                      </div>
-                    </div>
-                    <button
-                      class="row-btn toggle"
-                      role="switch"
-                      aria-checked={lines}
-                      onClick={() => setLines(!lines)}
-                    >
-                      显示参考轮廓
-                      <i />
-                    </button>
-                    <h2>导出格式</h2>
-                    {formats.map((f) => (
-                      <button
-                        class="row-btn format"
-                        key={f.id}
-                        aria-pressed={format === f.id}
-                        onClick={() => setFormat(f.id)}
-                      >
-                        <b>{f.name}</b>
-                        <span>{f.desc}</span>
-                        {format === f.id && <Check />}
-                      </button>
-                    ))}
-                    <p>这是按 UV 展开的印花图稿，未标定实物比例和缝份。请先由版师确认裁片与拼接方向。</p>
-                    {error && (
-                      <p role="alert" class="error">
-                        {error}
-                      </p>
-                    )}
-                  </div>
-                  <footer class="actions">
-                    <button
-                      class="primary"
-                      disabled={busy}
-                      onClick={() => task(() => exportLayout(art, format))}
-                    >
-                      <Download />
-                      {busy ? '正在导出…' : '导出 ' + format.toUpperCase()}
-                    </button>
-                    <button class="reset" disabled={busy} onClick={() => go(1)}>
-                      返回 3D 预览
-                    </button>
-                  </footer>
-                </>
+                <Layout
+                  art={art}
+                  lines={lines}
+                  expanded={expanded}
+                  expand={() => setExpanded(!expanded)}
+                />
               )}
-            </div>
-          </aside>
+              <aside class="panel">
+                {grip}
+                <div key={guide >= 0 ? -1 : step} class="panel-inner">
+                  {guide >= 0 ? (
+                    <PatternGuide
+                      index={guide}
+                      choose={setGuide}
+                      close={() => {
+                        setSheet(false)
+                        setGuide(-1)
+                      }}
+                    />
+                  ) : step === 0 ? (
+                    <Inspector
+                      m={m}
+                      change={change}
+                      unit={unit}
+                      setUnit={setUnit}
+                      focus={focus}
+                      pick={setFocus}
+                      download={() => task(() => exportModel(mesh))}
+                      more={more}
+                      setMore={(v) => {
+                        setMore(v)
+                        setSheet(v)
+                      }}
+                      busy={busy}
+                      fitting={fitting}
+                    />
+                  ) : step === 1 ? (
+                    <>
+                      <header class="panel-title">
+                        <h1>导入设计</h1>
+                      </header>
+                      <div class="panel-scroll import">
+                        <button
+                          class={'drop ' + (drag ? 'over' : '')}
+                          disabled={busy}
+                          onClick={openInput}
+                          onDragOver={(e) => {
+                            e.preventDefault()
+                            setDrag(true)
+                          }}
+                          onDragLeave={() => setDrag(false)}
+                          onDrop={(e) => {
+                            e.preventDefault()
+                            setDrag(false)
+                            load(e.dataTransfer?.files[0])
+                          }}
+                        >
+                          {busy ? (
+                            <>
+                              <span class="loader" />
+                              <b>正在检查模型…</b>
+                            </>
+                          ) : art ? (
+                            <>
+                              <FileBox />
+                              <b>{art.name}</b>
+                              <span>
+                                {art.canvas.width} × {art.canvas.height} px　·　轻点替换
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <Upload />
+                              <b>选择或拖入设计文件</b>
+                              <span>GLB 或 3:4 的 PNG、JPG、WebP 贴图</span>
+                            </>
+                          )}
+                        </button>
+                        {art?.blank && (
+                          <p class="hint">当前贴图是纯色。请确认 AI 工具是否已经写入设计。</p>
+                        )}
+                        {error && (
+                          <p role="alert" class="error">
+                            {error}
+                          </p>
+                        )}
+                        <h2>交给自己的 AI 工具</h2>
+                        <p>
+                          把标准 GLB 和设计图一起交给支持保留 UV 的纹理工具。要求它只更改基础色贴图。
+                        </p>
+                        <button
+                          class="row-btn"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(hints)
+                              toast('已复制设计提示词')
+                            } catch {
+                              setPrompt(!showPrompt)
+                            }
+                          }}
+                        >
+                          <Copy />
+                          复制设计提示词
+                          <ChevronRight />
+                        </button>
+                        {showPrompt && (
+                          <textarea readOnly onFocus={(e) => e.currentTarget.select()} value={hints} />
+                        )}
+                        <button
+                          class="row-btn"
+                          disabled={busy}
+                          onClick={() => task(() => exportGuide(mesh))}
+                        >
+                          <ScanLine />
+                          下载 UV 模板
+                          <Download />
+                        </button>
+                        {art && (
+                          <button
+                            class="row-btn"
+                            disabled={busy}
+                            onClick={() => task(() => exportModel(mesh, art))}
+                          >
+                            <Box />
+                            下载设计 GLB
+                            <Download />
+                          </button>
+                        )}
+                      </div>
+                      <footer class="actions">
+                        <button
+                          class="primary"
+                          disabled={busy}
+                          onClick={() => (art ? go(2) : openInput())}
+                        >
+                          {art ? (
+                            <>
+                              <Layers />
+                              展开版图
+                            </>
+                          ) : (
+                            <>
+                              <Upload />
+                              导入设计
+                            </>
+                          )}
+                        </button>
+                        <button
+                          class="reset"
+                          disabled={busy}
+                          onClick={() => (art ? (setArt(undefined), setError('')) : showExample())}
+                        >
+                          {art ? '移除设计' : '试用示例设计'}
+                        </button>
+                      </footer>
+                    </>
+                  ) : !art ? (
+                    <>
+                      <header class="panel-title">
+                        <h1>展开版图</h1>
+                      </header>
+                      <div class="empty">
+                        <Layers />
+                        <h2>先导入一份设计</h2>
+                        <p>使用自己的文件，或通过示例查看 11 个印花分区。</p>
+                      </div>
+                      <footer class="actions">
+                        <button class="primary" onClick={() => go(1)}>
+                          前往导入设计
+                          <ArrowRight />
+                        </button>
+                        <button class="reset" onClick={showExample}>
+                          试用示例设计
+                        </button>
+                      </footer>
+                    </>
+                  ) : (
+                    <>
+                      <header class="panel-title">
+                        <h1>展开版图</h1>
+                      </header>
+                      <div class="panel-scroll import">
+                        <div class="file">
+                          <FileImage />
+                          <div>
+                            <b>{art.name}</b>
+                            <small>
+                              {art.canvas.width} × {art.canvas.height} px · 11 个分区
+                            </small>
+                          </div>
+                        </div>
+                        <button
+                          class="row-btn toggle"
+                          role="switch"
+                          aria-checked={lines}
+                          onClick={() => setLines(!lines)}
+                        >
+                          显示参考轮廓
+                          <i />
+                        </button>
+                        <h2>导出格式</h2>
+                        {formats.map((f) => (
+                          <button
+                            class="row-btn format"
+                            key={f.id}
+                            aria-pressed={format === f.id}
+                            onClick={() => setFormat(f.id)}
+                          >
+                            <b>{f.name}</b>
+                            <span>{f.desc}</span>
+                            {format === f.id && <Check />}
+                          </button>
+                        ))}
+                        <p>
+                          这是按 UV 展开的印花图稿，未标定实物比例和缝份。请先由版师确认裁片与拼接方向。
+                        </p>
+                        {error && (
+                          <p role="alert" class="error">
+                            {error}
+                          </p>
+                        )}
+                      </div>
+                      <footer class="actions">
+                        <button
+                          class="primary"
+                          disabled={busy}
+                          onClick={() => task(() => exportLayout(art, format))}
+                        >
+                          <Download />
+                          {busy ? '正在导出…' : '导出 ' + format.toUpperCase()}
+                        </button>
+                        <button class="reset" disabled={busy} onClick={() => go(1)}>
+                          返回 3D 预览
+                        </button>
+                      </footer>
+                    </>
+                  )}
+                </div>
+              </aside>
+            </>
+          )}
         </main>
         <input
           hidden

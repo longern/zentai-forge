@@ -1,3 +1,5 @@
+import type { Field } from '../simulation/field'
+import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import {
   Box,
@@ -24,6 +26,10 @@ interface Props {
   focus?: Key
   onPick: (k: Key) => void
   guideYaw?: number
+  simulation?: boolean
+  field?: Field
+  legend?: ComponentChildren
+  children?: ComponentChildren
   expanded: boolean
   expand: () => void
 }
@@ -44,6 +50,10 @@ export default function StudioView({
   expanded,
   expand,
   guideYaw,
+  simulation,
+  field,
+  legend,
+  children,
 }: Props) {
   const main = useRef<HTMLDivElement>(null),
     canvas = useRef<HTMLCanvasElement>(null)
@@ -139,8 +149,9 @@ export default function StudioView({
     }
   }, [])
   useEffect(() => {
-    stage.current?.setGeometry(mesh, m.height)
-  }, [mesh])
+    stage.current?.setGeometry(mesh, m.height, field)
+    setSample('')
+  }, [mesh, field])
   useEffect(() => {
     stage.current?.setMaterial(color, art)
   }, [color, art])
@@ -165,11 +176,26 @@ export default function StudioView({
     setView(i)
     stage.current?.animate(views[i][1])
   }
+  const [sample, setSample] = useState('')
+  const touch = useRef<[number, number] | null>(null)
   function end(e: PointerEvent) {
+    if (
+      field &&
+      touch.current &&
+      e.type === 'pointerup' &&
+      Math.hypot(e.clientX - touch.current[0], e.clientY - touch.current[1]) < 5
+    ) {
+      const box = canvas.current!.getBoundingClientRect()
+      const face = stage.current?.pick(e.clientX - box.left, e.clientY - box.top)
+      setSample(face == null ? '' : field.sample(face))
+    }
+    touch.current = null
     gesture.current.delete(e.pointerId)
     stage.current?.refresh()
   }
   function begin(e: PointerEvent) {
+    touch.current = gesture.current.size === 0 ? [e.clientX, e.clientY] : null
+    setSample('')
     canvas.current!.setPointerCapture(e.pointerId)
     stage.current?.stop()
     setView(0)
@@ -224,6 +250,7 @@ export default function StudioView({
           </>
         )}
       </div>
+      {children}
       <div ref={main} class="viewport">
         <div class="floor">
           <div />
@@ -249,7 +276,12 @@ export default function StudioView({
         {failed && (
           <div class="webglError">无法启动 3D 预览，请启用 WebGPU 或 WebGL 2。仍可下载模型。</div>
         )}
-        {!failed && !art && labels && (
+        {sample && (
+          <button class="sample-readout glass" onClick={() => setSample('')}>
+            {sample}
+          </button>
+        )}
+        {!simulation && !failed && !art && labels && (
           <div class="markers">
             <svg width="100%" height="100%" aria-hidden="true">
               {marked.map((k) => (
@@ -280,7 +312,8 @@ export default function StudioView({
         )}
       </div>
       <div class="bottom-tools">
-        {!art && (
+        {legend}
+        {!simulation && !art && (
           <div class="glass palette">
             {finishes.map((f, i) => (
               <button
@@ -296,7 +329,7 @@ export default function StudioView({
           </div>
         )}
         <div class="glass modes">
-          {!art && (
+          {!simulation && !art && (
             <button
               aria-label="尺寸标注"
               title="尺寸标注"

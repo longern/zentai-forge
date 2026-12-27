@@ -1,3 +1,4 @@
+import type { Field } from '../simulation/field'
 import { device } from './gpu'
 import {
   BufferAttribute,
@@ -8,6 +9,11 @@ import {
   OrthographicCamera,
   Scene,
   MeshStandardMaterial,
+  MeshBasicMaterial,
+  LineSegments,
+  LineBasicMaterial,
+  Raycaster,
+  Vector2,
   Vector3,
   WebGPURenderer,
   SRGBColorSpace,
@@ -32,7 +38,12 @@ export class Studio {
   private scene = new Scene()
   private surface = new MeshStandardMaterial({ side: DoubleSide, metalness: 0.05, roughness: 0.52 })
   private grid = new BufferGeometry()
-  private model = new Mesh(this.grid, this.surface)
+  private thermal = new MeshBasicMaterial({ side: DoubleSide, vertexColors: true })
+  private model = new Mesh<BufferGeometry, MeshStandardMaterial | MeshBasicMaterial>(
+    this.grid,
+    this.surface,
+  )
+  private stitches?: LineSegments<BufferGeometry, LineBasicMaterial>
 
   private height = 1.75
   private design?: Artwork
@@ -83,14 +94,43 @@ export class Studio {
     this.renderer.setSize(this.w, this.h, false)
     this.refresh()
   }
-  setGeometry(data: MeshData, height: number) {
+  private clearStitches() {
+    if (!this.stitches) return
+    this.model.remove(this.stitches)
+    this.stitches.geometry.dispose()
+    this.stitches.material.dispose()
+    this.stitches = undefined
+  }
+  pick(x: number, y: number) {
+    const ray = new Raycaster()
+    ray.setFromCamera(new Vector2((2 * x) / this.w - 1, 1 - (2 * y) / this.h), this.camera)
+    return ray.intersectObject(this.model, false)[0]?.faceIndex
+  }
+  setGeometry(data: MeshData, height: number, field?: Field) {
     this.height = height / 100
     this.grid.dispose()
     this.grid = new BufferGeometry()
-    this.grid.setAttribute('position', new BufferAttribute(data.positions.slice(), 3))
-    this.grid.setAttribute('normal', new BufferAttribute(data.normals.slice(), 3))
-    this.grid.setAttribute('uv', new BufferAttribute(data.uv, 2))
-    this.grid.setIndex(new BufferAttribute(data.index, 1))
+    this.clearStitches()
+    this.model.material = field ? this.thermal : this.surface
+    if (field) {
+      this.grid.setAttribute('position', new BufferAttribute(field.positions.slice(), 3))
+      this.grid.setAttribute('color', new BufferAttribute(field.colors, 3))
+      if (field.lines) {
+        const edges = new BufferGeometry()
+        edges.setAttribute('position', new BufferAttribute(field.lines.slice(), 3))
+        edges.translate(0, -this.height * 0.5, 0)
+        this.stitches = new LineSegments(
+          edges,
+          new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.89 }),
+        )
+        this.model.add(this.stitches)
+      }
+    } else {
+      this.grid.setAttribute('position', new BufferAttribute(data.positions.slice(), 3))
+      this.grid.setAttribute('normal', new BufferAttribute(data.normals.slice(), 3))
+      this.grid.setAttribute('uv', new BufferAttribute(data.uv, 2))
+      this.grid.setIndex(new BufferAttribute(data.index, 1))
+    }
     this.grid.translate(0, -this.height * 0.5, 0)
     this.model.geometry = this.grid
     this.refresh()
@@ -181,6 +221,8 @@ export class Studio {
     this.disposed = true
     this.surface.map?.dispose()
     this.surface.dispose()
+    this.clearStitches()
+    this.thermal.dispose()
     if (this.active) this.renderer.dispose()
   }
 }
