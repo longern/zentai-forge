@@ -1,0 +1,228 @@
+import type { Field } from '../simulation/field'
+import { device } from './gpu'
+import {
+  BufferAttribute,
+  BufferGeometry,
+  CanvasTexture,
+  DoubleSide,
+  Mesh,
+  OrthographicCamera,
+  Scene,
+  MeshStandardMaterial,
+  MeshBasicMaterial,
+  LineSegments,
+  LineBasicMaterial,
+  Raycaster,
+  Vector2,
+  Vector3,
+  WebGPURenderer,
+  SRGBColorSpace,
+  HemisphereLight,
+  DirectionalLight,
+} from 'three/webgpu'
+import type { MeshData } from './mesh.ts'
+import { type Artwork } from './art.ts'
+export const finishes = [
+  { name: '深海蓝', color: '#205ccd' },
+  { name: '石墨黑', color: '#373b44' },
+  { name: '珍珠白', color: '#eff0f5' },
+  { name: '雾紫', color: '#a196ea' },
+]
+export const initialYaw = -0.24
+export type CameraState = { yaw: number; pitch: number; zoom: number; spin: boolean }
+export class Studio {
+  private renderer: WebGPURenderer
+  private active = false
+  private disposed = false
+  private camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 20)
+  private scene = new Scene()
+  private surface = new MeshStandardMaterial({ side: DoubleSide, metalness: 0.05, roughness: 0.52 })
+  private grid = new BufferGeometry()
+  private thermal = new MeshBasicMaterial({ side: DoubleSide, vertexColors: true })
+  private model = new Mesh<BufferGeometry, MeshStandardMaterial | MeshBasicMaterial>(
+    this.grid,
+    this.surface,
+  )
+  private stitches?: LineSegments<BufferGeometry, LineBasicMaterial>
+
+  private height = 1.75
+  private design?: Artwork
+  private frame = 0
+  private w = 1
+  private h = 1
+  private started = 0
+  private span = 1
+  private originY = 0
+  private request = 0
+  onChange?: () => void
+  state: CameraState = { yaw: initialYaw, pitch: 0.045, zoom: 1, spin: false }
+  constructor(el: HTMLCanvasElement, fail: () => void) {
+    this.renderer = new WebGPURenderer({ canvas: el, device, alpha: true, antialias: true })
+    this.renderer.setPixelRatio(Math.min(2.25, window.devicePixelRatio || 1))
+    this.scene.add(this.model, new HemisphereLight(0xf8faff, 0xc1d1ee, 1.02))
+    for (const [x, y, z, power, color] of [
+      [-4, 6, 4, 2.05, 0xffffff],
+      [4, 2, 1, 1, 0xe2ebff],
+      [3, 3, -4, 3.45, 0xdfeeff],
+      [-4, 2, -3, 2.7, 0xffffff],
+      [0, -2, 3, 0.26, 0xcfe0ff],
+    ]) {
+      const light = new DirectionalLight(color, power)
+      light.position.set(x, y, z)
+      this.scene.add(light)
+    }
+    this.renderer.onDeviceLost = () => {
+      if (!this.disposed) fail()
+    }
+    this.renderer
+      .init()
+      .then(() => {
+        if (this.disposed) {
+          this.renderer.dispose()
+          return
+        }
+        this.active = true
+        el.dataset.renderer = 'isWebGPUBackend' in this.renderer.backend ? 'WebGPU' : 'WebGL2'
+        this.refresh()
+      })
+      .catch(fail)
+    this.camera.position.z = 4
+  }
+  setSize(w: number, h: number) {
+    this.w = Math.max(w, 2)
+    this.h = Math.max(h, 2)
+    this.renderer.setSize(this.w, this.h, false)
+    this.refresh()
+  }
+  private clearStitches() {
+    if (!this.stitches) return
+    this.model.remove(this.stitches)
+    this.stitches.geometry.dispose()
+    this.stitches.material.dispose()
+    this.stitches = undefined
+  }
+  pick(x: number, y: number) {
+    const ray = new Raycaster()
+    ray.setFromCamera(new Vector2((2 * x) / this.w - 1, 1 - (2 * y) / this.h), this.camera)
+    return ray.intersectObject(this.model, false)[0]?.faceIndex
+  }
+  setGeometry(data: MeshData, height: number, field?: Field) {
+    this.height = height / 100
+    this.grid.dispose()
+    this.grid = new BufferGeometry()
+    this.clearStitches()
+    this.model.material = field ? this.thermal : this.surface
+    if (field) {
+      this.grid.setAttribute('position', new BufferAttribute(field.positions.slice(), 3))
+      this.grid.setAttribute('color', new BufferAttribute(field.colors, 3))
+      if (field.lines) {
+        const edges = new BufferGeometry()
+        edges.setAttribute('position', new BufferAttribute(field.lines.slice(), 3))
+        edges.translate(0, -this.height * 0.5, 0)
+        this.stitches = new LineSegments(
+          edges,
+          new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.89 }),
+        )
+        this.model.add(this.stitches)
+      }
+    } else {
+      this.grid.setAttribute('position', new BufferAttribute(data.positions.slice(), 3))
+      this.grid.setAttribute('normal', new BufferAttribute(data.normals.slice(), 3))
+      this.grid.setAttribute('uv', new BufferAttribute(data.uv, 2))
+      this.grid.setIndex(new BufferAttribute(data.index, 1))
+    }
+    this.grid.translate(0, -this.height * 0.5, 0)
+    this.model.geometry = this.grid
+    this.refresh()
+  }
+  setMaterial(id: number, art?: Artwork) {
+    if (this.design !== art || !this.surface.map || !art) {
+      this.design = art
+      this.surface.map?.dispose()
+      this.surface.map = null
+      this.surface.color.set(art ? '#ffffff' : finishes[id].color)
+      if (art) {
+        const map = new CanvasTexture(art.canvas)
+        map.flipY = false
+        map.colorSpace = SRGBColorSpace
+        map.anisotropy = 4
+        this.surface.map = map
+      }
+      this.surface.needsUpdate = true
+      this.surface.roughness = id === 1 && !art ? 0.49 : 0.55
+    }
+    this.refresh()
+  }
+  private render() {
+    if (!this.active || this.disposed) return
+    const { yaw, pitch, zoom } = this.state
+    const margin = this.h < 435 ? 1.08 : 1.095
+    this.span = Math.max(this.height * margin, (this.height * 0.91 * this.h) / this.w) / zoom
+    const a = (this.span * this.w) / this.h / 2
+    this.originY = 0
+    Object.assign(this.camera, {
+      top: this.span / 2 + this.originY,
+      bottom: -this.span / 2 + this.originY,
+      left: -a,
+      right: a,
+    })
+    this.camera.updateProjectionMatrix()
+    this.model.rotation.set(pitch, yaw, 0, 'XYZ')
+    this.renderer.render(this.scene, this.camera)
+    this.onChange?.()
+  }
+  project(point: number[]) {
+    const [x, y, z] = point
+    const v = new Vector3(x / 100, y / 100 - this.height / 2, z / 100)
+      .applyMatrix4(this.model.matrixWorld)
+      .project(this.camera)
+    return [(v.x + 1) * this.w * 0.5, (1 - v.y) * this.h * 0.5]
+  }
+  refresh() {
+    if (this.frame) return
+    this.frame = requestAnimationFrame((t) => {
+      this.frame = 0
+      if (this.state.spin) {
+        this.state.yaw += Math.min(40, t - this.started) * 0.00062
+        this.started = t
+        this.refresh()
+      }
+      this.render()
+    })
+  }
+  stop() {
+    cancelAnimationFrame(this.request)
+    this.state.spin = false
+  }
+  animate(yaw: number, zoom = 1, pitch = 0.045) {
+    this.stop()
+    const from = { ...this.state },
+      delta = Math.atan2(Math.sin(yaw - from.yaw), Math.cos(yaw - from.yaw))
+    const start = performance.now(),
+      duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 480
+    const move = (t: number) => {
+      const x = duration ? Math.min(1, (t - start) / duration) : 1
+      const s = 1 - (1 - x) ** 4
+      this.state = {
+        yaw: from.yaw + delta * s,
+        pitch: from.pitch + (pitch - from.pitch) * s,
+        zoom: from.zoom + (zoom - from.zoom) * s,
+        spin: false,
+      }
+      this.refresh()
+      if (x < 1) this.request = requestAnimationFrame(move)
+    }
+    this.request = requestAnimationFrame(move)
+  }
+  destroy() {
+    this.stop()
+    cancelAnimationFrame(this.frame)
+    this.grid.dispose()
+    this.disposed = true
+    this.surface.map?.dispose()
+    this.surface.dispose()
+    this.clearStitches()
+    this.thermal.dispose()
+    if (this.active) this.renderer.dispose()
+  }
+}

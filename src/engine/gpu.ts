@@ -1,0 +1,75 @@
+// Each vertex component has 15 preprojected GNM identity displacements.
+// Use fixed-point multiplication for identical GLB geometry on different GPUs.
+const shader = `
+@group(0) @binding(0) var<storage, read> packed: array<u32>;
+@group(0) @binding(1) var<storage, read> weights: array<i32>;
+@group(0) @binding(2) var<storage, read_write> result: array<i32>;
+@compute @workgroup_size(128)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let count = arrayLength(&result);
+  if (id.x >= count) {return;}
+  var sum = 0i;
+  for(var mode = 0u; mode < arrayLength(&weights); mode++) {
+    let i = mode * count + id.x;
+    let val = packed[i / 2u] >> ((i % 2u)*16u);
+    let delta = bitcast<i32>(val << 16u) >> 16u;
+    sum += weights[mode] * delta;
+  }
+  result[id.x] = sum;
+}`
+
+export type Blend = (weights: Int32Array<ArrayBuffer>) => Promise<Int32Array>
+export let device: GPUDevice | undefined
+
+export async function gpuBlend(
+  modes: Int16Array<ArrayBuffer>,
+  length: number,
+): Promise<Blend | undefined> {
+  if (!globalThis.navigator?.gpu) return
+  const adapter = await navigator.gpu.requestAdapter()
+  if (!adapter) return
+  const gpu = await adapter.requestDevice()
+  const input = gpu.createBuffer({
+    size: modes.byteLength,
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+  })
+  const coefficients = gpu.createBuffer({
+    size: (4 * modes.length) / length,
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+  })
+  const output = gpu.createBuffer({
+    size: length * 4,
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+  })
+  gpu.queue.writeBuffer(input, 0, modes)
+  const pipe = await gpu.createComputePipelineAsync({
+    layout: 'auto',
+    compute: { module: gpu.createShaderModule({ code: shader }), entryPoint: 'main' },
+  })
+  const group = gpu.createBindGroup({
+    layout: pipe.getBindGroupLayout(0),
+    entries: [input, coefficients, output].map((buffer, binding) => ({ binding, resource: { buffer } })),
+  })
+  device = gpu
+  return async (weights) => {
+    const read = gpu.createBuffer({
+      size: length * 4,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    })
+    try {
+      const cmd = gpu.createCommandEncoder()
+      const pass = cmd.beginComputePass()
+      pass.setPipeline(pipe)
+      pass.setBindGroup(0, group)
+      pass.dispatchWorkgroups(Math.ceil(length / 128))
+      pass.end()
+      cmd.copyBufferToBuffer(output, 0, read, 0, length * 4)
+      gpu.queue.writeBuffer(coefficients, 0, weights)
+      gpu.queue.submit([cmd.finish()])
+      await read.mapAsync(GPUMapMode.READ)
+      return new Int32Array(read.getMappedRange().slice(0))
+    } finally {
+      read.destroy()
+    }
+  }
+}
