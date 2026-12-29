@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { defaults, keys, invalid } from '../src/engine/measurements.ts'
@@ -50,6 +51,44 @@ test('all UV triangles are non-degenerate and oriented consistently', async () =
     assert.ok(det < 0, 'triangle ' + i / 3)
   }
 })
+test('standing fit preserves the published ZF-Atlas-3 UV, welds and face order', () => {
+  const digest = createHash('sha256').update(mesh.uv).update(mesh.weld).update(mesh.index).digest('hex')
+  assert.equal(digest, '693a554da8637167b42981f12d694e56d6e3467ab54e7bc302ff97322b308104')
+})
+
+test('default standing fit has a gentle lower-back curve and smooth lateral hips', () => {
+  // Intersect upward triangle edges with horizontal planes, in mm. Exclude the arms.
+  const { positions, index } = mesh
+  function section(height: number) {
+    let rear = Infinity,
+      left = 0,
+      right = 0
+    for (let i = 0; i < index.length; i++) {
+      const a = 3 * index[i],
+        b = 3 * index[i % 3 === 2 ? i - 2 : i + 1]
+      if (positions[a + 1] > height / 1000 || positions[b + 1] <= height / 1000) continue
+      const t = (height / 1000 - positions[a + 1]) / (positions[b + 1] - positions[a + 1])
+      const at = (axis: number) => 1000 * (positions[a + axis] * (1 - t) + positions[b + axis] * t)
+      const x = at(0)
+      if (Math.abs(x) > 240) continue
+      left = Math.max(left, -x)
+      right = Math.max(right, x)
+      rear = Math.min(rear, at(2))
+    }
+    return { left, right, rear }
+  }
+  const depth = section(1100).rear - section(915).rear
+  assert.ok(depth > 40 && depth < 50, 'waist to seat depth ' + depth)
+  const top = section(895),
+    mid = section(865),
+    bottom = section(835)
+  for (const side of ['left', 'right'] as const) {
+    // The old reflected filter edge protruded >3 mm from this 60 mm chord.
+    const ridge = mid[side] - (top[side] + bottom[side]) / 2
+    assert.ok(mid[side] > 180 && mid[side] < 188 && Math.abs(ridge) < 1.5, side + ' ridge ' + ridge)
+  }
+})
+
 test('fifteen controls change geometry, never the UV or face order', async () => {
   for (const key of keys) {
     const altered = await makeSuit({ ...defaults, [key]: defaults[key] + 2 })

@@ -31,7 +31,7 @@ export function writeGLB(mesh: MeshData, image: Uint8Array, mimeType = 'image/pn
       generator: 'Zentai Forge',
       copyright:
         'Derived from Google GNM Body v4.0 (Apache-2.0), modified garment mesh and UV by Zentai Forge',
-      extras: { profile, license: 'https://www.apache.org/licenses/LICENSE-2.0' },
+      extras: { profile, stance: 'standing-v1', license: 'https://www.apache.org/licenses/LICENSE-2.0' },
     },
     scene: 0,
     scenes: [{ nodes: [0] }],

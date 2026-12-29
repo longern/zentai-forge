@@ -11,7 +11,23 @@ import vtk
 from vtk.util.numpy_support import vtk_to_numpy, numpy_to_vtk, numpy_to_vtkIdTypeArray
 
 
-def garment(path):
+def polydata(vertices, faces):
+    source = vtk.vtkPolyData()
+    points = vtk.vtkPoints()
+    points.SetData(numpy_to_vtk(vertices, deep=True))
+    cells = vtk.vtkCellArray()
+    cells.SetCells(
+        len(faces),
+        numpy_to_vtkIdTypeArray(
+            np.c_[np.full(len(faces), 3), faces].astype(np.int64).ravel(), deep=True
+        ),
+    )
+    source.SetPoints(points)
+    source.SetPolys(cells)
+    return source
+
+
+def garment(path, *, atlas=False):
     with np.load(path, allow_pickle=False) as data:
         p = data["template_vertex_positions"].astype(float) * 100
         f = data["triangles"]
@@ -28,18 +44,7 @@ def garment(path):
     p[:, 1] = 137.1 + w * np.cos(angle) + u * np.sin(angle)
     # Voxelize only the outer component. Close small creases, mouth, toes,
     # ears and nostrils underneath the suit. Preserve separate gloved fingers.
-    source = vtk.vtkPolyData()
-    points = vtk.vtkPoints()
-    points.SetData(numpy_to_vtk(p, deep=True))
-    cells = vtk.vtkCellArray()
-    cells.SetCells(
-        len(tri),
-        numpy_to_vtkIdTypeArray(
-            np.c_[np.full(len(tri), 3), tri].astype(np.int64).ravel(), deep=True
-        ),
-    )
-    source.SetPoints(points)
-    source.SetPolys(cells)
+    source = polydata(p, tri)
     bounds = (-60, -3, -19)
     step = 0.2
     dims = (600, 885, 205)
@@ -64,7 +69,9 @@ def garment(path):
     data[:] = gaussian_filter(data, 0.88)
     for low, high, sigma, x0, x1 in [
         (0, 64, 3, 140, 460),
-        (368, 459, 4.5, 200, 400),
+        # Only reproduce the original narrow filter window for UV indexing.
+        # The garment needs >4 sigma padding to avoid reflected hip ridges.
+        (368, 459, 4.5, 200, 400) if atlas else (368, 459, 4.5, 165, 435),
         (732, 885, 3.1, 210, 390),
         (515, 682, 2.1, 196, 404),
     ]:
@@ -118,6 +125,33 @@ def garment(path):
     return v, f
 
 
+def register_hips(atlas, faces, surface, triangles):
+    """Sample the padded surface on the published ZF-Atlas-3 topology.
+
+    Decimating the corrected volume directly changes vertex IDs and UV cuts
+    globally. Only project the lateral hip bands affected by the filter, in
+    bind space, and leave the other body parts exactly as they were.
+    """
+    locator = vtk.vtkStaticCellLocator()
+    locator.SetDataSet(polydata(surface, triangles))
+    locator.BuildLocator()
+    fitted = atlas.copy()
+    x, y, _ = atlas.T
+    band = (abs(x) > 15) & (abs(x) < 27) & (y > 68) & (y < 92)
+    cell, sub, distance = vtk.reference(0), vtk.reference(0), vtk.reference(0.0)
+    for i in np.flatnonzero(band):
+        locator.FindClosestPoint(atlas[i], fitted[i], cell, sub, distance)
+
+    def normals(points):
+        a, b, c = points[faces].transpose(1, 0, 2)
+        return np.cross(b - a, c - a)
+
+    if np.any((normals(atlas) * normals(fitted)).sum(axis=1) <= 0):
+        raise ValueError("Hip registration inverted a triangle")
+    return fitted
+
+
 if __name__ == "__main__":
-    v, f = garment(sys.argv[1])
-    np.savez(sys.argv[2], v=v, f=f)
+    atlas, f = garment(sys.argv[1], atlas=True)
+    v = register_hips(atlas, f, *garment(sys.argv[1]))
+    np.savez(sys.argv[2], v=v, f=f, atlas=atlas)

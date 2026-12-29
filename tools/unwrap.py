@@ -9,7 +9,8 @@ from scipy.sparse.csgraph import connected_components
 from scipy.sparse.linalg import spsolve
 
 data = np.load(sys.argv[1])
-v, f = data["v"], data["f"]
+# Keep labels, cuts and harmonic coordinates tied to the published atlas.
+v, f = data["atlas"], data["f"]
 x, y, z = v[f].mean(axis=1).T
 side = np.sign(x).astype(int)
 a = abs(x)
@@ -169,6 +170,6 @@ if len(sys.argv) > 2:
     assert offset < 65536
     with open(sys.argv[2], "wb") as file:
         np.array([len(v), offset, len(f) * 3], dtype="<u4").tofile(file)
-        v.astype("<f4").tofile(file)
+        data["v"].astype("<f4").tofile(file)
         np.vstack(rows).astype("<u2").tofile(file)
         np.vstack(indices).astype("<u2").tofile(file)

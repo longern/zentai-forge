@@ -1,4 +1,4 @@
-"""Compress GNM v4's neutral-pose identity subspace for anthropometric fitting.
+"""Compress GNM v4's posed identity subspace for anthropometric fitting.
 
 The original 352-component vertex basis is linear. The Jacobian of each
 measurement at the rest surface is sparse. Projecting before shipping avoids
@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 import scipy.sparse as sp
 from scipy.spatial import cKDTree
+from stance import pose_shell
 
 weights, garment, dest = sys.argv[1:]
 n, k, l = map(int, np.fromfile(garment, dtype="<u4", count=3))
@@ -37,7 +38,7 @@ for _ in range(24):
         17.6 + u * np.cos(angle) - w * np.sin(angle),
         137.1 + w * np.cos(angle) + u * np.sin(angle),
     )
-rest = np.c_[np.sign(x) * ax, ay, z]
+unposed = np.c_[np.sign(x) * ax, ay, z]
 with np.load(weights, allow_pickle=False) as d:
     assert d["variant"] == "body" and float(d["version"]) == 4.0
     p = d["template_vertex_positions"] * 100
@@ -45,13 +46,18 @@ with np.load(weights, allow_pickle=False) as d:
     basis = d["vertex_identity_basis"][:, skin, :] * 100
     skel = d["skeletal_pca_mapping"].astype(float)
 # Transfer the neutral shape modes to the closed surface by smooth local binding.
-dist, index = cKDTree(p[skin]).query(rest, k=6)
+dist, index = cKDTree(p[skin]).query(unposed, k=6)
 weight = 1 / (0.10 + dist**2) ** 1.4
 weight /= weight.sum(axis=1)[:, None]
 bind = sp.coo_matrix(
     (weight.ravel(), (np.repeat(np.arange(n), 6), index.ravel())), shape=(n, skin.sum())
 ).tocsr()
 bind = smooth @ smooth @ bind
+# Keep the UV cuts in bind space. Fit lengths and circumferences only after
+# the skeleton and all shape directions have been posed together.
+with np.load(weights, allow_pickle=False) as d:
+    rest, basis = pose_shell(d, skin, bind, unposed, basis)
+x, y, z = rest.T
 # Linear measurement functionals: exact distances for landmarks, analytic
 # derivative of the section perimeter for girths. Ring intersections use
 # barycentric positions on template edges, not the nearest vertex.
@@ -74,10 +80,10 @@ def line(name, i, j):
 
 
 def near(xyz):
-    return np.linalg.norm(rest - xyz, axis=1).argmin()
+    return np.linalg.norm(unposed - xyz, axis=1).argmin()
 
 
-line("height", ay.argmin(), ay.argmax())
+line("height", y.argmin(), y.argmax())
 ring("head", 162, abs(x) < 12)
 ring("chest", 122, abs(x) < 19)
 ring("waist", 110, abs(x) < 21)
@@ -87,13 +93,15 @@ right = near([20, 143, 0])
 line("shoulder", left, right)
 # Wrist centre, averaged over the section.
 line("arm", right, near([52.4, 102, 3]))
-groin = np.where(abs(x) < 0.8, ay, 200).argmin()
-line("inseam", ay.argmin(), groin)
+groin = np.where(abs(x) < 0.8, y, 200).argmin()
+line("inseam", y.argmin(), groin)
 ring("neck", 147, abs(x) < 12)
-along = (x - 17.6) * 0.49 - (y - 137.1) * np.sqrt(1 - 0.49**2)
-across = (x - 17.6) * np.sqrt(1 - 0.49**2) + (y - 137.1) * 0.49
+# Keep arm sections at the same material landmarks used by the sleeve charts.
+sx, sy, _ = v.T
+along = (sx - 17.6) * 0.49 - (sy - 137.1) * np.sqrt(1 - 0.49**2)
+across = (sx - 17.6) * np.sqrt(1 - 0.49**2) + (sy - 137.1) * 0.49
 for key, h in [("bicep", 16), ("wrist", 49)]:
-    ring(key, h, (x > 15) & (across > -8), along, across)
+    ring(key, h, (sx > 15) & (across > -8), along, across)
 for key, h in [("thigh", 71), ("calf", 35), ("ankle", 13)]:
     ring(key, h, (x > 0) & (x < 26))
 foot = np.where((x > 0) & (y < 8))[0]
@@ -132,7 +140,7 @@ def measurement(key, line):
 
 
 values, gradients = zip(*(measurement(k, m) for k, m in measures.items()))
-gradient = np.stack([bind.T @ g for g in gradients])
+gradient = np.stack(gradients)
 jac = gradient.reshape(len(values), -1) @ basis.reshape(len(basis), -1).T
 # GNM's correlated skeleton prior. Other identity coefficients are unit normal.
 prior = np.eye(len(basis))
@@ -158,9 +166,8 @@ tol = np.array(
 )
 project = prior @ jac.T @ np.linalg.inv(jac @ prior @ jac.T + np.diag(tol**2))
 # Associativity gives the same identity as applying the regularized linear
-# fit to 352 weights, followed by the full vertex basis and binding matrix.
+# fit to 352 weights, followed by the posed garment basis.
 modes = (project.T @ basis.reshape(len(basis), -1)).reshape(len(values), -1, 3)
-modes = np.stack([bind @ m for m in modes])
 meta = dict(
     names=list(measures),
     reference=values,
