@@ -14,13 +14,31 @@ export type Example = {
   dispose: () => void
 }
 
-// Keep old downloads paired with their original artwork. The mesh and UVs
-// are identical between editions, so they cannot distinguish paint jobs.
+// Older S18 downloads use the current art but the pre-standing-v1 collar.
+// The first edition uses both the old artwork and the old mannequin.
+const current = {
+  folder: '',
+  mannequin: 'mannequin.bin',
+  digest: 'fd693529502ad44cb0259c8d06d43c9decbd3d83876fdbb8f3544123c009e38c',
+}
+const originalHead = 'original/mannequin.bin'
 const editions = new Map([
-  [9707848, { folder: '', digest: 'e3c356fc73a30f81d3d2267d87e930847b01c01fe809b93b011371c86d892dc4' }],
+  [9707892, current],
+  [
+    9707848,
+    {
+      mannequin: originalHead,
+      folder: '',
+      digest: 'e3c356fc73a30f81d3d2267d87e930847b01c01fe809b93b011371c86d892dc4',
+    },
+  ],
   [
     8201008,
-    { folder: 'original/', digest: '5277448c52d346eab4add8c4f856523e33d29f9059c2fe6537558460670043ae' },
+    {
+      mannequin: originalHead,
+      folder: 'original/',
+      digest: '5277448c52d346eab4add8c4f856523e33d29f9059c2fe6537558460670043ae',
+    },
   ],
 ])
 // Only an unchanged copy of a bundled example may use its precomputed layout.
@@ -41,8 +59,9 @@ async function asset(name: string) {
 export async function loadHusky(copy?: ArrayBuffer, controls?: Controls): Promise<Design> {
   try {
     // loadFile has verified the exact digest of any uploaded copy.
-    const folder = copy ? editions.get(copy.byteLength)?.folder : ''
-    if (folder === undefined) throw Error()
+    const edition = copy ? editions.get(copy.byteLength) : current
+    if (!edition) throw Error()
+    const { folder } = edition
     const [data, art, { GLTFLoader }, { default: outlines }, head] = await Promise.all([
       copy ?? asset('Husky.glb'),
       asset(folder + 'pattern.png').then((buf) =>
@@ -50,7 +69,7 @@ export async function loadHusky(copy?: ArrayBuffer, controls?: Controls): Promis
       ),
       import('three/addons/loaders/GLTFLoader.js'),
       import('./husky-outlines.json'),
-      asset('mannequin.bin'),
+      asset(edition.mannequin),
     ])
     if (art.source.width !== 3000 || art.source.height !== 4000) throw Error()
     const { scene } = await new GLTFLoader().parseAsync(data, '')

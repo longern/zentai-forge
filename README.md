@@ -69,13 +69,17 @@ npm run preview
 - 在 Web Worker 内分行解码大幅 PNG，建立 512 px 本地瓦片金字塔。[OpenSeadragon](public/licenses/OpenSeadragon.txt) 按可视范围选择缩放层和缓存，3D 预览贴图高度最多 2048 px。标为「下载预览 GLB」的文件嵌入缩小的贴图，请保留原始素材。导出来自原图或分区包，缩放和轮廓开关均不影响印花文件。
 - 导出优先用 WebGPU 按条带重采样，不支持时使用 CPU。PNG 流式压缩，ZIP 逐片写入。支持文件系统访问的浏览器可打开「直接写入磁盘」减少压缩结果的内存占用。其他浏览器由 Blob 汇总压缩文件后下载。原始文件、瓦片和压缩结果仍会占用本机资源，超大图建议在桌面设备上处理。导出只生成印花图稿，不能直接作为已放码的生产纸样。
 
+## 核心围度核对
+
+运行 `npm run check:torso`，沿 11 片剪裁逐三角面核对胸、下胸、腰、腹、上臀和臀六圈印花路径，对比两组人体尺寸和多姿势伸长约束。详见[放码与打样验收方案](docs/torso-fit.md)。此检查独立于导出流程，未将 UV 长度认定为成衣净长。
+
 ## 哈士奇示例
 
 从「导入设计」或「展开版图」选择示例，也可直接访问 `/?view=husky`。页面按需加载[无头 GLB](public/examples/husky/Husky.glb) 和[配套版图](public/examples/husky/pattern.png)。模型使用固定的 175 cm 人形，包含独立拉链和卷尾。主体沿用 11 片排位，修剪前后领口，按 8% 收踝候选线校正图案。可分别下载[主体缝线图](public/examples/husky/seams.png)和[尾巴拼片图](public/examples/husky/tail.png)。
 
-示例配色参考 [longern/husky-hood 的 S18 Live 1.0](https://github.com/longern/husky-hood/blob/HEAD/live/S18-Live-1.0.vrm)（Git blob `10bceaff34b853093b2cc4da45093d7326c0e044`）。从原版的 Bicolor 色带和分色坐标采样，按躯干、手臂、小腿的横截面和卷尾的弧长、朝向移植到原有衣壳，掌垫与鞋底沿用本示例的印花位置。主体、拉链和卷尾的几何、法线及 UV 保持原样。项目未打包源 VRM、骨骼和头套。重新导入旧版原始 GLB 时按文件摘要匹配旧版印花和缝线图。
+示例配色参考 [longern/husky-hood 的 S18 Live 1.0](https://github.com/longern/husky-hood/blob/HEAD/live/S18-Live-1.0.vrm)（Git blob `10bceaff34b853093b2cc4da45093d7326c0e044`）。从原版的 Bicolor 色带和分色坐标采样，按躯干、手臂、小腿的横截面和卷尾的弧长、朝向移植到原有衣壳，掌垫与鞋底沿用本示例的印花位置。主体与最新标准白模共用 standing-v1 站姿。拉链跟随背中线，卷尾根部贴合后腰，保留原三角面顺序、UV 和 S18 贴图。项目未打包源 VRM、骨骼和头套。重新导入旧版原始 GLB 时按文件摘要匹配对应的头部人台、印花和缝线图。
 
-示例的头部人台来自裁剪前的同版白模，由 `tools/mannequin.py` 沿 151.6 cm 领口切出，仅用于显示，下载的 GLB 保持无头。示例使用预先展开的图稿，未验证实际压力、缝份或实物贴合度。原样下载的示例 GLB 可在 HTTPS 或 localhost 下重新导入。其他设计仍须遵循标准白模的网格和 UV。示例不会更改量体数据，版型对照可另行导入剪裁，弹力实验仍按标准衣壳运行。
+示例的头部人台仅用于显示，下载的 GLB 保持无头。执行 `python tools/mannequin.py`（需要 Node、NumPy 和 SciPy）可用当前默认白模重建示例几何与人台。原 151.6 cm 领口在网格边上的相对位置及背中定位点保存在 `tools/husky-bind.json`，两侧共享同一圈边。重建后若文件摘要有变化，应同步更新 `src/engine/husky.ts`。示例使用预先展开的图稿，未验证实际压力、缝份或实物贴合度。原样下载的示例 GLB 可在 HTTPS 或 localhost 下重新导入。其他设计仍须遵循标准白模的网格和 UV。示例不会更改量体数据，版型对照可另行导入剪裁，弹力实验仍按标准衣壳运行。
 
 ## 人体和衣壳
 

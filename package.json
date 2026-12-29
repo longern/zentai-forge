@@ -8,7 +8,8 @@
     "cuts": "node --experimental-strip-types tools/build-cut.ts",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "node --experimental-strip-types --test --test-isolation=none tests/*.test.ts"
+    "test": "node --experimental-strip-types --test --test-isolation=none tests/*.test.ts",
+    "check:torso": "node --experimental-strip-types tools/check-torso.ts"
   },
   "dependencies": {
     "fflate": "^0.8.4",
