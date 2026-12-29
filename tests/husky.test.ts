@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
@@ -65,4 +66,39 @@ test('the optional preview head meets the original open collar at every boundary
   const seam = collar(p)
   assert.ok(seam.size > 20)
   assert.deepEqual(collar(vertices), seam)
+})
+
+test('S18 colour transfer preserves the original geometry and UVs of all three parts', () => {
+  const start = new DataView(glb.buffer).getUint32(12, true) + 28
+  const doc = JSON.parse(new TextDecoder().decode(glb.subarray(20, start - 8)))
+  const geometry = createHash('sha256')
+  for (const mesh of doc.meshes) {
+    const p = mesh.primitives[0]
+    for (const id of [p.indices, p.attributes.POSITION, p.attributes.NORMAL, p.attributes.TEXCOORD_0]) {
+      if (id === undefined) continue
+      const view = doc.bufferViews[doc.accessors[id].bufferView]
+      const offset = start + (view.byteOffset ?? 0)
+      geometry.update(glb.subarray(offset, offset + view.byteLength))
+    }
+  }
+  assert.equal(
+    geometry.digest('hex'),
+    'f5df6115904b3b1aa4559029121d3ad156b08e6de81cd0f9a3f5cf5449cedcfd',
+  )
+})
+
+test('each example edition has its own correctly sized print sheet and sewing diagrams', () => {
+  for (const [name, w, h] of [
+    ['pattern.png', 3000, 4000],
+    ['seams.png', 1800, 2400],
+    ['tail.png', 1800, 2400],
+  ] as const) {
+    const current = asset(name),
+      original = asset('original/' + name)
+    assert.ok(!current.equals(original))
+    for (const png of [current, original]) {
+      assert.equal(png.readUInt32BE(16), w)
+      assert.equal(png.readUInt32BE(20), h)
+    }
+  }
 })

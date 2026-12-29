@@ -73,7 +73,9 @@ npm run preview
 
 从「导入设计」或「展开版图」选择示例，也可直接访问 `/?view=husky`。页面按需加载[无头 GLB](public/examples/husky/Husky.glb) 和[配套版图](public/examples/husky/pattern.png)。模型使用固定的 175 cm 人形，包含独立拉链和卷尾。主体沿用 11 片排位，修剪前后领口，按 8% 收踝候选线校正图案。可分别下载[主体缝线图](public/examples/husky/seams.png)和[尾巴拼片图](public/examples/husky/tail.png)。
 
-示例的头部人台来自裁剪前的同版白模，由 `tools/mannequin.py` 沿 151.6 cm 领口切出，仅用于显示，下载的 GLB 保持无头。示例使用预先展开的图稿，未验证实际压力、缝份或实物贴合度。原样下载的示例 GLB 可在 HTTPS 或 localhost 下重新导入。其他设计仍须遵循标准白模的网格和 UV。示例不会更改量体数据，版型对照和弹力实验仍按标准衣壳运行。
+示例配色参考 [longern/husky-hood 的 S18 Live 1.0](https://github.com/longern/husky-hood/blob/HEAD/live/S18-Live-1.0.vrm)（Git blob `10bceaff34b853093b2cc4da45093d7326c0e044`）。从原版的 Bicolor 色带和分色坐标采样，按躯干、手臂、小腿的横截面和卷尾的弧长、朝向移植到原有衣壳，掌垫与鞋底沿用本示例的印花位置。主体、拉链和卷尾的几何、法线及 UV 保持原样。项目未打包源 VRM、骨骼和头套。重新导入旧版原始 GLB 时按文件摘要匹配旧版印花和缝线图。
+
+示例的头部人台来自裁剪前的同版白模，由 `tools/mannequin.py` 沿 151.6 cm 领口切出，仅用于显示，下载的 GLB 保持无头。示例使用预先展开的图稿，未验证实际压力、缝份或实物贴合度。原样下载的示例 GLB 可在 HTTPS 或 localhost 下重新导入。其他设计仍须遵循标准白模的网格和 UV。示例不会更改量体数据，版型对照可另行导入剪裁，弹力实验仍按标准衣壳运行。
 
 ## 人体和衣壳
 

@@ -25,21 +25,21 @@ import StudioView, { type Unit } from './components/StudioView'
 import { loadMeasures, storageKey, type Key, type Inputs, keys } from './engine/measurements'
 import { createTemplate, type MeshData } from './engine/mesh'
 import { exportModel, hints, loadFile, exportGuide, type Design } from './engine/art'
-import { examplePath, loadHusky } from './engine/husky'
+import { loadHusky } from './engine/husky'
 import './style.css'
 import './components/measurements.css'
 import './components/simulation.css'
 
 const mobileLayout = matchMedia('(max-width:800px)')
-function SampleDownloads() {
+function SampleDownloads({ artworkPath }: { artworkPath: string }) {
   return (
     <>
-      <a class="row-btn" href={examplePath + 'seams.png'} download="Husky-seams.png">
+      <a class="row-btn" href={artworkPath + 'seams.png'} download="Husky-seams.png">
         <ScanLine />
         主体缝线示意图
         <Download />
       </a>
-      <a class="row-btn" href={examplePath + 'tail.png'} download="Husky-tail.png">
+      <a class="row-btn" href={artworkPath + 'tail.png'} download="Husky-tail.png">
         <Layers />
         尾巴拼片图
         <Download />
@@ -481,7 +481,7 @@ function App({
                           <>
                             <h2>示例文件</h2>
                             <p>肤色人台仅用于预览。衣身展开为 11 片，尾巴另分 4 片。</p>
-                            <SampleDownloads />
+                            <SampleDownloads artworkPath={art.sample.artworkPath} />
                           </>
                         ) : (
                           <>
@@ -606,7 +606,7 @@ function App({
                       task={task}
                       error={error}
                     >
-                      {art.sample && <SampleDownloads />}
+                      {art.sample && <SampleDownloads artworkPath={art.sample.artworkPath} />}
                     </PrintPanel>
                   )}
                 </div>

@@ -2,26 +2,34 @@ import { type Group, Mesh, MeshStandardMaterial, BufferGeometry, BufferAttribute
 import { prepare, type Controls } from '../print/client.ts'
 import type { Design } from './art.ts'
 
-export const examplePath = (import.meta.env?.BASE_URL ?? '/') + 'examples/husky/'
+const examplePath = (import.meta.env?.BASE_URL ?? '/') + 'examples/husky/'
 export const mannequinColor = '#d9a583'
 export type Example = {
   mannequin: Mesh
   scene: Group
   height: number
   file: Blob
+  artworkPath: string
   outlines: Record<string, string>
   dispose: () => void
 }
 
-// Only an unchanged copy of the bundled example may use its precomputed layout.
+// Keep old downloads paired with their original artwork. The mesh and UVs
+// are identical between editions, so they cannot distinguish paint jobs.
+const editions = new Map([
+  [9707848, { folder: '', digest: 'e3c356fc73a30f81d3d2267d87e930847b01c01fe809b93b011371c86d892dc4' }],
+  [
+    8201008,
+    { folder: 'original/', digest: '5277448c52d346eab4add8c4f856523e33d29f9059c2fe6537558460670043ae' },
+  ],
+])
+// Only an unchanged copy of a bundled example may use its precomputed layout.
 // All other uploads must still go through the standard mesh and UV checks.
 export async function isHusky(data: ArrayBuffer) {
-  if (data.byteLength !== 8201008 || !globalThis.crypto?.subtle) return false
+  const edition = editions.get(data.byteLength)
+  if (!edition || !globalThis.crypto?.subtle) return false
   const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', data))
-  return (
-    Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('') ===
-    '5277448c52d346eab4add8c4f856523e33d29f9059c2fe6537558460670043ae'
-  )
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('') === edition.digest
 }
 
 async function asset(name: string) {
@@ -32,9 +40,12 @@ async function asset(name: string) {
 
 export async function loadHusky(copy?: ArrayBuffer, controls?: Controls): Promise<Design> {
   try {
+    // loadFile has verified the exact digest of any uploaded copy.
+    const folder = copy ? editions.get(copy.byteLength)?.folder : ''
+    if (folder === undefined) throw Error()
     const [data, art, { GLTFLoader }, { default: outlines }, head] = await Promise.all([
       copy ?? asset('Husky.glb'),
-      asset('pattern.png').then((buf) =>
+      asset(folder + 'pattern.png').then((buf) =>
         prepare(new Blob([buf], { type: 'image/png' }), false, controls),
       ),
       import('three/addons/loaders/GLTFLoader.js'),
@@ -62,6 +73,7 @@ export async function loadHusky(copy?: ArrayBuffer, controls?: Controls): Promis
       ...art,
       sample: {
         mannequin,
+        artworkPath: examplePath + folder,
         scene,
         height,
         file: new Blob([data], { type: 'model/gltf-binary' }),
