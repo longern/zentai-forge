@@ -17,7 +17,8 @@ import {
 import { projectTape } from '../engine/tape'
 import { drawTape, MeasurementTape } from './MeasurementTape'
 import { Studio, finishes, initialYaw } from '../engine/scene'
-import type { MeshData } from '../engine/mesh'
+import type { MeshData, V3 } from '../engine/mesh'
+import { onBody, type Anchor, type Cut } from '../cut/mapping'
 import { fields, type Key, type Measures, type Inputs } from '../engine/measurements'
 import type { Artwork } from '../engine/art'
 export type Unit = 'cm' | 'in'
@@ -32,7 +33,8 @@ interface Props {
   editing?: boolean
   select?: (k?: Key) => void
   onPick: (k: Key) => void
-  guideYaw?: number
+  guide?: { cut: Cut; point: Anchor; manual: boolean; edges?: number[] }
+  onSurfacePick?: (point: Anchor) => void
   simulation?: boolean
   field?: Field
   legend?: ComponentChildren
@@ -67,7 +69,8 @@ export default function StudioView({
   onPick,
   expanded,
   expand,
-  guideYaw,
+  guide,
+  onSurfacePick,
   simulation,
   field,
   legend,
@@ -208,13 +211,17 @@ export default function StudioView({
       removeEventListener('keydown', escape)
     }
   }, [])
+  const cut = guide?.cut,
+    point = guide?.point,
+    panel = guide?.cut.piece[guide.point.face],
+    edges = guide?.edges
   useEffect(() => {
-    stage.current?.setGeometry(mesh, m.height, field, art?.coverage)
+    stage.current?.setGeometry(mesh, m.height, field, art?.coverage, cut, panel, edges)
     setSample('')
-  }, [mesh, field, art?.coverage])
+  }, [mesh, field, art?.coverage, cut, panel, edges])
   useEffect(() => {
     stage.current?.setMaterial(color, art)
-  }, [color, art])
+  }, [color, art, cut])
   useEffect(() => {
     stage.current?.showMannequin(showBody)
   }, [showBody, art])
@@ -229,16 +236,19 @@ export default function StudioView({
   }, [focus])
   const priorGuide = useRef(false)
   useEffect(() => {
-    if (guideYaw !== undefined) {
+    stage.current?.setPin(point && onBody(mesh, point))
+    if (point) {
       setSpin(false)
       setView(0)
-      stage.current?.animate(guideYaw, 1, guideYaw === 2.65 ? -0.7 : 0.045)
+      if (!priorGuide.current || !guide?.manual) {
+        stage.current?.facePin(onBody(mesh, point, true))
+      }
       priorGuide.current = true
     } else if (priorGuide.current) {
       priorGuide.current = false
       choose(0)
     }
-  }, [guideYaw])
+  }, [point, mesh])
   function choose(i: number) {
     setSpin(false)
     setMenu(false)
@@ -254,14 +264,20 @@ export default function StudioView({
   const touch = useRef<[number, number] | null>(null)
   function end(e: PointerEvent) {
     if (
-      field &&
+      (field || guide) &&
       touch.current &&
       e.type === 'pointerup' &&
       Math.hypot(e.clientX - touch.current[0], e.clientY - touch.current[1]) < 5
     ) {
       const box = canvas.current!.getBoundingClientRect()
-      const face = stage.current?.pick(e.clientX - box.left, e.clientY - box.top)
-      setSample(face == null ? '' : field.sample(face))
+      const hit = stage.current?.pick(e.clientX - box.left, e.clientY - box.top)
+      const face = hit?.faceIndex
+      if (field) setSample(face == null ? '' : field.sample(face))
+      if (guide && face != null && hit?.barycoord) {
+        const b = hit.barycoord.toArray().map((v) => (v < 1e-7 ? 0 : v))
+        const sum = b[0] + b[1] + b[2]
+        onSurfacePick?.({ face, bary: b.map((v) => v / sum) as V3 })
+      }
     }
     touch.current = null
     gesture.current.delete(e.pointerId)
@@ -399,7 +415,7 @@ export default function StudioView({
       </div>
       <div class="bottom-tools">
         {legend}
-        {!simulation && !art && (
+        {!simulation && !art && !guide && (
           <div class="glass palette">
             {finishes.map((f, i) => (
               <button
@@ -425,7 +441,7 @@ export default function StudioView({
               <PersonStanding />
             </button>
           )}
-          {inputs && !simulation && !art && (
+          {inputs && !simulation && !art && !guide && (
             <button
               aria-label="尺寸标注"
               title="尺寸标注"

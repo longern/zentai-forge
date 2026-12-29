@@ -5,9 +5,9 @@ import ArtworkViewer from './components/ArtworkViewer'
 import PrintPanel from './components/PrintPanel'
 import type { Controls } from './print/client'
 import Simulation from './components/Simulation'
-import { panels, PatternGuide, guideTexture } from './components/PatternGuide'
+import { PatternGuide, useCutGuide } from './components/PatternGuide'
 import { render } from 'preact'
-import { useState, useEffect, useMemo, useRef } from 'preact/hooks'
+import { useState, useEffect, useRef } from 'preact/hooks'
 import {
   ChevronRight,
   Copy,
@@ -121,8 +121,8 @@ function App({
 }) {
   const [inputs, setInputs] = useState(initial),
     [unit, setUnit] = useState<Unit>('cm')
-  const [guide, setGuide] = useState(() =>
-    new URLSearchParams(location.search).get('view') === 'pattern' ? 0 : -1,
+  const [guide, setGuide] = useState(
+    () => new URLSearchParams(location.search).get('view') === 'pattern',
   )
   const [lab, setLab] = useState(
     () => new URLSearchParams(location.search).get('view') === 'simulation',
@@ -131,7 +131,7 @@ function App({
     setFocus(undefined)
     setLab(v)
     setSheet('medium')
-    setGuide(-1)
+    setGuide(false)
     setExpanded(false)
     const url = new URL(location.href)
     if (v) url.searchParams.set('view', 'simulation')
@@ -142,7 +142,6 @@ function App({
     }
     history.replaceState(null, '', url)
   }
-  const reference = useMemo(() => (guide < 0 ? undefined : guideTexture(guide)), [guide])
   const [openSample] = useState(() => new URLSearchParams(location.search).get('view') === 'husky')
   const [step, setStep] = useState(openSample ? 1 : 0),
     [focus, setFocus] = useState<Key>(),
@@ -155,7 +154,7 @@ function App({
     return () => mobileLayout.removeEventListener('change', resize)
   }, [])
   const selected = pinned === undefined && mobile ? 'chest' : (pinned ?? undefined)
-  const measuring = !lab && guide < 0 && step === 0
+  const measuring = !lab && !guide && step === 0
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [notice, setNotice] = useState('')
@@ -234,7 +233,7 @@ function App({
       toast('缺片模型仅供试穿，请导入完整模型或原 UV 贴图后展开。')
       return
     }
-    setGuide(-1)
+    setGuide(false)
     if (lab) toggleLab(false)
     setStep(next)
     setError('')
@@ -298,7 +297,7 @@ function App({
         else if (help) setHelp(false)
         else if (expanded) setExpanded(false)
         else if (focus) setFocus(undefined)
-        else if (guide >= 0) setGuide(-1)
+        else if (guide) setGuide(false)
         else if (selected && !lab && step === 0 && sheet === 'medium') setPinned(null)
         else if (lab && sheet === 'medium') toggleLab(false)
         else setSheet('medium')
@@ -308,8 +307,9 @@ function App({
     return () => window.removeEventListener('keydown', key)
   }, [reset, help, expanded, guide, lab, sheet, focus, selected, step])
   const grip = <SheetGrip value={sheet} change={setSheet} canPeek={measuring} />
-  const display = reference ?? (step === 0 ? undefined : art)
-  const render3D = guide >= 0 || step !== 2 || !art
+  const cuts = useCutGuide(guide, mesh, toast)
+  const display = guide || step === 0 ? undefined : art
+  const render3D = guide || step !== 2 || !art
   return (
     <>
       <div
@@ -319,21 +319,21 @@ function App({
           (sheet === 'full' || focus ? 'pulled ' : sheet === 'peek' ? 'peek ' : '') +
           (measuring ? 'measuring ' : '') +
           (focus ? 'editing ' : '') +
-          (guide >= 0 ? 'show-guide' : lab ? 'show-guide sim-open' : '')
+          (guide ? 'show-guide' : lab ? 'show-guide sim-open' : '')
         }
       >
         <AppHeader
           mobile={mobile}
           step={step}
           lab={lab}
-          guide={guide >= 0}
+          guide={guide}
           busy={busy || fitting}
           go={go}
           toggleLab={() => toggleLab(!lab)}
           toggleGuide={() => {
             if (lab) toggleLab(false)
             setFocus(undefined)
-            setGuide(guide >= 0 ? -1 : 0)
+            setGuide(!guide)
             setSheet('medium')
           }}
           help={() => setHelp(true)}
@@ -356,9 +356,10 @@ function App({
                   m={viewMesh.values}
                   mesh={viewMesh}
                   art={display}
-                  guideYaw={panels[guide]?.yaw}
+                  guide={guide ? cuts.active : undefined}
+                  onSurfacePick={(point) => cuts.select(point, true)}
                   unit={unit}
-                  focus={step === 0 && guide < 0 ? (focus ?? selected) : undefined}
+                  focus={step === 0 && !guide ? (focus ?? selected) : undefined}
                   editing={!!focus}
                   select={(k) => setPinned(k ?? null)}
                   inputs={measuring ? (live?.inputs ?? inputs) : undefined}
@@ -376,14 +377,15 @@ function App({
               )}
               <aside class="panel">
                 {!focus && grip}
-                <div key={guide >= 0 ? -1 : step} class="panel-inner">
-                  {guide >= 0 ? (
+                <div key={guide ? -1 : step} class="panel-inner">
+                  {guide ? (
                     <PatternGuide
-                      index={guide}
-                      choose={setGuide}
+                      cuts={cuts}
+                      mesh={mesh}
+                      toast={toast}
                       close={() => {
                         setSheet('medium')
-                        setGuide(-1)
+                        setGuide(false)
                       }}
                     />
                   ) : step === 0 ? (

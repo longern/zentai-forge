@@ -4,6 +4,8 @@ import { device } from './gpu'
 import {
   BufferAttribute,
   BufferGeometry,
+  Color,
+  SphereGeometry,
   CanvasTexture,
   DoubleSide,
   Group,
@@ -23,6 +25,7 @@ import {
   DirectionalLight,
 } from 'three/webgpu'
 import type { MeshData } from './mesh.ts'
+import { nextCorner, uncovered, type Cut } from '../cut/mapping.ts'
 import { type Artwork } from './art.ts'
 export const finishes = [
   { name: '深海蓝', color: '#205ccd' },
@@ -42,6 +45,7 @@ export class Studio {
   private surface = new MeshStandardMaterial({ side: DoubleSide, metalness: 0.05, roughness: 0.52 })
   private mannequin = new MeshStandardMaterial({ color: mannequinColor, roughness: 0.8 })
   private grid = new BufferGeometry()
+  private pin = new Mesh(new SphereGeometry(1, 20, 14), new MeshBasicMaterial({ color: 0xff7620 }))
   private thermal = new MeshBasicMaterial({ side: DoubleSide, vertexColors: true })
   private model = new Mesh<
     BufferGeometry,
@@ -63,7 +67,8 @@ export class Studio {
   constructor(el: HTMLCanvasElement, fail: () => void) {
     this.renderer = new WebGPURenderer({ canvas: el, device, alpha: true, antialias: true })
     this.renderer.setPixelRatio(Math.min(2.25, window.devicePixelRatio || 1))
-    this.pivot.add(this.model)
+    this.pin.visible = false
+    this.pivot.add(this.model, this.pin)
     this.scene.add(this.pivot, new HemisphereLight(0xf8faff, 0xc1d1ee, 1.02))
     for (const [x, y, z, power, color] of [
       [-4, 6, 4, 2.05, 0xffffff],
@@ -109,32 +114,92 @@ export class Studio {
   pick(x: number, y: number) {
     const ray = new Raycaster()
     ray.setFromCamera(new Vector2((2 * x) / this.w - 1, 1 - (2 * y) / this.h), this.camera)
-    return ray.intersectObject(this.model, false)[0]?.faceIndex
+    return ray.intersectObject(this.model, false)[0]
   }
   showMannequin(show: boolean) {
     this.mannequin.visible = show
     if (this.design?.sample) this.design.sample.mannequin.visible = show
     this.refresh()
   }
-  setGeometry(data: MeshData, height: number, field?: Field, coverage?: Uint8Array) {
+  setPin(point?: number[]) {
+    this.pin.visible = !!point
+    if (point) this.pin.position.set(point[0] / 100, point[1] / 100 - this.height / 2, point[2] / 100)
+    this.refresh()
+  }
+  // A surface normal can point directly into the adjacent finger or leg.
+  // Prefer upright views that have a clear ray from the pin to the camera.
+  facePin([x, y, z]: number[]) {
+    const yaw = Math.atan2(-x, z),
+      pitch = Math.max(-0.8, Math.min(0.8, Math.atan2(y, Math.hypot(x, z))))
+    const normal = new Vector3(x, y, z).normalize()
+    const origin = this.model.localToWorld(this.pin.position.clone())
+    const candidates = []
+    for (const a of [yaw, 0, Math.PI, yaw + 0.6, yaw - 0.6, yaw + 1.15, yaw - 1.15]) {
+      for (const p of [0.045, pitch, -0.65, 0.65]) {
+        const dir = new Vector3(-Math.sin(a) * Math.cos(p), Math.sin(p), Math.cos(a) * Math.cos(p))
+        const cos = normal.dot(dir)
+        if (cos > 0.1)
+          candidates.push({ a, p, dir, score: cos + 0.5 * Math.abs(dir.z) - 0.25 * Math.abs(p) })
+      }
+    }
+    candidates.sort((a, b) => b.score - a.score)
+    for (const { a, p, dir } of candidates) {
+      const ray = new Raycaster(origin, dir.transformDirection(this.model.matrixWorld), 0.0001)
+      if (!ray.intersectObject(this.model, false).length) return this.animate(a, 1, p)
+    }
+    this.animate(yaw, 1, pitch)
+  }
+  setGeometry(
+    data: MeshData,
+    height: number,
+    field?: Field,
+    coverage?: Uint8Array,
+    cut?: Cut,
+    panel?: number,
+    shared?: number[],
+  ) {
     this.height = height / 100
     this.grid.dispose()
     this.grid = new BufferGeometry()
     this.clearStitches()
     this.model.material = field ? this.thermal : this.surface
-    if (field) {
+    this.surface.vertexColors = !!cut
+    let segments = field?.lines?.slice()
+    if (cut) {
+      // Use face colours in the cut's own partition. The design UV may have
+      // entirely different edges and cannot determine which panel was hit.
+      const coords = new Float32Array(data.index.length * 3)
+      const normals = new Float32Array(coords.length)
+      const colors = new Float32Array(coords.length)
+      const active = new Color(0x126cf5),
+        skin = new Color(mannequinColor),
+        rest = new Color(0xd1d8e4)
+      for (let i = 0; i < data.index.length; i++) {
+        const source = data.index[i] * 3
+        for (let j = 0; j < 3; j++) {
+          coords[3 * i + j] = data.positions[source + j]
+          normals[3 * i + j] = data.normals[source + j]
+        }
+        const region = cut.piece[Math.floor(i / 3)]
+        const color = region === uncovered ? skin : region === panel ? active : rest
+        color.toArray(colors, i * 3)
+      }
+      this.grid.setAttribute('position', new BufferAttribute(coords, 3))
+      this.grid.setAttribute('normal', new BufferAttribute(normals, 3))
+      this.grid.setAttribute('color', new BufferAttribute(colors, 3))
+      if (shared) {
+        segments = new Float32Array(shared.length * 3)
+        for (let i = 0; i < shared.length; i += 2) {
+          for (const j of [0, 1]) {
+            const source = 3 * (j ? nextCorner(shared[i]) : shared[i])
+            for (let d = 0; d < 3; d++)
+              segments[(i + j) * 3 + d] = coords[source + d] + normals[source + d] * 0.0007
+          }
+        }
+      }
+    } else if (field) {
       this.grid.setAttribute('position', new BufferAttribute(field.positions.slice(), 3))
       this.grid.setAttribute('color', new BufferAttribute(field.colors, 3))
-      if (field.lines) {
-        const edges = new BufferGeometry()
-        edges.setAttribute('position', new BufferAttribute(field.lines.slice(), 3))
-        edges.translate(0, -this.height * 0.5, 0)
-        this.stitches = new LineSegments(
-          edges,
-          new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.89 }),
-        )
-        this.model.add(this.stitches)
-      }
     } else {
       this.grid.setAttribute('position', new BufferAttribute(data.positions.slice(), 3))
       this.grid.setAttribute('normal', new BufferAttribute(data.normals.slice(), 3))
@@ -156,6 +221,20 @@ export class Studio {
         this.model.material = [this.surface, this.mannequin]
       } else this.grid.setIndex(new BufferAttribute(data.index, 1))
     }
+    if (segments) {
+      const edges = new BufferGeometry()
+      edges.setAttribute('position', new BufferAttribute(segments, 3))
+      edges.translate(0, -this.height * 0.5, 0)
+      this.stitches = new LineSegments(
+        edges,
+        new LineBasicMaterial({
+          color: cut ? 0x00bfae : 0xffffff,
+          transparent: true,
+          opacity: cut ? 1 : 0.89,
+        }),
+      )
+      this.model.add(this.stitches)
+    }
     this.grid.translate(0, -this.height * 0.5, 0)
     this.model.geometry = this.grid
     this.refresh()
@@ -170,7 +249,7 @@ export class Studio {
       this.design = art
       this.surface.map?.dispose()
       this.surface.map = null
-      this.surface.color.set(art ? '#ffffff' : finishes[id].color)
+      this.surface.color.set(art || this.surface.vertexColors ? '#ffffff' : finishes[id].color)
       if (art && !art.sample) {
         const map = new CanvasTexture(art.canvas)
         map.flipY = false
@@ -197,6 +276,7 @@ export class Studio {
     const height = this.design?.sample?.height ?? this.height
     const width = this.design?.sample ? 1.57 : this.height * 0.91
     this.span = Math.max(height * margin, (width * this.h) / this.w) / zoom
+    if (this.pin.visible) this.pin.scale.setScalar(Math.min(0.027, (this.span * 6) / this.h))
     this.pivot.rotation.set(pitch, yaw, 0, 'XYZ')
     let cx = 0,
       cy = 0
@@ -277,6 +357,8 @@ export class Studio {
     this.surface.map?.dispose()
     this.surface.dispose()
     this.clearStitches()
+    this.pin.geometry.dispose()
+    this.pin.material.dispose()
     this.thermal.dispose()
     this.mannequin.dispose()
     if (this.active) this.renderer.dispose()

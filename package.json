@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "cuts": "node --experimental-strip-types tools/build-cut.ts",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "node --experimental-strip-types --test --test-isolation=none tests/*.test.ts"

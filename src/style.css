@@ -1359,11 +1359,82 @@ a.row-btn {
   overflow: visible;
   user-select: none;
 }
+.cut-files,
+.cut-select {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.cut-files button:not(.exit-pattern),
+.cut-select button,
+.cut-alternative,
+.cut-error button {
+  min-height: 34px;
+  gap: 3px;
+  color: var(--blue);
+  font-size: 14px;
+}
+.cut-error {
+  padding: 4px var(--pad);
+  font-size: 13px;
+  color: #bf3d31;
+}
+.cut-select {
+  margin: 9px 0;
+  gap: 4px;
+}
+.cut-select select,
+.cut-select input {
+  flex: 1;
+  width: 0;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 14px;
+  border: none;
+  border-radius: 9px;
+  color: #1163c5;
+  background: #ebf3ff;
+  height: 34px;
+}
+.cut-select button {
+  min-width: 30px;
+}
+.cut-coordinates {
+  display: grid;
+  gap: 4px;
+  color: #737d8b;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.cut-coordinates div {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.cut-coordinates b {
+  color: #343e51;
+  white-space: pre-wrap;
+  font-weight: 500;
+}
+.cut-dot {
+  stroke: #fff;
+  stroke-width: calc(7px * var(--map-scale));
+  fill: #ff7620;
+  pointer-events: none;
+}
 .map [role='button'] {
   fill: #e6ecf5;
   stroke: #9aacca;
-  stroke-width: 3;
+  stroke-width: calc(3px * var(--map-scale));
   cursor: pointer;
+}
+.map .paired-panel {
+  fill: #d6e8ff;
+  stroke: #3485f3;
+}
+.map-detail small span {
+  white-space: nowrap;
 }
 .map [role='button']:hover {
   fill: #c2dafd;
@@ -1373,7 +1444,8 @@ a.row-btn {
   stroke: #1369f8;
 }
 .map text {
-  font-size: 44px;
+  font-size: calc(37px * var(--map-scale));
+  pointer-events: none;
   font-weight: 700;
   text-anchor: middle;
   fill: #4d6282;
@@ -1382,10 +1454,14 @@ a.row-btn {
 .map [aria-pressed='true'] text {
   fill: white;
 }
+.pair-lines.shared {
+  stroke: #00a895;
+  stroke-width: calc(13px * var(--map-scale));
+}
 .pair-lines {
   fill: none;
   stroke: #f18d23;
-  stroke-width: 11;
+  stroke-width: calc(9px * var(--map-scale));
   stroke-linecap: round;
   pointer-events: none;
 }
@@ -1457,7 +1533,38 @@ a.row-btn {
     border-radius: 16px;
   }
   .map text {
-    font-size: 58px;
+    font-size: calc(48px * var(--map-scale));
+  }
+  .cut-files {
+    gap: 9px;
+  }
+  .cut-coordinates {
+    font-size: 11px;
+  }
+  .cut-files button:not(.exit-pattern),
+  .cut-select select {
+    font-size: 13px;
+  }
+  .cut-select input {
+    font-size: 16px;
+  }
+  .cut-select {
+    margin: 7px 0;
+  }
+  .cut-dot {
+    r: calc(34px * var(--map-scale));
+  }
+  .cut-caption {
+    color: var(--muted);
+  }
+  @media (max-width: 359px) {
+    .cut-files {
+      gap: 6px;
+    }
+    .cut-files button:not(.exit-pattern) {
+      font-size: 0;
+      min-width: 25px;
+    }
   }
   .pulled .map-inner {
     flex-direction: column;

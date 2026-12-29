@@ -1,147 +1,349 @@
-import { ChevronLeft, ChevronRight, X } from 'lucide-preact'
-import { canvas, regionList, type Artwork } from '../engine/art'
+import { ChevronLeft, ChevronRight, Download, Plus, RotateCcw, Upload, X } from 'lucide-preact'
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { download } from '../engine/art'
+import type { MeshData } from '../engine/mesh'
+import { decodeCut, encodeCut } from '../cut/file'
+import {
+  nextCorner,
+  sharedEdges,
+  uncovered,
+  fromSheet,
+  onBody,
+  onSheet,
+  panelCenter,
+  type Anchor,
+  type Cut,
+} from '../cut/mapping'
 
-export const panels = [
-  {
-    id: 'M',
-    title: '前头套、前身与双腿',
-    detail: '平铺照里的胸中线、膝前和脚背都能与中央片对上。上端接前头套，裆下分成两条腿。',
-    clue: '两侧翼片可能绕到臀后。腰侧和裆部被遮挡，接缝走向仍待确认。',
-    yaw: -0.25,
-    at: [587, 635],
-  },
-  {
-    id: 'A',
-    title: '衣袖与手背',
-    detail: '肩头、前臂和腕口与平铺照的顺序一致。末端的四个圆凸与 C 片的指端相对。',
-    clue: '从腋下量到腕口，两条袖边约 290 和 284 像素，推测向内合成袖筒。',
-    yaw: -0.7,
-    at: [177, 318],
-  },
-  {
-    id: 'B',
-    title: '脚底与后跟（推测）',
-    detail: '圆头朝脚尖，收腰处对应足弓，另一端可能上翻包住脚跟。',
-    clue: '平铺照只露出脚背。此片长约 256 像素，轮廓近似足底，趾跟方向仍需核对。',
-    yaw: 2.65,
-    at: [400, 257],
-  },
-  {
-    id: 'C',
-    title: '手掌与四指内侧',
-    detail: '独立掌片的四个圆凸朝上，缝合时与 A 片向下的指端相对。',
-    clue: '指端形状相近。原图看不清指缝的裁口深度和拇指开口。',
-    yaw: 0.64,
-    at: [357, 565],
-  },
-  {
-    id: 'D',
-    title: '拇指补片（推测）',
-    detail: '平铺照能看到分开的拇指。A 和 C 各有四个指端，小片可能对折包住拇指。',
-    clue: '看不到虎口缝线，尚不能确定这一小片的用途。需核对手套翻面照。',
-    yaw: -0.35,
-    at: [111, 760],
-  },
-  {
-    id: 'E',
-    title: '后头套、后颈与后背',
-    detail: '上端圆弧接后脑，窄处过后颈，侧面凹口可能接袖山。两条较直的边在背中合拢。',
-    clue: 'E 上端弧长约 158 像素，M 头顶半弧约 163 像素，可能配对，尚缺背面照。',
-    yaw: Math.PI,
-    at: [149, 1225],
-  },
-]
-export function guideTexture(index: number): Artwork {
-  const surface = canvas(1200, 1600),
-    g = surface.getContext('2d')!
-  g.fillStyle = '#d1d8e4'
-  g.fillRect(0, 0, 1200, 1600)
-  g.fillStyle = '#126cf5'
-  for (const [key, d] of regionList) if (key.startsWith(panels[index].id)) g.fill(new Path2D(d))
-  return { canvas: surface, name: '版型对照' }
+type Selection = { cut: Cut; point: Anchor; manual: boolean; custom: boolean }
+const reason = (error: unknown) => (error instanceof Error ? error.message : '无法读取剪裁文件')
+
+export function useCutGuide(open: boolean, mesh: MeshData, toast: (message: string) => void) {
+  const [active, setActive] = useState<Selection>()
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
+  const request = useRef(0)
+  async function load(file?: File) {
+    const ticket = ++request.current
+    setLoading(true)
+    setError('')
+    try {
+      let source: Blob
+      if (file) source = file
+      else {
+        const r = await fetch(import.meta.env.BASE_URL + 'cuts/ZF-Atlas-3.zfcut')
+        if (!r.ok) throw Error('无法加载标准剪裁')
+        source = await r.blob()
+      }
+      const cut = await decodeCut(source, mesh)
+      if (request.current === ticket)
+        setActive({ cut, point: cut.points[0] ?? panelCenter(cut, 0), manual: false, custom: !!file })
+    } catch (error) {
+      if (request.current === ticket) setError(reason(error))
+    } finally {
+      if (request.current === ticket) setLoading(false)
+    }
+  }
+  useEffect(() => {
+    if (open && !active && !loading) void load()
+  }, [open])
+  function select(point: Anchor, manual = false) {
+    if (active?.cut.piece[point.face] === uncovered) {
+      toast('这份剪裁未覆盖该部位')
+      return
+    }
+    setActive((prev) => prev && { ...prev, point, manual })
+  }
+  function add(label: string) {
+    if (!active || !label.trim()) return
+    const { cut, point } = active
+    let n = cut.points.length + 1
+    while (cut.points.some((p) => p.id === 'p.' + n)) n++
+    const saved = { face: point.face, bary: point.bary, id: 'p.' + n, label: label.trim() }
+    setActive({
+      cut: { ...cut, points: [...cut.points, saved] },
+      point: saved,
+      manual: true,
+      custom: true,
+    })
+  }
+  const view = useMemo(() => {
+    if (!active) return
+    const dots = onSheet(active.cut, active.point)
+    return { ...active, dots, edges: sharedEdges(active.cut, dots) }
+  }, [active])
+  return { active: view, load, select, add, error, loading }
 }
-// Highlight only matching outer arcs. The inset construction lines aren't
-// dimensioned in the reference, so these do not belong in any print export.
-const pairs = [
-  'M587 106.5 C534 106.5 498 160 484 217 M50 924 C49 913 56 902 71 904 L132 916 C153 920 166 936 168 961',
-  'M51 243 C62 284 68 327 75 403L80 440C85 463 92 490 109 525 M252 521C260 479 259 445 263 403C268 359 289 293 305 243',
-  'M304 1383C283 1408 342 1455 380 1458C406 1460 444 1433 466 1416 M341 221C338 193 358 167 375 167C387 167 400 177 413 192',
-  'M122 613C110 638 113 669 137 673C139 688 150 691 160 687C166 703 184 704 192 689C205 693 214 685 215 673C228 669 235 647 230 622 M296 571C297 545 302 526 318 522C320 507 331 497 346 498C351 493 357 489 365 489C378 489 389 499 391 507C414 511 414 533 414 555',
-  '',
-]
-export function PatternGuide({
-  index,
-  choose,
-  close,
-}: {
-  index: number
-  choose: (i: number) => void
+
+type Props = {
+  cuts: ReturnType<typeof useCutGuide>
+  mesh: MeshData
   close: () => void
-}) {
-  const item = panels[index]
-  const edges = pairs[index === 5 ? 0 : index]
+  toast: (message: string) => void
+}
+export function PatternGuide({ cuts, mesh, close, toast }: Props) {
+  const { active, load, error, loading } = cuts
+  const input = useRef<HTMLInputElement>(null)
+  async function save() {
+    if (!active) return
+    try {
+      const data = await encodeCut(active.cut, mesh)
+      download(new Blob([data], { type: 'application/octet-stream' }), active.cut.name + '.zfcut')
+    } catch (e) {
+      toast(reason(e))
+    }
+  }
   return (
     <div class="pattern">
       <header class="panel-title">
         <h1>版型对照</h1>
-        <button class="exit-pattern" onClick={close} aria-label="关闭版型对照">
-          <X size={19} />
-        </button>
-      </header>
-      <div class="map-inner">
-        <svg viewBox="25 84 1120 1400" aria-label="点选图中的裁片，查看在身体上的位置" class="map">
-          {regionList.map(([key, d]) => {
-            const i = panels.findIndex((row) => key.startsWith(row.id))
-            const { id, at, title } = panels[i]
-            return (
-              <g
-                key={key}
-                tabIndex={key.endsWith('-R') ? -1 : 0}
-                role="button"
-                aria-label={key + ' ' + title}
-                aria-pressed={index === i}
-                onClick={() => choose(i)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault()
-                    choose(i)
-                  }
-                }}
-              >
-                <path d={d} />
-                <text x={key.endsWith('-R') ? 1174 - at[0] : at[0]} y={at[1]} dy=".35em">
-                  {id}
-                </text>
-              </g>
-            )
-          })}
-          {edges && (
-            <g class="pair-lines">
-              <path d={edges} />
-              <path d={edges} transform="translate(1174 0) scale(-1 1)" />
-            </g>
+        <div class="cut-files">
+          <input
+            ref={input}
+            hidden
+            type="file"
+            accept=".zfcut"
+            onChange={(e) => {
+              const file = e.currentTarget.files?.[0]
+              e.currentTarget.value = ''
+              if (file) void load(file)
+            }}
+          />
+          {active?.custom && (
+            <button
+              onClick={() => load()}
+              disabled={loading}
+              aria-label="恢复标准剪裁"
+              title="恢复标准剪裁"
+            >
+              <RotateCcw size={18} />
+            </button>
           )}
-        </svg>
-        <div class="map-detail">
-          <header>
-            <b>
-              {item.id} · {item.title}
-            </b>
-            <div>
-              <button aria-label="上一片" onClick={() => choose((index + 5) % 6)}>
-                <ChevronLeft size={17} />
-              </button>
-              <button aria-label="下一片" onClick={() => choose((index + 1) % 6)}>
-                <ChevronRight size={17} />
-              </button>
-            </div>
-          </header>
-          <p>{item.detail}</p>
-          <p>{item.clue}</p>
-          <small>
-            {edges ? '橙线标记候选配对边。' : ''}原图内线可能是缝合线，图中只量了外轮廓，不能据此裁剪。
-          </small>
+          <button
+            onClick={() => input.current?.click()}
+            disabled={loading}
+            aria-label="导入剪裁"
+            title="导入 .zfcut"
+          >
+            <Upload size={18} />
+            导入
+          </button>
+          <button
+            onClick={save}
+            disabled={!active || loading}
+            aria-label="下载剪裁"
+            title="下载 .zfcut"
+          >
+            <Download size={18} />
+            下载
+          </button>
+          <button class="exit-pattern" onClick={close} aria-label="关闭版型对照">
+            <X size={19} />
+          </button>
         </div>
+      </header>
+      {error && (
+        <div class="cut-error" role="alert">
+          {error} <button onClick={() => load()}>{active ? '恢复标准剪裁' : '重试'}</button>
+        </div>
+      )}
+      {active && <Correspondence active={active} cuts={cuts} mesh={mesh} toast={toast} />}
+    </div>
+  )
+}
+function Correspondence({
+  active,
+  cuts,
+  mesh,
+  toast,
+}: Omit<Props, 'close'> & { active: NonNullable<Props['cuts']['active']> }) {
+  const { cut, point } = active
+  const { width, height, panels, points } = cut
+  const { select } = cuts
+  const chosen = points.find((p) => p === point)
+  const i = cut.piece[point.face],
+    item = panels[i]
+  const { dots, edges } = active
+  function coords(corner: number) {
+    return cut.uv[corner * 2] * width + ' ' + cut.uv[corner * 2 + 1] * height
+  }
+  const xyz = onBody(mesh, point)
+  const [editing, setEditing] = useState(false)
+  const [hits, setHits] = useState<Anchor[]>([])
+  const hitIndex = hits.indexOf(point)
+  const info = useRef<HTMLDivElement>(null)
+  const nameField = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (editing) nameField.current?.focus()
+  }, [editing])
+  const scale = Math.min(width / 1200, height / 1600)
+  useEffect(() => {
+    if (info.current) info.current.scrollTop = 0
+    setEditing(false)
+  }, [point, cut])
+  function choose(panel: number) {
+    select(panelCenter(cut, panel))
+  }
+  function pick(e: MouseEvent, svg: SVGSVGElement, panel?: number) {
+    if (!e.detail && panel !== undefined) return choose(panel)
+    const inverse = svg.getScreenCTM()?.inverse()
+    if (!inverse) return
+    const { x, y } = new DOMPoint(e.clientX, e.clientY).matrixTransform(inverse)
+    const choices = fromSheet(cut, x, y)
+    choices.sort((a, b) => Number(cut.piece[b.face] === panel) - Number(cut.piece[a.face] === panel))
+    if (!choices.length) {
+      toast('这里没有对应的人体表面，请点裁片内部')
+      return
+    }
+    setHits(choices)
+    select(choices[0])
+  }
+  const number = (n: number) => Number(n.toFixed(1)).toString()
+  return (
+    <div class="map-inner">
+      <svg
+        viewBox={'0 0 ' + width + ' ' + height}
+        aria-label="点选图中的裁片，查看在身体上的位置"
+        class="map"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) pick(e, e.currentTarget)
+        }}
+        style={{ '--map-scale': scale }}
+      >
+        {panels.map(({ id, outline, title, at }, index) => (
+          <g
+            key={id}
+            tabIndex={0}
+            role="button"
+            aria-label={id + ' ' + title}
+            class={dots.some((dot) => dot.panel === index && i !== index) ? 'paired-panel' : ''}
+            aria-pressed={i === index}
+            onClick={(e) => pick(e, e.currentTarget.ownerSVGElement!, index)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                choose(index)
+              }
+            }}
+          >
+            <path d={outline} />
+            <text x={at[0]} y={at[1]} dy=".35em">
+              {id}
+            </text>
+          </g>
+        ))}
+        {edges ? (
+          <path
+            class="pair-lines shared"
+            d={edges.map((c) => 'M' + coords(c) + 'L' + coords(nextCorner(c))).join('')}
+          />
+        ) : (
+          item.candidate && <path class="pair-lines" d={item.candidate} />
+        )}
+        {dots.map(({ x, y, panel, face }) => (
+          <circle key={face} class="cut-dot" cx={x} cy={y} r={scale * 24}>
+            <title>{panels[panel].id}</title>
+          </circle>
+        ))}
+      </svg>
+      <div class="map-detail" ref={info}>
+        <header>
+          <b>
+            {item.id} · {item.title}
+          </b>
+          <div>
+            <button aria-label="上一片" onClick={() => choose((i + panels.length - 1) % panels.length)}>
+              <ChevronLeft size={17} />
+            </button>
+            <button aria-label="下一片" onClick={() => choose((i + 1) % panels.length)}>
+              <ChevronRight size={17} />
+            </button>
+          </div>
+        </header>
+        {editing ? (
+          <form
+            class="cut-select"
+            onSubmit={(e) => {
+              e.preventDefault()
+              const label = new FormData(e.currentTarget).get('label')
+              if (typeof label === 'string' && label.trim()) {
+                cuts.add(label)
+                toast('已添加关键点，下载剪裁即可保留')
+              }
+            }}
+          >
+            <input
+              name="label"
+              aria-label="关键点名称"
+              placeholder="关键点名称"
+              ref={nameField}
+              required
+              maxLength={48}
+            />
+            <button>添加</button>
+            <button type="button" onClick={() => setEditing(false)} aria-label="取消添加">
+              <X size={16} />
+            </button>
+          </form>
+        ) : (
+          <div class="cut-select">
+            <select
+              aria-label="关键点"
+              value={chosen?.id ?? ''}
+              onChange={(e) => {
+                const next = points.find((p) => p.id === e.currentTarget.value)
+                if (next) select(next)
+              }}
+            >
+              {!chosen && (
+                <option value="" disabled>
+                  自由选点
+                </option>
+              )}
+              {points.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+            {!chosen && points.length < 2048 && (
+              <button aria-label="添加关键点" title="添加关键点" onClick={() => setEditing(true)}>
+                <Plus size={20} />
+              </button>
+            )}
+          </div>
+        )}
+        {hits.length > 1 && hitIndex >= 0 && (
+          <button class="cut-alternative" onClick={() => select(hits[(hitIndex + 1) % hits.length])}>
+            重叠面 {hitIndex + 1}/{hits.length} · 切换
+          </button>
+        )}
+        <div class="cut-coordinates" aria-live="polite">
+          <div>
+            人体 <b>{xyz.map(number).join('  ')} cm</b>
+          </div>
+          {dots.map(({ panel, x, y }) => (
+            <div>
+              版图 {panels[panel].id}{' '}
+              <b>
+                {number(x)}　{number(y)}
+              </b>
+            </div>
+          ))}
+        </div>
+        <p class="cut-caption">{edges ? '青线为网格共边，橙点为同一位置。' : '轻点人体或版图选点。'}</p>
+        <small>
+          {cut.name} · {panels.length} 片 ·{' '}
+          <span>
+            {width} × {height}
+          </span>
+        </small>
+        {item.detail && <p>{item.detail}</p>}
+        {item.clue && <p>{item.clue}</p>}
+        <small>
+          {!edges && item.candidate ? '橙线为推测缝边。' : ''}
+          版图使用参考坐标，仅供对照，不影响生产导出。
+        </small>
       </div>
     </div>
   )

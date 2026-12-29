@@ -70,7 +70,6 @@ export async function loadFile(file: File, mesh: MeshData, controls?: Controls):
   }
   return { name: file.name, ...(await prepare(file, pack, controls)) }
 }
-export const regionList = Object.entries(regions)
 const outline = new Path2D(Object.values(regions).join(' '))
 export function layoutRegions(art: Artwork) {
   return art.sample ? { ...regions, ...art.sample.outlines } : regions
