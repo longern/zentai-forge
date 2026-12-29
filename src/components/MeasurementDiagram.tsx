@@ -3,6 +3,9 @@ import { fields, type Key } from '../engine/measurements'
 import type { MeshData } from '../engine/mesh'
 import { Studio } from '../engine/scene'
 import MeasureIcon from './MeasureIcon'
+import { Expand } from 'lucide-preact'
+import { projectTape } from '../engine/tape'
+import { drawTape, MeasurementTape } from './MeasurementTape'
 
 function view(key: Key) {
   // Vertical span (cm), yaw and pitch. Look down on the forefoot and
@@ -47,45 +50,20 @@ function view(key: Key) {
   }
 }
 
-function Tape({ points, name }: { points: number[][]; name: Key }) {
-  if (!points.length) return null
-  if (points.length === 2) {
-    const [a, b] = points
-    const vertical = ['height', 'waistHeight', 'kneeHeight'].includes(name)
-    const x = vertical ? Math.min(a[0] - 12, name === 'kneeHeight' ? 78 : 122) : 0
-    const y = name === 'foot' ? 29 : name === 'shoulder' ? -25 : 0
-    return (
-      <>
-        {x || y
-          ? points.map(([u, v]) => <line class="extension" x1={u} y1={v} x2={u + x} y2={v + y} />)
-          : null}
-        <line x1={a[0] + x} y1={a[1] + y} x2={b[0] + x} y2={b[1] + y} />
-        {points.map(([u, v]) => (
-          <circle cx={u + x} cy={v + y} r="4.5" />
-        ))}
-      </>
-    )
-  }
-  // Split at the projected extremes so the far side of the tape is dashed.
-  const xs = points.map((p) => p[0])
-  const [a, b] = [xs.indexOf(Math.min(...xs)), xs.indexOf(Math.max(...xs))].sort((i, j) => i - j)
-  const arcs = [points.slice(a, b + 1), points.slice(b).concat(points.slice(0, a + 1))]
-  const depth = (arc: number[][]) => arc.reduce((s, p) => s + p[2], 0) / arc.length
-  arcs.sort((u, v) => depth(v) - depth(u))
-  const path = (arc: number[][]) => arc.map(([x, y]) => x + ',' + y).join(' ')
-  return (
-    <>
-      <polyline class="far" points={path(arcs[0])} />
-      <polyline class="outline" points={path(arcs[1])} />
-      <polyline points={path(arcs[1])} />
-    </>
-  )
-}
-
-export default function MeasurementDiagram({ name, mesh }: { name: Key; mesh: MeshData }) {
+export default function MeasurementDiagram({
+  name,
+  mesh,
+  reading,
+  showBody,
+}: {
+  name: Key
+  mesh: MeshData
+  reading: string
+  showBody: () => void
+}) {
+  const svg = useRef<SVGSVGElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const stage = useRef<Studio | undefined>(undefined)
-  const [points, draw] = useState<number[][]>([])
   const [failed, fail] = useState(false)
   useEffect(() => {
     const el = canvas.current!
@@ -114,18 +92,58 @@ export default function MeasurementDiagram({ name, mesh }: { name: Key; mesh: Me
     const [span, yaw, pitch] = view(name)
     const line = mesh.guides[name]
     s.frameGuide(line, span, yaw, pitch)
-    s.onChange = () => draw(line.map((p) => s.project(p)))
+    s.onChange = () => {
+      const tape = svg.current?.querySelector<SVGGElement>('.tape')
+      if (!tape) return
+      const { clientWidth: w, clientHeight: h } = canvas.current!
+      drawTape(
+        tape,
+        projectTape(
+          name,
+          line.map((p) => s.project(p)),
+          w,
+          h,
+          true,
+        ),
+      )
+    }
   }, [name, mesh])
+  const label = fields[name][0]
+  const placement = ['height', 'waistHeight', 'kneeHeight', 'inseam'].includes(name)
+    ? 'vertical'
+    : ['arm', 'upperArm', 'hand'].includes(name)
+      ? 'limb'
+      : 'across'
   return (
-    <div class="measure-diagram" role="img" aria-label={fields[name][0] + '量法示意图'}>
+    <div class="measure-diagram">
       <canvas ref={canvas} />
       {failed ? (
         <MeasureIcon name={name} />
       ) : (
-        <svg class="tape" width="100%" height="100%">
-          <Tape name={name} points={points} />
+        <svg
+          ref={svg}
+          class="measure-overlay"
+          width="100%"
+          height="100%"
+          role="img"
+          aria-label={label + '量法示意图'}
+        >
+          <MeasurementTape />
         </svg>
       )}
+      <div class={'measure-reading ' + placement}>
+        {label}
+        <strong>{reading}</strong>
+      </div>
+      <button
+        class="see-body"
+        onClick={showBody}
+        aria-label="在全身模型上查看"
+        title="在全身模型上查看"
+      >
+        <Expand size={16} />
+        全身
+      </button>
     </div>
   )
 }

@@ -221,13 +221,13 @@
   background: radial-gradient(ellipse at 48% 45%, #f8fbff, #e8eef7);
 }
 .measure-diagram canvas,
-.measure-diagram .tape {
+.measure-diagram .measure-overlay {
   position: absolute;
   inset: 0;
   height: 100%;
   width: 100%;
 }
-.measure-diagram > svg:not(.tape) {
+.measure-diagram > svg:not(.measure-overlay) {
   width: 100px;
   height: 100px;
 }
@@ -247,16 +247,176 @@
   stroke: white;
   stroke-width: 2.5;
 }
-.tape .extension,
 .tape .far {
   opacity: 0.78;
   stroke-width: 1.8;
   stroke-dasharray: 4 5;
 }
-.markers [data-tape] {
-  stroke: #4ce2ff;
-  stroke-width: 3;
-  filter: drop-shadow(0 0 1.5px #0a4bff);
+/* The height ruler reaches the upper corner. Reserve the toolbar above it. */
+.viewport:has([data-marker='height']) {
+  top: 46px;
+}
+/* The full model and inset use the same projected tape, at different scales. */
+.markers > svg {
+  overflow: hidden;
+}
+.markers .tape {
+  stroke: #c2efff;
+  stroke-width: 2.2;
+}
+.markers .outline {
+  stroke: #08318e;
+  stroke-width: 4;
+  opacity: 0.55;
+}
+.markers .far {
+  stroke: #e3f7ff;
+  stroke-width: 1.4;
+  stroke-dasharray: 2 4;
+  opacity: 0.6;
+}
+.markers.focused .tape {
+  stroke: #74faff;
+  stroke-width: 4;
+}
+.markers.focused .outline {
+  stroke-width: 7;
+}
+.markers.focused .far {
+  stroke-width: 2;
+  stroke-dasharray: 3 4;
+  opacity: 0.94;
+}
+.markers.focused .leader {
+  stroke: #1883f3;
+  stroke-width: 1.6;
+}
+.markers .marker.selected {
+  background: #fffffff5;
+  box-shadow:
+    0 3px 16px #293d6117,
+    0 0 0 1px #007aff30;
+  border-radius: 15px;
+  padding: 7px 10px;
+  color: #284665;
+  gap: 5px;
+  animation: fade 0.2s;
+}
+.marker.selected .marker-value {
+  gap: 2px;
+}
+.unpin {
+  border-radius: 50%;
+  background: #edf1f6;
+  width: 23px;
+  height: 23px;
+  color: #5c6d81;
+  position: relative;
+}
+.unpin::before {
+  content: '';
+  position: absolute;
+  inset: -10px -10px -10px -3px;
+}
+.measure-row[aria-current] {
+  background: var(--pale);
+  border-radius: 12px;
+  color: #086ada;
+  box-shadow:
+    -6px 0 var(--pale),
+    6px 0 var(--pale);
+}
+.measure-row[aria-current]::after {
+  display: none;
+}
+.measure-diagram {
+  container-type: size;
+}
+.measure-reading,
+.see-body {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  background: #fffffff0;
+  border-radius: 22px;
+  box-shadow:
+    0 2px 9px #123e7021,
+    0 0 0 0.5px #1d416511;
+  gap: 7px;
+  padding: 8px 12px;
+  font-size: 14px;
+  white-space: nowrap;
+  color: #273e59;
+}
+.measure-reading {
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  top: min(calc(50% + 44px), 100% - 47px);
+}
+.measure-reading strong {
+  color: #0067d9;
+  font-size: 16px;
+  font-weight: 620;
+}
+.measure-reading.vertical,
+.measure-reading.limb {
+  left: 12px;
+  flex-direction: column;
+  gap: 2px;
+  border-radius: 14px;
+}
+.measure-reading.vertical {
+  top: min(53%, 100% - 68px);
+}
+.measure-reading.limb {
+  top: auto;
+  bottom: 14px;
+}
+.see-body {
+  top: 10px;
+  right: 10px;
+  color: #095fae;
+  font-weight: 520;
+  padding: 8px 11px;
+  gap: 4px;
+}
+.measure-reading.vertical + .see-body {
+  left: 10px;
+  right: auto;
+}
+.markers.focused .far.extension {
+  stroke: #097aea;
+}
+@container (max-height: 152px) {
+  .measure-reading {
+    font-size: 12px;
+    padding: 4px 8px;
+    top: auto;
+    bottom: 5px;
+  }
+  .measure-reading strong {
+    font-size: 13px;
+  }
+  .see-body {
+    top: 5px;
+    right: 5px;
+    padding: 5px 9px;
+    font-size: 12px;
+  }
+}
+@media (max-width: 800px) {
+  .markers .tape {
+    stroke-width: 1.6;
+  }
+  .markers .outline {
+    stroke-width: 2.8;
+  }
+  .markers.focused .tape {
+    stroke-width: 3;
+  }
+  .markers.focused .outline {
+    stroke-width: 5;
+  }
 }
 .measure-tip {
   margin-block: 19px;
@@ -325,6 +485,9 @@
   font-size: 14px;
 }
 @media (max-width: 800px) {
+  .app:not(.pulled) .measure-scroll section h2 {
+    position: static;
+  }
   .measure-tabs {
     margin: 6px var(--pad);
   }
@@ -354,7 +517,7 @@
   .pulled .panel:has(.measure-list) {
     height: 100%;
   }
-  .pulled:has(.measure-list) .studio {
+  .pulled:not(.expanded):has(.measure-list) .studio {
     visibility: hidden;
   }
   .app[data-keyboard] .panel:has(.measure-list) {

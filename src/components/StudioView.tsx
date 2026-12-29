@@ -11,7 +11,10 @@ import {
   Tags,
   RotateCcw,
   Pause,
+  X,
 } from 'lucide-preact'
+import { projectTape } from '../engine/tape'
+import { drawTape, MeasurementTape } from './MeasurementTape'
 import { Studio, finishes, initialYaw } from '../engine/scene'
 import type { MeshData } from '../engine/mesh'
 import { fields, type Key, type Measures, type Inputs } from '../engine/measurements'
@@ -25,6 +28,8 @@ interface Props {
   art?: Artwork
   unit: Unit
   focus?: Key
+  editing?: boolean
+  select?: (k?: Key) => void
   onPick: (k: Key) => void
   guideYaw?: number
   simulation?: boolean
@@ -40,6 +45,14 @@ const views: [string, number][] = [
   ['侧面', -Math.PI / 2],
   ['背面', Math.PI],
 ]
+const overviewPitch = 0.12
+function measureView(key: Key, mesh: MeshData) {
+  const length = mesh.guides[key].length === 2
+  // Separate both arcs and show the entire heel-to-toe length in profile.
+  const yaw = key === 'foot' ? -Math.PI / 2 : length ? 0 : initialYaw
+  const pitch = key === 'ball' || key === 'footWidth' ? 0.42 : length ? 0 : 0.18
+  return { yaw, pitch }
+}
 const tags: Key[] = ['head', 'chest', 'waist', 'hip']
 export default function StudioView({
   m,
@@ -48,6 +61,8 @@ export default function StudioView({
   art,
   unit,
   focus,
+  editing,
+  select,
   onPick,
   expanded,
   expand,
@@ -74,35 +89,41 @@ export default function StudioView({
     const s = stage.current,
       host = main.current
     if (!s || !host) return
-    const { mesh, m } = details.current
+    const { mesh, m, focus } = details.current
     const w = host.clientWidth,
       h = host.clientHeight
     const facing = Math.cos(s.state.yaw)
     const hide =
-      gesture.current.size > 0 || s.state.spin || s.state.zoom > 1.2 || facing < 0.54 || h < 120
+      h < 120 ||
+      (!focus && (gesture.current.size > 0 || s.state.spin || s.state.zoom > 1.2 || facing < 0.54))
     host.classList.toggle('turning', hide)
     host.classList.add('ready')
     const h1 = s.project([0, 0, 0])[1],
       h2 = s.project([0, m.height, 0])[1]
     host.style.setProperty('--feet', h1 + 'px')
     host.style.setProperty('--floor-width', (h1 - h2) * 0.62 + 'px')
+    if (hide) return
     host.querySelectorAll<HTMLElement>('[data-marker]').forEach((el) => {
       const k = el.dataset.marker as Key
       const line = mesh.guides[k]
       if (!line) return
-      const side = Number(el.dataset.side)
-      const sorted = line.map((p) => s.project(p)).sort((a, b) => (a[0] - b[0]) * side)
-      const tape = host.querySelector('[data-tape]')
-      if (tape) {
-        const contour = line.map((p) => s.project(p).slice(0, 2).join(','))
-        tape.setAttribute('d', 'M' + contour.join('L') + (contour.length > 2 ? 'Z' : ''))
-      }
-      const [x, y] = k === 'height' ? s.project([0, m.height * 0.96, 0]) : sorted.at(-1)!
-      const endX = w * 0.5 + side * Math.min(w * 0.46, Math.max(h * 0.443, 155))
+      const group = host.querySelector<SVGGElement>('[data-guide="' + k + '"]')!
+      const shape = projectTape(
+        k,
+        line.map((p) => s.project(p)),
+        w,
+        h,
+      )
+      drawTape(group.querySelector<SVGGElement>('.tape')!, shape)
+      const side = focus ? (shape.right[0] < w / 2 - 15 ? -1 : 1) : Number(el.dataset.side)
+      const [x, y] = side === 1 ? shape.right : shape.left
+      const endX = w * 0.5 + side * Math.min(w * 0.46, Math.max(h * 0.443, focus ? 180 : 155))
+      let end = startX(el, side, endX)
+      let tx = side === 1 ? end - 6 : end + el.offsetWidth + 6
       // On short phone screens give each side two separate label slots,
       // keeping the first row clear of the view and full-screen controls.
       const lowerSlot = k === 'hip' || k === 'waist'
-      const endY = Math.max(
+      let endY = Math.max(
         h < 480 ? (lowerSlot ? Math.min(h - 18, 115) : 65) : 26,
         Math.min(
           h - 26,
@@ -121,16 +142,37 @@ export default function StudioView({
               h,
         ),
       )
-      const end = startX(el, side, endX)
+      let bend = x + side * Math.min(Math.abs(tx - x) * 0.65, Math.max(20, Math.abs(y - endY) * 0.65))
+      if (focus) {
+        // A hand or shoulder can reach into the label column on a phone.
+        // Route the leader above or below the limb in that case.
+        const tight = (tx - x) * side < (k === 'shoulder' ? 12 : 35)
+        const vertical = k === 'height' || k === 'waistHeight' || k === 'kneeHeight'
+        if (vertical) {
+          // Anchor the number on the free side of the dimension line.
+          if (x + el.offsetWidth + 24 > w) {
+            end = x - el.offsetWidth - 16
+            tx = x - 11
+          } else {
+            end = Math.max(end, x + 15)
+            tx = end - 5
+          }
+          endY = k === 'height' ? y + Math.abs(shape.ends[0][1] - shape.ends[1][1]) * 0.17 : y
+          bend = x
+        } else {
+          const offset = tight
+            ? (y < h * 0.65 && k !== 'shoulder' ? 1 : -1) * Math.min(95, h * 0.26)
+            : (y < h / 2 ? -1 : 1) * Math.min(32, h * 0.08)
+          endY = y + offset
+          bend = tight ? x : x + side * 18
+          if (tight) tx = Math.max(end + 10, Math.min(end + el.offsetWidth - 10, x))
+        }
+        endY = Math.max(75, Math.min(h - el.offsetHeight / 2 - 6, endY))
+      }
       el.style.transform = 'translate(' + end + 'px,' + (endY - el.offsetHeight / 2) + 'px)'
-      const tx = side === 1 ? end - 6 : end + el.offsetWidth + 6
-      const lineEl = host.querySelector('[data-guide="' + k + '"]')
-      const ex = x + side * 20
-      lineEl
-        ?.querySelector('path')
-        ?.setAttribute('d', 'M' + x + ' ' + y + ' L' + ex + ' ' + endY + ' L' + tx + ' ' + endY)
-      lineEl?.querySelector('circle')?.setAttribute('cx', String(x))
-      lineEl?.querySelector('circle')?.setAttribute('cy', String(y))
+      group
+        .querySelector('.leader')!
+        .setAttribute('d', 'M' + x + ' ' + y + ' L' + bend + ' ' + endY + ' L' + tx + ' ' + endY)
     })
     function startX(el: HTMLElement, side: number, endX: number) {
       return Math.max(7, Math.min(w - 7 - el.offsetWidth, side === 1 ? endX - el.offsetWidth : endX))
@@ -145,6 +187,7 @@ export default function StudioView({
       return
     }
     stage.current = s
+    if (!art && !simulation) s.state.pitch = overviewPitch
     s.onChange = align
     const host = main.current!
     const obs = new ResizeObserver(() => s.setSize(host.clientWidth, host.clientHeight))
@@ -168,7 +211,13 @@ export default function StudioView({
   }, [color, art])
   useEffect(() => {
     stage.current?.refresh()
-  }, [labels, focus, unit, art])
+  }, [labels, focus, unit, art, editing, expanded])
+  const priorMeasurement = useRef(false)
+  useEffect(() => {
+    if (focus) setLabels(true)
+    if (focus || (priorMeasurement.current && !art && !simulation)) choose(0)
+    priorMeasurement.current = !!focus
+  }, [focus])
   const priorGuide = useRef(false)
   useEffect(() => {
     if (guideYaw !== undefined) {
@@ -185,7 +234,12 @@ export default function StudioView({
     setSpin(false)
     setMenu(false)
     setView(i)
-    stage.current?.animate(views[i][1])
+    if (focus) {
+      const { yaw, pitch } = measureView(focus, mesh)
+      stage.current?.animate(i === 0 ? yaw : views[i][1], 1, pitch)
+    } else {
+      stage.current?.animate(views[i][1], 1, !art && !simulation && i === 0 ? overviewPitch : 0.045)
+    }
   }
   const [sample, setSample] = useState('')
   const touch = useRef<[number, number] | null>(null)
@@ -293,33 +347,43 @@ export default function StudioView({
           </button>
         )}
         {!simulation && !failed && !art && labels && (
-          <div class="markers">
+          <div class={'markers' + (focus ? ' focused' : '')}>
             <svg width="100%" height="100%" aria-hidden="true">
-              {focus && <path data-tape="" />}
               {marked.map((k) => (
                 <g key={k} data-guide={k}>
-                  <path />
-                  <circle r="4.5" />
+                  <path class="leader" />
+                  <MeasurementTape />
                 </g>
               ))}
             </svg>
             {marked.map((k, i) => (
-              <button
-                class={'marker ' + (focus === k ? 'selected' : '')}
+              <div
+                class={'marker ' + (focus ? 'selected' : '')}
                 key={k}
                 data-side={i % 2 ? -1 : 1}
                 data-marker={k}
-                onClick={() => {
-                  if (!expanded) onPick(k)
-                  else setLabels(false)
-                }}
               >
-                <span>{fields[k][0]}</span>
-                <strong>
-                  {inputs && inputs[k] === undefined && '≈ '}
-                  {amount(inputs?.[k] ?? m[k], unit)} <small>{unit}</small>
-                </strong>
-              </button>
+                <button
+                  class="marker-value"
+                  onClick={() => {
+                    if (expanded) {
+                      if (editing) expand()
+                      else select?.(focus ? undefined : k)
+                    } else onPick(k)
+                  }}
+                >
+                  <span>{fields[k][0]}</span>
+                  <strong>
+                    {inputs && inputs[k] === undefined && '≈ '}
+                    {amount(inputs?.[k] ?? m[k], unit)} <small>{unit}</small>
+                  </strong>
+                </button>
+                {focus && !editing && (
+                  <button class="unpin" aria-label="显示常用标注" onClick={() => select?.()}>
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
             ))}
           </div>
         )}

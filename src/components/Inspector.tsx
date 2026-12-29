@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import {
   ChevronRight,
   ChevronLeft,
@@ -19,6 +19,10 @@ import MeasurementDiagram from './MeasurementDiagram'
 interface Props {
   inputs: Inputs
   mesh: MeshData
+  preview: (v?: Inputs) => void
+  selected?: Key
+  pin: (k: Key) => void
+  showBody: () => void
   change: (v: Inputs) => Promise<boolean>
   unit: Unit
   setUnit: (v: Unit) => void
@@ -33,6 +37,9 @@ interface Props {
 function Editor({
   inputs,
   mesh,
+  preview,
+  pin,
+  showBody,
   unit,
   focus,
   pick,
@@ -58,6 +65,18 @@ function Editor({
     input.current?.blur()
   }, [focus])
 
+  const parsed = /^\d*([.,]\d*)?$/.test(value.trim()) && Number.isFinite(numeric)
+  const inRange = parsed && numeric >= amount(min, unit) && numeric <= amount(max, unit)
+  const cm = Math.min(max, Math.max(min, Math.round(numeric * factor * 10) / 10))
+  useEffect(() => {
+    if (draft === undefined || (value.trim() && !inRange)) return
+    const updated = { ...inputs }
+    if (value.trim()) updated[focus] = cm
+    else delete updated[focus]
+    if (updated[focus] !== saved && !invalid(updated)) preview(updated)
+    return () => preview(undefined)
+  }, [draft, focus, inputs, preview])
+
   function edit(text: string) {
     setDraft(text)
     setError('')
@@ -79,20 +98,19 @@ function Editor({
       const updated = { ...inputs }
       if (clear || !value.trim()) delete updated[focus]
       else {
-        if (!/^\d*([.,]\d*)?$/.test(value.trim()) || !Number.isFinite(numeric))
-          return setError('请输入有效的数字')
-        const cm = Math.round(numeric * factor * 10) / 10
+        if (!parsed) return setError('请输入有效的数字')
         // Allow the rounded, displayed inch equivalents of both limits.
-        if (numeric < amount(min, unit) || numeric > amount(max, unit))
+        if (!inRange)
           return setError(
             '请输入 ' + amount(min, unit) + '–' + amount(max, unit) + ' ' + unit + ' 之间的数值',
           )
-        updated[focus] = Math.min(max, Math.max(min, cm))
+        updated[focus] = cm
       }
       const message = invalid(updated)
       if (message) return setError(message)
       if (!(await change(updated))) return setError('与其他尺寸不匹配，请检查测量位置和数值。')
     }
+    if (!next) pin(focus)
     pick(next)
   }
   return (
@@ -107,7 +125,14 @@ function Editor({
         </button>
       </header>
       <div class="panel-scroll">
-        <MeasurementDiagram name={focus} mesh={mesh} />
+        <MeasurementDiagram
+          name={focus}
+          mesh={mesh}
+          showBody={showBody}
+          reading={
+            !value.trim() ? '≈ ' + estimate + ' ' + unit : inRange ? amount(cm, unit) + ' ' + unit : '—'
+          }
+        />
         <p class="measure-tip">{tip}</p>
         <div class="entry-block">
           <div class="entry">
@@ -202,6 +227,23 @@ export function Inspector(props: Props) {
   const order = sections.flatMap(([, items]) => items)
   // Keep the list mounted to preserve the scroll position when returning.
   const list = useRef<HTMLDivElement>(null)
+  // Keep the pinned row visible as the sheet shrinks after Done. Use the
+  // scroll container only, so this never moves the page under the keyboard.
+  useLayoutEffect(() => {
+    const box = list.current
+    if (!box || focus || !props.selected) return
+    const row = box.querySelector<HTMLElement>('[aria-current="true"]')
+    if (!row) return
+    const observer = new ResizeObserver(() => {
+      const bounds = box.getBoundingClientRect()
+      const item = row.getBoundingClientRect()
+      const top = bounds.top + (tab === 0 ? 0 : Math.min(35, Math.max(0, bounds.height - item.height)))
+      if (item.bottom > bounds.bottom) box.scrollTop += item.bottom - bounds.bottom
+      else if (item.top < top) box.scrollTop -= top - item.top
+    })
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [focus, props.selected, tab])
   // Mobile Safari keeps the layout viewport tall while the keyboard covers
   // it. Keep Done, the focused field and the next-item control reachable.
   useLayoutEffect(() => {
@@ -281,6 +323,7 @@ export function Inspector(props: Props) {
                     return (
                       <button
                         class="measure-row"
+                        aria-current={props.selected === k ? 'true' : undefined}
                         key={k}
                         onClick={() => pick(k)}
                         disabled={busy}

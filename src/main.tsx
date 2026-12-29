@@ -146,7 +146,8 @@ function App({
   const reference = useMemo(() => (guide < 0 ? undefined : guideTexture(guide)), [guide])
   const [openSample] = useState(() => new URLSearchParams(location.search).get('view') === 'husky')
   const [step, setStep] = useState(openSample ? 1 : 0),
-    [focus, setFocus] = useState<Key>()
+    [focus, setFocus] = useState<Key>(),
+    [selected, setSelected] = useState<Key>()
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [notice, setNotice] = useState('')
@@ -164,6 +165,31 @@ function App({
     alertTimer = useRef<number>(0)
   const [mesh, setMesh] = useState(first),
     [fitting, setFitting] = useState(false)
+  // A valid draft can be examined on both models, but never reaches storage,
+  // simulation or download until the user confirms this measurement.
+  const [trial, setTrial] = useState<Inputs>()
+  const [preview, setPreview] = useState<{ inputs: Inputs; mesh: MeshData }>()
+  useEffect(() => {
+    if (!focus || !trial) {
+      setPreview(undefined)
+      return
+    }
+    let current = true
+    const timer = window.setTimeout(async () => {
+      try {
+        const body = await makeSuit(trial)
+        if (current && body.residual <= 1) setPreview({ inputs: trial, mesh: body })
+      } catch {
+        // Keep the saved mesh. Confirmation reports any fit error inline.
+      }
+    }, 140)
+    return () => {
+      current = false
+      clearTimeout(timer)
+    }
+  }, [focus, trial, makeSuit])
+  const live = focus && trial && preview?.inputs === trial ? preview : undefined
+  const viewMesh = live?.mesh ?? mesh
   const m = mesh.values
   const swipe = useRef(0)
   function toast(msg: string) {
@@ -176,8 +202,10 @@ function App({
     if (keys.every((k) => next[k] === inputs[k])) return true
     setFitting(true)
     try {
-      const nextMesh = await makeSuit(next)
+      const nextMesh =
+        live && keys.every((k) => next[k] === live.inputs[k]) ? live.mesh : await makeSuit(next)
       if (!Number.isFinite(nextMesh.residual) || nextMesh.residual > 1) return false
+      if (!Object.keys(next).length) setSelected(undefined)
       setInputs(next)
       setMesh(nextMesh)
     } catch {
@@ -259,13 +287,14 @@ function App({
         else if (expanded) setExpanded(false)
         else if (focus) setFocus(undefined)
         else if (guide >= 0) setGuide(-1)
+        else if (selected && !lab && step === 0 && !sheet) setSelected(undefined)
         else if (lab && !sheet) toggleLab(false)
         else setSheet(false)
       }
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [help, expanded, guide, lab, sheet, focus])
+  }, [help, expanded, guide, lab, sheet, focus, selected, step])
   const grip = (
     <button
       class="grip"
@@ -362,13 +391,15 @@ function App({
             <>
               {render3D ? (
                 <StudioView
-                  m={m}
-                  mesh={mesh}
+                  m={viewMesh.values}
+                  mesh={viewMesh}
                   art={display}
                   guideYaw={panels[guide]?.yaw}
                   unit={unit}
-                  focus={focus}
-                  inputs={inputs}
+                  focus={step === 0 && guide < 0 ? (focus ?? selected) : undefined}
+                  editing={!!focus}
+                  select={setSelected}
+                  inputs={live?.inputs ?? inputs}
                   onPick={setFocus}
                   expanded={expanded}
                   expand={() => setExpanded(!expanded)}
@@ -395,7 +426,14 @@ function App({
                     />
                   ) : step === 0 ? (
                     <Inspector
-                      mesh={mesh}
+                      mesh={viewMesh}
+                      preview={setTrial}
+                      selected={selected}
+                      pin={(k) => {
+                        setSelected(k)
+                        setSheet(false)
+                      }}
+                      showBody={() => setExpanded(true)}
                       inputs={inputs}
                       change={change}
                       unit={unit}

@@ -353,25 +353,25 @@ main {
   transition-duration: 0.1s;
   visibility: hidden;
 }
-.markers path {
+.markers .leader {
   fill: none;
   stroke: #849abbb5;
   stroke-width: 1.15;
 }
-.markers circle {
-  fill: #0076ff;
-  stroke: #fff;
-  stroke-width: 2;
-  filter: drop-shadow(0 0 3px #6d9cf7);
+.marker-value {
+  flex-direction: column;
+  align-items: flex-start;
+  min-height: 36px;
+  gap: inherit;
+  letter-spacing: inherit;
 }
 .marker {
   position: absolute;
   top: 0;
   left: 0;
   display: flex;
-  flex-direction: column;
   pointer-events: auto;
-  align-items: flex-start;
+  align-items: center;
   font-size: 12px;
   color: #7c8494;
   line-height: 1.25;
