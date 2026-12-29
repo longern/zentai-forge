@@ -5,6 +5,7 @@ import {
   BufferGeometry,
   CanvasTexture,
   DoubleSide,
+  Group,
   Mesh,
   OrthographicCamera,
   Scene,
@@ -36,6 +37,7 @@ export class Studio {
   private disposed = false
   private camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 20)
   private scene = new Scene()
+  private pivot = new Group()
   private surface = new MeshStandardMaterial({ side: DoubleSide, metalness: 0.05, roughness: 0.52 })
   private grid = new BufferGeometry()
   private thermal = new MeshBasicMaterial({ side: DoubleSide, vertexColors: true })
@@ -59,7 +61,8 @@ export class Studio {
   constructor(el: HTMLCanvasElement, fail: () => void) {
     this.renderer = new WebGPURenderer({ canvas: el, device, alpha: true, antialias: true })
     this.renderer.setPixelRatio(Math.min(2.25, window.devicePixelRatio || 1))
-    this.scene.add(this.model, new HemisphereLight(0xf8faff, 0xc1d1ee, 1.02))
+    this.pivot.add(this.model)
+    this.scene.add(this.pivot, new HemisphereLight(0xf8faff, 0xc1d1ee, 1.02))
     for (const [x, y, z, power, color] of [
       [-4, 6, 4, 2.05, 0xffffff],
       [4, 2, 1, 1, 0xe2ebff],
@@ -136,12 +139,17 @@ export class Studio {
     this.refresh()
   }
   setMaterial(id: number, art?: Artwork) {
-    if (this.design !== art || !this.surface.map || !art) {
+    if (this.design?.sample !== art?.sample) {
+      if (this.design?.sample) this.pivot.remove(this.design.sample.scene)
+      if (art?.sample) this.pivot.add(art.sample.scene)
+      this.model.visible = !art?.sample
+    }
+    if (this.design !== art || !art) {
       this.design = art
       this.surface.map?.dispose()
       this.surface.map = null
       this.surface.color.set(art ? '#ffffff' : finishes[id].color)
-      if (art) {
+      if (art && !art.sample) {
         const map = new CanvasTexture(art.canvas)
         map.flipY = false
         map.colorSpace = SRGBColorSpace
@@ -157,7 +165,9 @@ export class Studio {
     if (!this.active || this.disposed) return
     const { yaw, pitch, zoom } = this.state
     const margin = this.h < 435 ? 1.08 : 1.095
-    this.span = Math.max(this.height * margin, (this.height * 0.91 * this.h) / this.w) / zoom
+    const height = this.design?.sample?.height ?? this.height
+    const width = this.design?.sample ? 1.57 : this.height * 0.91
+    this.span = Math.max(height * margin, (width * this.h) / this.w) / zoom
     const a = (this.span * this.w) / this.h / 2
     this.originY = 0
     Object.assign(this.camera, {
@@ -167,14 +177,14 @@ export class Studio {
       right: a,
     })
     this.camera.updateProjectionMatrix()
-    this.model.rotation.set(pitch, yaw, 0, 'XYZ')
+    this.pivot.rotation.set(pitch, yaw, 0, 'XYZ')
     this.renderer.render(this.scene, this.camera)
     this.onChange?.()
   }
   project(point: number[]) {
     const [x, y, z] = point
-    const v = new Vector3(x / 100, y / 100 - this.height / 2, z / 100)
-      .applyMatrix4(this.model.matrixWorld)
+    const v = new Vector3(x / 100, y / 100 - (this.design?.sample?.height ?? this.height) / 2, z / 100)
+      .applyMatrix4(this.pivot.matrixWorld)
       .project(this.camera)
     return [(v.x + 1) * this.w * 0.5, (1 - v.y) * this.h * 0.5]
   }
@@ -219,6 +229,7 @@ export class Studio {
     cancelAnimationFrame(this.frame)
     this.grid.dispose()
     this.disposed = true
+    if (this.design?.sample) this.pivot.remove(this.design.sample.scene)
     this.surface.map?.dispose()
     this.surface.dispose()
     this.clearStitches()

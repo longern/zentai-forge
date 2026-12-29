@@ -778,6 +778,10 @@ main {
   gap: 12px;
   width: 100%;
 }
+a.row-btn {
+  color: inherit;
+  text-decoration: none;
+}
 .row-btn svg {
   width: 19px;
   color: var(--blue);
@@ -800,6 +804,7 @@ main {
   color: var(--blue);
 }
 .file div {
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 6px;

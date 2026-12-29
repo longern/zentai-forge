@@ -10,3 +10,8 @@ smoothing, decimation, garment-specific UV mapping, an approximate
 measurement projection and quantization. The generated GLB is a
 modified surface in a fitted shape. These modifications are not
 maintained or endorsed by Google.
+
+The Husky example in public/examples/husky is a further modification of
+the fitted shell. It has an open neckline, remapped fingertip UVs, a
+custom texture, a zipper proxy and a separate swept tail. Its garment
+layout has been adjusted to the open neckline and tapered ankles.

@@ -31,10 +31,10 @@ import {
   hints,
   loadFile,
   renderLayout,
-  sample,
   exportGuide,
   type Artwork,
 } from './engine/art'
+import { examplePath, loadHusky } from './engine/husky'
 import './style.css'
 import './components/simulation.css'
 
@@ -85,6 +85,22 @@ function Layout({
     </section>
   )
 }
+function SampleDownloads() {
+  return (
+    <>
+      <a class="row-btn" href={examplePath + 'seams.png'} download="Husky-seams.png">
+        <ScanLine />
+        主体缝线示意图
+        <Download />
+      </a>
+      <a class="row-btn" href={examplePath + 'tail.png'} download="Husky-tail.png">
+        <Layers />
+        尾巴拼片图
+        <Download />
+      </a>
+    </>
+  )
+}
 function Details({ close }: { close: () => void }) {
   return (
     <div class="shade" onClick={close}>
@@ -125,6 +141,11 @@ function Details({ close }: { close: () => void }) {
           这套 11 区 UV
           以参考图的中央连片和左右五对轮廓为基础。点「版型对照」可以查看各片对应的身体部位和候选缝边。后头、掌片、拇指、鞋底的分区为推测。导出文件为像素图稿，未校准实物比例、缝份或面料缩率，打样前须由版师复核。
         </p>
+        <h2>哈士奇示例</h2>
+        <p>
+          在「导入设计」轻点「试用哈士奇示例」，可旋转查看无头连体衣、背中拉链和卷尾。示例固定使用 175 cm
+          人形及配套的 11 片主体图稿，尾巴单独展开。量体、版型对照和弹力实验仍使用标准衣壳。
+        </p>
         <h2>弹力实验</h2>
         <p>
           从顶部心电波形图标进入。按当前量体数据试算贴合、压强和拉伸，或对照原 UV
@@ -164,7 +185,8 @@ function App({
     history.replaceState(null, '', url)
   }
   const reference = useMemo(() => (guide < 0 ? undefined : guideTexture(guide)), [guide])
-  const [step, setStep] = useState(0),
+  const [openSample] = useState(() => new URLSearchParams(location.search).get('view') === 'husky')
+  const [step, setStep] = useState(openSample ? 1 : 0),
     [more, setMore] = useState(false),
     [focus, setFocus] = useState<Key>()
   const [busy, setBusy] = useState(false),
@@ -254,10 +276,19 @@ function App({
     })
   }
   function showExample() {
-    setArt(sample())
-    setError('')
-    setSheet(false)
+    task(async () => {
+      setArt(await loadHusky())
+      setPrompt(false)
+      setSheet(false)
+    })
   }
+  useEffect(() => {
+    if (openSample) showExample()
+  }, [])
+  useEffect(() => {
+    const sample = art?.sample
+    return () => sample?.dispose()
+  }, [art])
   function openInput() {
     input.current?.click()
   }
@@ -452,7 +483,10 @@ function App({
                               <FileBox />
                               <b>{art.name}</b>
                               <span>
-                                {art.canvas.width} × {art.canvas.height} px　·　轻点替换
+                                {art.sample
+                                  ? '175 cm 固定示例'
+                                  : `${art.canvas.width} × ${art.canvas.height} px`}
+                                　·　轻点替换
                               </span>
                             </>
                           ) : (
@@ -471,37 +505,51 @@ function App({
                             {error}
                           </p>
                         )}
-                        <h2>交给自己的 AI 工具</h2>
-                        <p>
-                          把标准 GLB 和设计图一起交给支持保留 UV 的纹理工具。要求它只更改基础色贴图。
-                        </p>
-                        <button
-                          class="row-btn"
-                          onClick={async () => {
-                            try {
-                              await navigator.clipboard.writeText(hints)
-                              toast('已复制设计提示词')
-                            } catch {
-                              setPrompt(!showPrompt)
-                            }
-                          }}
-                        >
-                          <Copy />
-                          复制设计提示词
-                          <ChevronRight />
-                        </button>
-                        {showPrompt && (
-                          <textarea readOnly onFocus={(e) => e.currentTarget.select()} value={hints} />
+                        {art?.sample ? (
+                          <>
+                            <h2>示例文件</h2>
+                            <p>转到背面可查看拉链和卷尾。衣身展开为 11 片，尾巴另分 4 片。</p>
+                            <SampleDownloads />
+                          </>
+                        ) : (
+                          <>
+                            <h2>交给自己的 AI 工具</h2>
+                            <p>
+                              把标准 GLB 和设计图一起交给支持保留 UV 的纹理工具。要求它只更改基础色贴图。
+                            </p>
+                            <button
+                              class="row-btn"
+                              onClick={async () => {
+                                try {
+                                  await navigator.clipboard.writeText(hints)
+                                  toast('已复制设计提示词')
+                                } catch {
+                                  setPrompt(!showPrompt)
+                                }
+                              }}
+                            >
+                              <Copy />
+                              复制设计提示词
+                              <ChevronRight />
+                            </button>
+                            {showPrompt && (
+                              <textarea
+                                readOnly
+                                onFocus={(e) => e.currentTarget.select()}
+                                value={hints}
+                              />
+                            )}
+                            <button
+                              class="row-btn"
+                              disabled={busy}
+                              onClick={() => task(() => exportGuide(mesh))}
+                            >
+                              <ScanLine />
+                              下载 UV 模板
+                              <Download />
+                            </button>
+                          </>
                         )}
-                        <button
-                          class="row-btn"
-                          disabled={busy}
-                          onClick={() => task(() => exportGuide(mesh))}
-                        >
-                          <ScanLine />
-                          下载 UV 模板
-                          <Download />
-                        </button>
                         {art && (
                           <button
                             class="row-btn"
@@ -537,7 +585,7 @@ function App({
                           disabled={busy}
                           onClick={() => (art ? (setArt(undefined), setError('')) : showExample())}
                         >
-                          {art ? '移除设计' : '试用示例设计'}
+                          {art ? '移除设计' : '试用哈士奇示例'}
                         </button>
                       </footer>
                     </>
@@ -549,15 +597,21 @@ function App({
                       <div class="empty">
                         <Layers />
                         <h2>先导入一份设计</h2>
-                        <p>使用自己的文件，或通过示例查看 11 个印花分区。</p>
+                        {error ? (
+                          <p role="alert" class="error">
+                            {error}
+                          </p>
+                        ) : (
+                          <p>使用自己的文件，或通过示例查看 11 个印花分区。</p>
+                        )}
                       </div>
                       <footer class="actions">
-                        <button class="primary" onClick={() => go(1)}>
+                        <button class="primary" disabled={busy} onClick={() => go(1)}>
                           前往导入设计
                           <ArrowRight />
                         </button>
-                        <button class="reset" onClick={showExample}>
-                          试用示例设计
+                        <button class="reset" disabled={busy} onClick={showExample}>
+                          {busy ? '正在加载示例…' : '试用哈士奇示例'}
                         </button>
                       </footer>
                     </>
@@ -598,8 +652,11 @@ function App({
                             {format === f.id && <Check />}
                           </button>
                         ))}
+                        {art.sample && <SampleDownloads />}
                         <p>
-                          这是按 UV 展开的印花图稿，未标定实物比例和缝份。请先由版师确认裁片与拼接方向。
+                          {art.sample
+                            ? '示例采用预先校正的无头版图，踝部按 8% 缩量试排。缝线为推算结果，未标定实物比例和缝份。'
+                            : '这是按 UV 展开的印花图稿，未标定实物比例和缝份。请先由版师确认裁片与拼接方向。'}
                         </p>
                         {error && (
                           <p role="alert" class="error">

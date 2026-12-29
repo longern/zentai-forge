@@ -2,11 +2,12 @@ import { zipSync, strToU8 } from 'fflate'
 import { width, height } from './atlas.ts'
 import regions from './regions.json'
 import { readGLB, maxFile, writeGLB } from './glb.ts'
+import { isHusky, loadHusky, type Example } from './husky.ts'
 import type { MeshData } from './mesh.ts'
 
 export const hints =
   '请以我上传的 Zentai GLB 为基础，将参考图的服装设计绘制到原 UV 对应的基础色贴图。保持网格、尺寸、姿势、节点、UV 和顶点位置不变，不要重拓扑或添加配件。请交付一个使用内嵌 PNG 基础色贴图的单网格、单材质、未压缩 GLB，或一张遵循原 UV 排布的 3:4 PNG 贴图，建议 2400 × 3200 像素。请勿返回渲染效果图。'
-export type Artwork = { canvas: HTMLCanvasElement; name: string; sample?: boolean; blank?: boolean }
+export type Artwork = { canvas: HTMLCanvasElement; name: string; sample?: Example; blank?: boolean }
 export function download(file: Blob, name: string) {
   const a = document.createElement('a'),
     url = URL.createObjectURL(file)
@@ -29,6 +30,7 @@ export function png(c: HTMLCanvasElement) {
   )
 }
 export async function exportModel(mesh: MeshData, art?: Artwork) {
+  if (art?.sample) return download(art.sample.file, 'Husky.glb')
   const c = art?.canvas ?? canvas()
   if (!art) {
     const g = c.getContext('2d')!
@@ -47,7 +49,12 @@ export async function loadFile(file: File, mesh: MeshData): Promise<Artwork> {
   const model = /\.glb$/i.test(file.name)
   if (!model && !/\.(png|jpe?g|webp)$/i.test(file.name))
     throw Error('请选择 GLB 或对应的 PNG、JPEG、WebP 贴图。')
-  const blob = model ? readGLB(await file.arrayBuffer(), mesh) : file
+  let blob: Blob = file
+  if (model) {
+    const data = await file.arrayBuffer()
+    if (await isHusky(data)) return loadHusky(data)
+    blob = readGLB(data, mesh)
+  }
   const img = new Image(),
     url = URL.createObjectURL(blob)
   try {
@@ -76,55 +83,50 @@ export async function loadFile(file: File, mesh: MeshData): Promise<Artwork> {
     URL.revokeObjectURL(url)
   }
 }
-// An original colour study makes the round trip testable without an AI account.
-export function sample(): Artwork {
-  const c = canvas(width * 2, height * 2),
-    g = c.getContext('2d')!
-  g.scale(2, 2)
-  const wash = g.createLinearGradient(0, 60, 0, 1510)
-  for (const [t, color] of ['#431875', '#9b54e4', '#f78b9c', '#ffbe79', '#a13791'].entries())
-    wash.addColorStop(t / 4, color)
-  g.fillStyle = wash
-  g.fillRect(0, 0, width, height)
-  g.strokeStyle = 'rgba(255,255,255,.29)'
-  g.lineWidth = 2.5
-  for (let i = -240; i < 1800; i += 25) {
-    g.beginPath()
-    g.moveTo(0, i)
-    g.bezierCurveTo(320, i + Math.sin(i / 190) * 355, 810, i - 310, 1200, i + 90)
-    g.stroke()
-  }
-  return { canvas: c, name: '霞光 · 测试渐变', sample: true }
-}
 // Use a common clip for preview, vector output and individual PNG exports.
 export const regionList = Object.entries(regions)
 const outline = new Path2D(Object.values(regions).join(' '))
+function layoutRegions(art: Artwork) {
+  return art.sample ? Object.entries({ ...regions, ...art.sample.outlines }) : regionList
+}
 export function renderLayout(art: Artwork, lines: boolean, zoom = 1) {
   const c = canvas(Math.round(width * zoom), Math.round(height * zoom)),
     g = c.getContext('2d')!
   g.scale(zoom, zoom)
   g.save()
-  g.clip(outline)
+  const clip = art.sample
+    ? new Path2D(
+        layoutRegions(art)
+          .map(([, d]) => d)
+          .join(' '),
+      )
+    : outline
+  g.clip(clip)
   g.drawImage(art.canvas, 0, 0, width, height)
   g.restore()
   if (lines) {
     g.strokeStyle = '#466791'
     g.lineWidth = 1.4
-    g.stroke(outline)
+    g.stroke(clip)
   }
   return c
 }
 export async function exportLayout(art: Artwork, format: 'png' | 'svg' | 'zip') {
-  const c = renderLayout(art, false, art.canvas.width / width)
+  // The example artwork is already clipped and has transparent margins.
+  const c = art.sample ? art.canvas : renderLayout(art, false, art.canvas.width / width)
   if (format === 'png') return download(await png(c), 'Zentai-atlas.png')
-  const paths = regionList.map(([key, d]) => '<path id="' + key + '" d="' + d + '"/>').join('')
+  const profile = art.sample ? 'Husky-175' : 'ZF-Atlas-3'
+  const pieces = layoutRegions(art)
+  const paths = pieces.map(([key, d]) => '<path id="' + key + '" d="' + d + '"/>').join('')
   if (format === 'svg') {
     const svg =
       '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1200 1600" width="' +
       c.width +
       '" height="' +
       c.height +
-      '"><title>ZF-Atlas-3 • UV artwork, no physical scale</title><image width="1200" height="1600" xlink:href="' +
+      '"><title>' +
+      profile +
+      ' • Print artwork, no physical scale</title><image width="1200" height="1600" xlink:href="' +
       c.toDataURL() +
       '"/><g id="reference" fill="none" stroke="#036fee" stroke-width=".75">' +
       paths +
@@ -133,7 +135,7 @@ export async function exportLayout(art: Artwork, format: 'png' | 'svg' | 'zip') 
   }
   const files: Record<string, Uint8Array> = {}
   const meta: Record<string, object> = {}
-  for (const [key, d] of regionList) {
+  for (const [key, d] of pieces) {
     const numbers = d.match(/-?[0-9.]+/g)!.map(Number)
     const xs = numbers.filter((_, i) => i % 2 === 0),
       ys = numbers.filter((_, i) => i % 2 === 1)
@@ -154,9 +156,9 @@ export async function exportLayout(art: Artwork, format: 'png' | 'svg' | 'zip') 
   files['layout.json'] = strToU8(
     JSON.stringify(
       {
-        profile: 'ZF-Atlas-3',
+        profile,
         units: 'pixels',
-        note: 'UV artwork only. No seam allowance or physical scale.',
+        note: 'Print artwork only. No seam allowance or physical scale.',
         width: c.width,
         height: c.height,
         regions: meta,
@@ -166,7 +168,9 @@ export async function exportLayout(art: Artwork, format: 'png' | 'svg' | 'zip') 
     ),
   )
   download(
-    new Blob([zipSync(files, { level: 0 }) as Uint8Array<ArrayBuffer>], { type: 'application/zip' }),
+    new Blob([zipSync(files, { level: 0 }) as Uint8Array<ArrayBuffer>], {
+      type: 'application/zip',
+    }),
     'Zentai-panels.zip',
   )
 }
