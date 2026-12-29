@@ -22,11 +22,12 @@ import {
 } from 'lucide-preact'
 import { Inspector } from './components/Inspector'
 import StudioView, { type Unit } from './components/StudioView'
-import { loadMeasures, storageKey, type Key, type Measures } from './engine/measurements'
+import { loadMeasures, storageKey, type Key, type Inputs, keys } from './engine/measurements'
 import { createTemplate, type MeshData } from './engine/mesh'
 import { exportModel, hints, loadFile, exportGuide, type Design } from './engine/art'
 import { examplePath, loadHusky } from './engine/husky'
 import './style.css'
+import './components/measurements.css'
 import './components/simulation.css'
 
 const steps = [
@@ -68,8 +69,9 @@ function Details({ close }: { close: () => void }) {
         </header>
         <h2>1　量体并下载白模</h2>
         <p>
-          填写贴身净尺寸。轻点数值可直接输入，点「更多尺寸」可设置内腿长、颈围等。拖动模型旋转，双指缩放，双击复位。材质颜色只用于预览。白模使用
-          GNM Body 拟合 15 项尺寸。站姿经过骨盆和脊柱调整，用于印花预览。手指和脚趾长度为估算值。
+          先填已知的贴身净尺寸。轻点尺寸查看量法示意，点「全部」可按部位查找 {keys.length}{' '}
+          项尺寸。「≈」表示自动估算，清空单项可恢复估算。点「完成」或切到相邻尺寸时保存。拖动模型旋转，双指缩放，双击复位。材质颜色只用于预览。白模使用
+          GNM Body 拟合。站姿经过骨盆和脊柱调整，用于印花预览。手指和脚趾长度为估算值。
         </p>
         <p>
           尺寸保存在本机浏览器。GLB
@@ -97,8 +99,8 @@ function Details({ close }: { close: () => void }) {
         </p>
         <h2>哈士奇示例</h2>
         <p>
-          在「导入设计」轻点「试用哈士奇示例」，可旋转查看无头连体衣、背中拉链和卷尾。示例固定使用 175 cm
-          人形及配套的 11 片主体图稿，尾巴单独展开。量体、版型对照和弹力实验仍使用标准衣壳。
+          在「导入设计」轻点「试用哈士奇示例」，可旋转查看无头连体衣、背中拉链和卷尾。示例固定使用 175
+          cm 人形及配套的 11 片主体图稿，尾巴单独展开。量体、版型对照和弹力实验仍使用标准衣壳。
         </p>
         <h2>弹力实验</h2>
         <p>
@@ -116,15 +118,18 @@ function App({
 }: {
   makeSuit: Awaited<ReturnType<typeof createTemplate>>
   first: MeshData
-  initial: Measures
+  initial: Inputs
 }) {
-  const [m, setM] = useState(initial),
+  const [inputs, setInputs] = useState(initial),
     [unit, setUnit] = useState<Unit>('cm')
   const [guide, setGuide] = useState(() =>
     new URLSearchParams(location.search).get('view') === 'pattern' ? 0 : -1,
   )
-  const [lab, setLab] = useState(() => new URLSearchParams(location.search).get('view') === 'simulation')
+  const [lab, setLab] = useState(
+    () => new URLSearchParams(location.search).get('view') === 'simulation',
+  )
   function toggleLab(v: boolean) {
+    setFocus(undefined)
     setLab(v)
     setSheet(false)
     setGuide(-1)
@@ -141,7 +146,6 @@ function App({
   const reference = useMemo(() => (guide < 0 ? undefined : guideTexture(guide)), [guide])
   const [openSample] = useState(() => new URLSearchParams(location.search).get('view') === 'husky')
   const [step, setStep] = useState(openSample ? 1 : 0),
-    [more, setMore] = useState(false),
     [focus, setFocus] = useState<Key>()
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
@@ -160,38 +164,34 @@ function App({
     alertTimer = useRef<number>(0)
   const [mesh, setMesh] = useState(first),
     [fitting, setFitting] = useState(false)
-  const version = useRef(0),
-    lastFit = useRef(initial)
+  const m = mesh.values
   const swipe = useRef(0)
   function toast(msg: string) {
     setNotice(msg)
     clearTimeout(alertTimer.current)
     alertTimer.current = window.setTimeout(() => setNotice(''), 2600)
   }
-  async function change(next: Measures) {
-    if (JSON.stringify(m) === JSON.stringify(next)) return
-    setM(next)
+  async function change(next: Inputs) {
+    if (fitting) return false
+    if (keys.every((k) => next[k] === inputs[k])) return true
     setFitting(true)
-    const id = ++version.current
     try {
       const nextMesh = await makeSuit(next)
-      if (id !== version.current) return
-      if (nextMesh.residual > 1 || !Number.isFinite(nextMesh.residual)) throw Error()
-      lastFit.current = next
+      if (!Number.isFinite(nextMesh.residual) || nextMesh.residual > 1) return false
+      setInputs(next)
       setMesh(nextMesh)
     } catch {
-      if (id !== version.current) return
-      setM(lastFit.current)
-      toast('这组尺寸超出模型的拟合范围，请核对后再试')
-      return
+      return false
     } finally {
-      if (id === version.current) setFitting(false)
+      setFitting(false)
     }
     try {
       localStorage.setItem(storageKey, JSON.stringify(next))
+      localStorage.removeItem('zf-measures-v1')
     } catch {
       toast('浏览器未允许保存，本次修改仅在当前页生效')
     }
+    return true
   }
   function go(next: number) {
     if (busy || fitting) return
@@ -200,7 +200,6 @@ function App({
     setStep(next)
     setError('')
     setSheet(false)
-    setMore(false)
     setFocus(undefined)
     setPrompt(false)
   }
@@ -253,16 +252,12 @@ function App({
   function openInput() {
     input.current?.click()
   }
-  function pick(k: Key) {
-    setSheet(true)
-    setMore(!['height', 'head', 'chest', 'waist', 'hip', 'shoulder', 'arm'].includes(k))
-    setTimeout(() => document.getElementById('measure-' + k)?.focus(), 75)
-  }
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (help) setHelp(false)
         else if (expanded) setExpanded(false)
+        else if (focus) setFocus(undefined)
         else if (guide >= 0) setGuide(-1)
         else if (lab && !sheet) toggleLab(false)
         else setSheet(false)
@@ -270,7 +265,7 @@ function App({
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [help, expanded, guide, lab, sheet])
+  }, [help, expanded, guide, lab, sheet, focus])
   const grip = (
     <button
       class="grip"
@@ -298,7 +293,7 @@ function App({
         class={
           'app ' +
           (expanded ? 'expanded ' : '') +
-          (sheet ? 'pulled ' : '') +
+          (sheet || focus ? 'pulled ' : '') +
           (guide >= 0 ? 'show-guide' : lab ? 'show-guide sim-open' : '')
         }
       >
@@ -339,6 +334,7 @@ function App({
               disabled={busy || fitting}
               onClick={() => {
                 if (lab) toggleLab(false)
+                setFocus(undefined)
                 setGuide(guide >= 0 ? -1 : 0)
                 setSheet(false)
               }}
@@ -372,7 +368,8 @@ function App({
                   guideYaw={panels[guide]?.yaw}
                   unit={unit}
                   focus={focus}
-                  onPick={pick}
+                  inputs={inputs}
+                  onPick={setFocus}
                   expanded={expanded}
                   expand={() => setExpanded(!expanded)}
                 />
@@ -385,7 +382,7 @@ function App({
                 />
               )}
               <aside class="panel">
-                {grip}
+                {!focus && grip}
                 <div key={guide >= 0 ? -1 : step} class="panel-inner">
                   {guide >= 0 ? (
                     <PatternGuide
@@ -398,18 +395,15 @@ function App({
                     />
                   ) : step === 0 ? (
                     <Inspector
-                      m={m}
+                      mesh={mesh}
+                      inputs={inputs}
                       change={change}
                       unit={unit}
                       setUnit={setUnit}
                       focus={focus}
                       pick={setFocus}
                       download={() => task(() => exportModel(mesh))}
-                      more={more}
-                      setMore={(v) => {
-                        setMore(v)
-                        setSheet(v)
-                      }}
+                      expand={() => setSheet(true)}
                       busy={busy}
                       fitting={fitting}
                     />
@@ -634,8 +628,12 @@ fetch('/garment.bin')
   })
   .then(async (data) => {
     const makeSuit = await createTemplate(data)
-    const initial = loadMeasures()
-    const first = await makeSuit(initial)
+    let initial = loadMeasures()
+    let first = await makeSuit(initial)
+    if (!Number.isFinite(first.residual) || first.residual > 1) {
+      initial = {}
+      first = await makeSuit(initial)
+    }
     root.dataset.fit = first.backend
     render(<App first={first} initial={initial} makeSuit={makeSuit} />, root)
   })

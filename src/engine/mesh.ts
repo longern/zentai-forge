@@ -1,4 +1,4 @@
-import { invalid, type Measures, type Key } from './measurements.ts'
+import { defaults, invalid, type Inputs, type Measures, type Key } from './measurements.ts'
 import { gpuBlend } from './gpu.ts'
 import measurements from './landmarks.json' with { type: 'json' }
 export type V3 = [number, number, number]
@@ -10,6 +10,7 @@ export type MeshData = {
   uv: Float32Array
   index: Uint16Array
   guides: Record<Key, V3[]>
+  values: Measures
   residual: number
   backend: string
 }
@@ -21,32 +22,67 @@ function measure(points: V3[], height: number) {
       ([a, b, t]) => points[a].map((v, k) => v + (points[b][k] - v) * t) as V3,
     )
   }
-  guides.arm[1] = [0, 1, 2].map(
-    (i) => guides.wrist.reduce((sum, p) => sum + p[i], 0) / guides.wrist.length,
-  ) as V3
-  // Height and inseam are plumb vertical measurements to the ground.
+  for (const [key, section] of Object.entries(measurements.centres)) {
+    const ring = guides[section as Key]
+    guides[key as Key][1] = [0, 1, 2].map(
+      (i) => ring.reduce((sum, p) => sum + p[i], 0) / ring.length,
+    ) as V3
+  }
   guides.height = [
     [0, 0, 0],
     [0, height, 0],
   ]
-  const fork = guides.inseam[1]
-  guides.inseam[0] = [fork[0], 0, fork[2]]
-  const heel = guides.foot[0]
-  guides.foot[1] = [heel[0], heel[1], guides.foot[1][2]]
-  const values = names.map((key) => {
+  // Make each dimension line plumb or level, matching the offline Jacobian.
+  for (const [key, axis] of Object.entries(measurements.axes)) {
+    const [a, b] = guides[key as Key]
+    if (axis === 1) a[1] = 0
+    for (let i = 0; i < 3; i++) if (i !== axis) a[i] = b[i]
+  }
+  const values = {} as Measures
+  for (const key of names) {
     const loop = guides[key]
     if (loop.length === 2) {
       const [a, b] = loop
-      if (key === 'arm') return Math.hypot(...b.map((q, i) => q - a[i]))
-      const dim = key === 'foot' ? 2 : key === 'shoulder' ? 0 : 1
-      return Math.abs(a[dim] - b[dim])
+      values[key] = Math.hypot(...b.map((q, i) => q - a[i]))
+      continue
     }
-    return loop.reduce((sum, p, i) => {
+    values[key] = loop.reduce((sum, p, i) => {
       const q = loop[(i + 1) % loop.length]
       return sum + Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])
     }, 0)
-  })
+  }
   return { values, guides }
+}
+
+// Solve the GNM system for the measured rows and soft priors. The Gram
+// submatrix is positive definite, so its Cholesky factors can be reused
+// throughout the nonlinear circumference corrections.
+function projection(active: number[], inputs: Inputs) {
+  const L = active.map((i) => active.map((j) => measurements.gram[i][j]))
+  // Soft priors on the major dimensions keep a single hand length or foot
+  // width from dictating overall height or build. Only explicit observations
+  // get iterative corrections. Each prior allows half a marginal deviation.
+  active.forEach((i, j) => {
+    if (inputs[names[i]] === undefined) L[j][j] *= 1.25
+  })
+  for (let i = 0; i < L.length; i++) {
+    for (let j = 0; j <= i; j++) {
+      for (let k = 0; k < j; k++) L[i][j] -= L[i][k] * L[j][k]
+      L[i][j] = i === j ? Math.sqrt(L[i][j]) : L[i][j] / L[j][j]
+    }
+  }
+  return (differences: number[]) => {
+    const x = differences.slice()
+    for (let i = 0; i < x.length; i++) {
+      for (let j = 0; j < i; j++) x[i] -= L[i][j] * x[j]
+      x[i] /= L[i][i]
+    }
+    for (let i = x.length - 1; i >= 0; i--) {
+      for (let j = i + 1; j < x.length; j++) x[i] -= L[j][i] * x[j]
+      x[i] /= L[i][i]
+    }
+    return measurements.mapping.map((row) => active.reduce((sum, idx, j) => sum + row[idx] * x[j], 0))
+  }
 }
 
 export async function createTemplate(buffer: ArrayBuffer) {
@@ -66,22 +102,38 @@ export async function createTemplate(buffer: ArrayBuffer) {
   function blend(coefficients: Int32Array) {
     const deltas = new Int32Array(base.length)
     coefficients.forEach((weight, key) => {
+      if (!weight) return
       const offset = key * base.length
       for (let j = 0; j < base.length; j++) deltas[j] += modes[offset + j] * weight
     })
     return deltas
   }
-  return async function makeSuit(m: Measures): Promise<MeshData> {
-    const error = invalid(m)
-    if (error) throw Error(error)
-    const target = names.map((k) => m[k])
-    const weights = target.map((v, i) => v - measurements.reference[i])
+  const original = Object.keys(defaults) as Key[]
+  const anchors: Key[] = ['height', 'head', 'chest', 'waist', 'hip', 'shoulder']
+  async function fit(m: Inputs, centre?: { weights: number[]; values: Measures }) {
+    const active = names
+      .map((_, i) => i)
+      .filter((i) => m[names[i]] !== undefined || anchors.includes(names[i]))
+    const project = centre ? projection(active, m) : undefined
+    const differences = (values?: Measures) =>
+      active.map((i) => {
+        const k = names[i],
+          target = m[k]
+        return target === undefined ? 0 : target - (values ? values[k] : measurements.reference[i])
+      })
+    const offsets = differences(centre?.values)
     const surface: V3[] = Array.from({ length: n }, () => [0, 0, 0])
-    let guides: MeshData['guides'] | undefined,
-      residual = Infinity
-    // Re-measure the non-linear circumferences after fitting in the GNM
-    // subspace and refine the coefficients from the new residuals.
-    for (let step = 0; step < 5; step++) {
+    let result: ReturnType<typeof measure> | undefined
+    let residual = Infinity,
+      weights: number[] = []
+    // Use the v1 projection directly for complete legacy profiles.
+    const iterations = centre ? 9 : 5
+    for (let step = 0; step < iterations; step++) {
+      weights =
+        centre && project
+          ? project(offsets).map((d, i) => centre.weights[i] + d)
+          : names.map((_, i) => offsets[i] ?? 0)
+      const height = m.height ?? measurements.reference[0] + weights[0]
       const coeff = Int32Array.from(weights, (w) => Math.round(100 * Math.max(-60, Math.min(60, w))))
       let deltas: Int32Array
       try {
@@ -97,15 +149,14 @@ export async function createTemplate(buffer: ArrayBuffer) {
         low = Math.min(low, surface[i][1])
         high = Math.max(high, surface[i][1])
       }
-      for (const p of surface) p[1] = ((p[1] - low) * m.height) / (high - low)
-      const result = measure(surface, m.height)
-      guides = result.guides
-      const diff = target.map((v, i) => v - result.values[i])
+      for (const p of surface) p[1] = ((p[1] - low) * height) / (high - low)
+      result = measure(surface, height)
+      const diff = differences(result.values)
       residual = Math.max(...diff.map(Math.abs))
       if (residual < 0.08) break
-      for (let k = 1; k < weights.length; k++) weights[k] += diff[k]
+      for (let k = 0; k < offsets.length; k++) offsets[k] += diff[k]
     }
-    if (!guides) throw Error('量体失败')
+    if (!result) throw Error('量体失败')
     const sums = new Float32Array(n * 3)
     for (let i = 0; i < length; i += 3) {
       const a = surface[faces[i]],
@@ -135,15 +186,26 @@ export async function createTemplate(buffer: ArrayBuffer) {
         normals[3 * i + c] = sums[j + c] / len
       }
     }
-    return {
+    const mesh: MeshData = {
       positions,
       normals,
       uv,
       index,
       weld: ids,
-      guides,
+      ...result,
       residual,
       backend: accelerated ? 'WebGPU' : 'CPU',
     }
+    return { mesh, weights, values: result.values }
+  }
+
+  const centre = await fit(defaults)
+  return async function makeSuit(m: Inputs): Promise<MeshData> {
+    const error = invalid(m)
+    if (error) throw Error(error)
+    const count = names.filter((k) => m[k] !== undefined).length
+    if (!count) return centre.mesh
+    const legacy = count === original.length && original.every((k) => m[k] !== undefined)
+    return (await fit(m, legacy ? undefined : centre)).mesh
   }
 }

@@ -14,12 +14,13 @@ import {
 } from 'lucide-preact'
 import { Studio, finishes, initialYaw } from '../engine/scene'
 import type { MeshData } from '../engine/mesh'
-import { fields, type Key, type Measures } from '../engine/measurements'
+import { fields, type Key, type Measures, type Inputs } from '../engine/measurements'
 import type { Artwork } from '../engine/art'
 export type Unit = 'cm' | 'in'
 export const amount = (v: number, unit: Unit) => Number((unit === 'cm' ? v : v / 2.54).toFixed(1))
 interface Props {
   m: Measures
+  inputs?: Inputs
   mesh: MeshData
   art?: Artwork
   unit: Unit
@@ -42,6 +43,7 @@ const views: [string, number][] = [
 const tags: Key[] = ['head', 'chest', 'waist', 'hip']
 export default function StudioView({
   m,
+  inputs,
   mesh,
   art,
   unit,
@@ -67,7 +69,7 @@ export default function StudioView({
   const gesture = useRef(new Map<number, [number, number]>())
   const details = useRef({ m, mesh, focus })
   details.current = { m, mesh, focus }
-  const marked = focus && !tags.includes(focus) ? [focus] : tags
+  const marked = focus ? [focus] : tags
   function align() {
     const s = stage.current,
       host = main.current
@@ -76,7 +78,8 @@ export default function StudioView({
     const w = host.clientWidth,
       h = host.clientHeight
     const facing = Math.cos(s.state.yaw)
-    const hide = gesture.current.size > 0 || s.state.spin || s.state.zoom > 1.2 || facing < 0.54
+    const hide =
+      gesture.current.size > 0 || s.state.spin || s.state.zoom > 1.2 || facing < 0.54 || h < 120
     host.classList.toggle('turning', hide)
     host.classList.add('ready')
     const h1 = s.project([0, 0, 0])[1],
@@ -89,10 +92,18 @@ export default function StudioView({
       if (!line) return
       const side = Number(el.dataset.side)
       const sorted = line.map((p) => s.project(p)).sort((a, b) => (a[0] - b[0]) * side)
+      const tape = host.querySelector('[data-tape]')
+      if (tape) {
+        const contour = line.map((p) => s.project(p).slice(0, 2).join(','))
+        tape.setAttribute('d', 'M' + contour.join('L') + (contour.length > 2 ? 'Z' : ''))
+      }
       const [x, y] = k === 'height' ? s.project([0, m.height * 0.96, 0]) : sorted.at(-1)!
       const endX = w * 0.5 + side * Math.min(w * 0.46, Math.max(h * 0.443, 155))
+      // On short phone screens give each side two separate label slots,
+      // keeping the first row clear of the view and full-screen controls.
+      const lowerSlot = k === 'hip' || k === 'waist'
       const endY = Math.max(
-        26,
+        h < 480 ? (lowerSlot ? Math.min(h - 18, 115) : 65) : 26,
         Math.min(
           h - 26,
           y +
@@ -103,7 +114,7 @@ export default function StudioView({
                 : k === 'hip'
                   ? 0.104
                   : k === 'waist'
-                    ? w / h < 1.27
+                    ? h < 480 || w / h < 1.27
                       ? 0.209
                       : 0.012
                     : 0.008) *
@@ -284,6 +295,7 @@ export default function StudioView({
         {!simulation && !failed && !art && labels && (
           <div class="markers">
             <svg width="100%" height="100%" aria-hidden="true">
+              {focus && <path data-tape="" />}
               {marked.map((k) => (
                 <g key={k} data-guide={k}>
                   <path />
@@ -304,7 +316,8 @@ export default function StudioView({
               >
                 <span>{fields[k][0]}</span>
                 <strong>
-                  {amount(m[k], unit)} <small>{unit}</small>
+                  {inputs && inputs[k] === undefined && '≈ '}
+                  {amount(inputs?.[k] ?? m[k], unit)} <small>{unit}</small>
                 </strong>
               </button>
             ))}

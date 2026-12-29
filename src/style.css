@@ -527,8 +527,6 @@ main {
   color: #10141a;
   font-weight: 600;
 }
-.measure-row,
-.more,
 .row-btn {
   display: flex;
   align-items: center;
@@ -536,85 +534,6 @@ main {
   flex: 1 0 auto;
   border-bottom: 1px solid var(--line);
   font-size: 16px;
-}
-.measure-row label {
-  display: flex;
-  align-items: center;
-  gap: 13px;
-  font-weight: 500;
-  cursor: pointer;
-}
-.measure-row label svg {
-  color: #3f495d;
-}
-.value {
-  margin-left: auto;
-  display: flex;
-  align-items: baseline;
-  justify-content: flex-end;
-  gap: 4px;
-  padding-right: 19px;
-}
-.value input {
-  text-align: end;
-  width: 60px;
-  padding: 7px 0;
-  border: 0;
-  outline: none;
-  border-radius: 6px;
-  font-size: 18px;
-  font-weight: 520;
-  font-variant-numeric: tabular-nums;
-  background: none;
-  caret-color: var(--blue);
-}
-.value input:focus {
-  outline: 0;
-  color: var(--blue);
-}
-.current label {
-  color: var(--blue);
-}
-.value span {
-  width: 21px;
-  font-size: 13px;
-  color: #868b96;
-}
-.stepper {
-  height: 33px;
-  border-radius: 11px;
-  background: #f1f3f7;
-  display: flex;
-  align-items: center;
-  overflow: visible;
-}
-.stepper button {
-  width: 42px;
-  height: 44px;
-  position: relative;
-}
-.stepper svg {
-  width: 17px;
-  height: 17px;
-  stroke-width: 2.1;
-}
-.stepper button:hover {
-  color: var(--blue);
-}
-.stepper span {
-  width: 1px;
-  height: 15px;
-  background: #d7dae0;
-}
-.more {
-  justify-content: space-between;
-  color: var(--blue);
-  font-weight: 500;
-  border: none;
-  flex-grow: 0.92;
-}
-.more svg {
-  color: #a8aebc;
 }
 .actions {
   flex: none;
@@ -643,18 +562,6 @@ main {
 .reset svg {
   width: 15px;
   height: 15px;
-}
-.back {
-  color: var(--blue);
-  gap: 1px;
-  margin-left: -7px;
-  font-size: 17px;
-}
-.deeper {
-  animation: slide 0.31s ease-out;
-}
-.deeper h2 {
-  padding: 0 0 10px;
 }
 .hint,
 .error {
@@ -1084,12 +991,6 @@ a.row-btn {
     width: 342px;
     --pad: 22px;
   }
-  .value {
-    padding-right: 10px;
-  }
-  .stepper button {
-    width: 36px;
-  }
   .marker {
     padding: 2px;
   }
@@ -1263,22 +1164,6 @@ a.row-btn {
   .panel-title h1 {
     font-size: 21px;
   }
-  .measure-row,
-  .more {
-    flex: 0 0 52px;
-  }
-  .measure-row label {
-    font-size: 15px;
-  }
-  .measure-row label svg {
-    width: 23px;
-  }
-  .stepper button {
-    width: 40px;
-  }
-  .value {
-    padding-right: 15px;
-  }
   .actions {
     padding: 8px var(--pad) 10px;
     border-top: 1px solid #f2f3f6;
@@ -1308,8 +1193,7 @@ a.row-btn {
   .drop svg {
     height: 24px;
   }
-  .import h2,
-  .deeper h2 {
+  .import h2 {
     font-size: 16px;
     margin-top: 12px;
   }

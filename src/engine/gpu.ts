@@ -1,4 +1,4 @@
-// Each vertex component has 15 preprojected GNM identity displacements.
+// Each vertex component has preprojected GNM identity displacements.
 // Use fixed-point multiplication for identical GLB geometry on different GPUs.
 const shader = `
 @group(0) @binding(0) var<storage, read> packed: array<u32>;

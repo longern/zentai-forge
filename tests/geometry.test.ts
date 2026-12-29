@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { defaults, keys, invalid } from '../src/engine/measurements.ts'
+import { defaults, keys, invalid, groups, common } from '../src/engine/measurements.ts'
 import { createTemplate } from '../src/engine/mesh.ts'
 import { readGLB, writeGLB } from '../src/engine/glb.ts'
 
@@ -89,14 +89,34 @@ test('default standing fit has a gentle lower-back curve and smooth lateral hips
   }
 })
 
-test('fifteen controls change geometry, never the UV or face order', async () => {
+test('all 28 controls move their measured section without changing UVs or face order', async () => {
+  assert.equal(keys.length, 28)
+  assert.deepEqual(groups.flatMap(([, items]) => items).sort(), keys.slice().sort())
+  assert.ok(common.every((k) => keys.includes(k)))
   for (const key of keys) {
-    const altered = await makeSuit({ ...defaults, [key]: defaults[key] + 2 })
+    const value = mesh.values[key] + 2
+    const altered = await makeSuit({ [key]: value })
+    assert.ok(Math.abs(altered.values[key] - value) < 0.1, key)
+    const withDefaults = await makeSuit({ ...defaults, [key]: value })
+    assert.ok(withDefaults.residual < 0.1, key)
     assert.ok(altered.positions.every(Number.isFinite))
     assert.notDeepEqual(mesh.positions, altered.positions)
     assert.deepEqual(altered.uv, mesh.uv)
     assert.deepEqual(altered.index, mesh.index)
   }
+})
+test('v1 dimensions still produce the previously exported standing geometry', async () => {
+  const larger = await makeSuit({ ...defaults, height: 185, chest: 103, waist: 90, hip: 107 })
+  assert.equal(
+    createHash('sha256').update(larger.positions).digest('hex'),
+    '2221cce5a552e238f364d9ad0a3d85b5834d82cd61042ccb410e42e7cd31770a',
+  )
+})
+test('one extremity measurement does not dominate estimated height or build', async () => {
+  const hand = await makeSuit({ hand: 18 })
+  assert.ok(Math.abs(hand.values.height - defaults.height) < 8)
+  const foot = await makeSuit({ footWidth: 10 })
+  assert.ok(Math.abs(foot.values.waist - defaults.waist) < 8)
 })
 test('measurement guides follow inputs for representative sizes', async () => {
   for (const m of [
@@ -130,7 +150,7 @@ test('measurement guides follow inputs for representative sizes', async () => {
     const { positions, guides } = await makeSuit(m)
     const y = positions.filter((_, i) => i % 3 === 1)
     assert.ok(Math.abs((Math.max(...y) - Math.min(...y)) * 100 - m.height) < 0.01)
-    for (const k of keys) {
+    for (const k of Object.keys(m) as (keyof typeof defaults)[]) {
       const line = guides[k]!
       const length =
         line.reduce(
@@ -141,9 +161,42 @@ test('measurement guides follow inputs for representative sizes', async () => {
     }
   }
 })
+test('auto measurements follow the supplied subset and clearing returns to the starting fit', async () => {
+  const taller = await makeSuit({ height: 185 })
+  assert.ok(taller.values.inseam > mesh.values.inseam + 3)
+  const pinned = await makeSuit({ height: 185, inseam: 81, kneeHeight: 49, forearm: 28 })
+  assert.ok(pinned.residual < 0.1)
+  const again = await makeSuit({ height: 185 })
+  assert.deepEqual(again.positions, taller.positions)
+  assert.deepEqual((await makeSuit({})).positions, mesh.positions)
+})
+test('fits all measurements together and reports distances on actual guide paths', async () => {
+  const model = await makeSuit({
+    height: 180,
+    hip: 100,
+    chest: 102,
+    underbust: 90,
+    arm: 62,
+    knee: 38,
+    footWidth: 10,
+  })
+  const complete = Object.fromEntries(keys.map((k) => [k, Math.round(model.values[k] * 10) / 10]))
+  const fitted = await makeSuit(complete)
+  assert.ok(fitted.residual < 0.2)
+  for (const key of keys) {
+    const loop = fitted.guides[key]
+    const length = loop.reduce(
+      (sum, p, i) => sum + Math.hypot(...p.map((v, j) => v - loop[(i + 1) % loop.length][j])),
+      0,
+    )
+    assert.ok(Math.abs(length / (loop.length === 2 ? 2 : 1) - complete[key]) < 0.2, key)
+  }
+})
 test('rejects invalid values and implausible limb lengths', async () => {
   assert.match(invalid({ ...defaults, waist: Infinity }), /腰围/)
   await assert.rejects(() => makeSuit({ ...defaults, inseam: 105 }), /内腿长/)
+  await assert.rejects(() => makeSuit({ kneeHeight: 65, inseam: 63 }), /膝高/)
+  await assert.rejects(() => makeSuit({ footWidth: NaN }), /脚宽/)
 })
 test('Khronos validates the GLB and the texture survives import byte for byte', async () => {
   const r = await validateBytes(new Uint8Array(glb))

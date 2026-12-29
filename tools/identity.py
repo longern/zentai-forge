@@ -64,12 +64,12 @@ x, y, z = rest.T
 measures = {}
 
 
-def ring(name, h, mask, coord=y, lat=x):
+def ring(name, h, mask, coord=y, lat=x, depth=z):
     i, j = edges.astype(int).T
     keep = (coord[i] < h) & (coord[j] >= h) & mask[i] & mask[j]
     i, j = i[keep], j[keep]
     t = (h - coord[i]) / (coord[j] - coord[i])
-    coords = np.c_[lat, z]
+    coords = np.c_[lat, depth]
     sample = (1 - t[:, None]) * coords[i] + t[:, None] * coords[j]
     order = np.argsort(np.arctan2(*(sample - sample.mean(axis=0)).T))
     measures[name] = np.c_[i, j, t][order]
@@ -108,6 +108,31 @@ foot = np.where((x > 0) & (y < 8))[0]
 line("foot", foot[z[foot].argmin()], foot[z[foot].argmax()])
 
 
+# Preserve the original 15 directions so saved measurements reproduce the
+# same GLB. New sections are located in the same reference pose.
+original = len(measures)
+for key, h in [("underbust", 116), ("abdomen", 101), ("highHip", 95)]:
+    ring(key, h, abs(x) < 21)
+for key, h in [("elbow", 24), ("forearm", 30)]:
+    ring(key, h, (sx > 15) & (across > -8), along, across)
+for key, h in [("midThigh", 60), ("knee", 46)]:
+    ring(key, h, (x > 0) & (x < 26))
+ring("ball", 7, (x > 0) & (y < 10), z, x, y)
+forefoot = foot[(z[foot] > 4) & (z[foot] < 11)]
+line("footWidth", forefoot[x[forefoot].argmin()], forefoot[x[forefoot].argmax()])
+tip = np.where(sx > 45, along, 0).argmax()
+line("hand", tip, tip)
+line("upperArm", right, right)
+line("waistHeight", y.argmin(), y.argmin())
+line("kneeHeight", y.argmin(), y.argmin())
+# Substitute the centre of a measured section for an endpoint. The same
+# constraints are applied to each fitted surface in mesh.ts.
+centres = {"arm": "wrist", "hand": "wrist", "upperArm": "elbow",
+           "waistHeight": "waist", "kneeHeight": "knee"}
+axes = {"height": 1, "inseam": 1, "shoulder": 0, "foot": 2,
+        "footWidth": 0, "waistHeight": 1, "kneeHeight": 1}
+
+
 def sample(line):
     a, b, t = line.T
     return sp.coo_matrix(
@@ -118,15 +143,15 @@ def sample(line):
 
 def measurement(key, line):
     mat = sample(line)
-    if key == "arm":
+    if key in centres:
         mat = sp.vstack(
-            [mat[:1], sp.csr_matrix(sample(measures["wrist"]).mean(axis=0))]
+            [mat[:1], sp.csr_matrix(sample(measures[centres[key]]).mean(axis=0))]
         )
     p = mat @ rest
     if len(p) == 2:
-        dim = {"height": 1, "inseam": 1, "shoulder": 0, "foot": 2}.get(key)
+        dim = axes.get(key)
         delta = p[1] - p[0]
-        if dim != None:
+        if dim is not None:
             delta[np.arange(3) != dim] = 0
         size = np.linalg.norm(delta)
         g = np.outer([-1, 1], delta / size)
@@ -162,14 +187,40 @@ tol = np.array(
         0.28,
         0.27,
         0.18,
+        0.40,  # underbust
+        0.40,  # abdomen
+        0.40,  # high hip
+        0.24,  # elbow
+        0.24,  # forearm
+        0.33,  # mid thigh
+        0.28,  # knee
+        0.23,  # ball girth
+        0.14,  # forefoot width
+        0.18,  # hand length
+        0.25,  # upper arm length
+        0.30,  # waist height
+        0.25,  # knee height
     ]
 )
-project = prior @ jac.T @ np.linalg.inv(jac @ prior @ jac.T + np.diag(tol**2))
+# For a subset S the normal equations only involve gram[S,S]. Factor
+# the fixed basis once, leaving a small change of coordinates for the web.
+# Block elimination keeps the leading projected modes identical to v1.
+gram = jac @ prior @ jac.T + np.diag(tol**2)
+mapping = gram.copy()
+mapping[original:, :original] = 0
+mapping[original:, original:] -= gram[original:, :original] @ np.linalg.solve(
+    gram[:original, :original], gram[:original, original:]
+)
+project = prior @ jac.T @ np.linalg.inv(mapping)
 # Associativity gives the same identity as applying the regularized linear
 # fit to 352 weights, followed by the posed garment basis.
 modes = (project.T @ basis.reshape(len(basis), -1)).reshape(len(values), -1, 3)
 meta = dict(
     names=list(measures),
+    axes=axes,
+    centres=centres,
+    gram=gram.round(10).tolist(),
+    mapping=mapping.round(10).tolist(),
     reference=values,
     landmarks={k: line.round(6).tolist() for k, line in measures.items()},
 )

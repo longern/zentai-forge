@@ -54,7 +54,7 @@ export class Studio {
   private h = 1
   private started = 0
   private span = 1
-  private originY = 0
+  private detail?: { line: number[][]; span: number }
   private request = 0
   onChange?: () => void
   state: CameraState = { yaw: initialYaw, pitch: 0.045, zoom: 1, spin: false }
@@ -161,6 +161,13 @@ export class Studio {
     }
     this.refresh()
   }
+  // Frame a measurement in a separate, fixed orthographic view. The drawing
+  // uses the same surface and landmarks as the exported model.
+  frameGuide(line: number[][], span: number, yaw: number, pitch: number) {
+    this.detail = { line, span }
+    this.state = { yaw, pitch, zoom: 1, spin: false }
+    this.refresh()
+  }
   private render() {
     if (!this.active || this.disposed) return
     const { yaw, pitch, zoom } = this.state
@@ -168,16 +175,31 @@ export class Studio {
     const height = this.design?.sample?.height ?? this.height
     const width = this.design?.sample ? 1.57 : this.height * 0.91
     this.span = Math.max(height * margin, (width * this.h) / this.w) / zoom
+    this.pivot.rotation.set(pitch, yaw, 0, 'XYZ')
+    let cx = 0,
+      cy = 0
+    if (this.detail) {
+      const points = this.detail.line.map(([x, y, z]) =>
+        new Vector3(x / 100, y / 100 - height / 2, z / 100).applyEuler(this.pivot.rotation),
+      )
+      const xs = points.map((p) => p.x),
+        ys = points.map((p) => p.y)
+      cx = (Math.min(...xs) + Math.max(...xs)) / 2
+      cy = (Math.min(...ys) + Math.max(...ys)) / 2
+      this.span = Math.max(
+        this.detail.span / 100,
+        (Math.max(...ys) - Math.min(...ys)) * 1.32,
+        ((Math.max(...xs) - Math.min(...xs)) * 1.55 * this.h) / this.w,
+      )
+    }
     const a = (this.span * this.w) / this.h / 2
-    this.originY = 0
     Object.assign(this.camera, {
-      top: this.span / 2 + this.originY,
-      bottom: -this.span / 2 + this.originY,
-      left: -a,
-      right: a,
+      top: this.span / 2 + cy,
+      bottom: -this.span / 2 + cy,
+      left: cx - a,
+      right: cx + a,
     })
     this.camera.updateProjectionMatrix()
-    this.pivot.rotation.set(pitch, yaw, 0, 'XYZ')
     this.renderer.render(this.scene, this.camera)
     this.onChange?.()
   }
@@ -186,7 +208,7 @@ export class Studio {
     const v = new Vector3(x / 100, y / 100 - (this.design?.sample?.height ?? this.height) / 2, z / 100)
       .applyMatrix4(this.pivot.matrixWorld)
       .project(this.camera)
-    return [(v.x + 1) * this.w * 0.5, (1 - v.y) * this.h * 0.5]
+    return [(v.x + 1) * this.w * 0.5, (1 - v.y) * this.h * 0.5, v.z]
   }
   refresh() {
     if (this.frame) return
