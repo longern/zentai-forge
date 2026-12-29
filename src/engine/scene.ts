@@ -1,3 +1,4 @@
+import { mannequinColor } from './husky.ts'
 import type { Field } from '../simulation/field'
 import { device } from './gpu'
 import {
@@ -39,12 +40,13 @@ export class Studio {
   private scene = new Scene()
   private pivot = new Group()
   private surface = new MeshStandardMaterial({ side: DoubleSide, metalness: 0.05, roughness: 0.52 })
+  private mannequin = new MeshStandardMaterial({ color: mannequinColor, roughness: 0.8 })
   private grid = new BufferGeometry()
   private thermal = new MeshBasicMaterial({ side: DoubleSide, vertexColors: true })
-  private model = new Mesh<BufferGeometry, MeshStandardMaterial | MeshBasicMaterial>(
-    this.grid,
-    this.surface,
-  )
+  private model = new Mesh<
+    BufferGeometry,
+    MeshStandardMaterial | MeshBasicMaterial | MeshStandardMaterial[]
+  >(this.grid, this.surface)
   private stitches?: LineSegments<BufferGeometry, LineBasicMaterial>
 
   private height = 1.75
@@ -109,7 +111,12 @@ export class Studio {
     ray.setFromCamera(new Vector2((2 * x) / this.w - 1, 1 - (2 * y) / this.h), this.camera)
     return ray.intersectObject(this.model, false)[0]?.faceIndex
   }
-  setGeometry(data: MeshData, height: number, field?: Field) {
+  showMannequin(show: boolean) {
+    this.mannequin.visible = show
+    if (this.design?.sample) this.design.sample.mannequin.visible = show
+    this.refresh()
+  }
+  setGeometry(data: MeshData, height: number, field?: Field, coverage?: Uint8Array) {
     this.height = height / 100
     this.grid.dispose()
     this.grid = new BufferGeometry()
@@ -132,7 +139,22 @@ export class Studio {
       this.grid.setAttribute('position', new BufferAttribute(data.positions.slice(), 3))
       this.grid.setAttribute('normal', new BufferAttribute(data.normals.slice(), 3))
       this.grid.setAttribute('uv', new BufferAttribute(data.uv, 2))
-      this.grid.setIndex(new BufferAttribute(data.index, 1))
+      if (coverage) {
+        // Partition the existing faces. No coincident surfaces or cracks at
+        // the cuff, and no skin material in the original file or artwork.
+        const index = new Uint16Array(data.index.length)
+        let front = 0,
+          back = index.length
+        for (let f = 0; f < coverage.length; f++) {
+          const offset = coverage[f] ? front : (back -= 3)
+          for (let j = 0; j < 3; j++) index[offset + j] = data.index[f * 3 + j]
+          if (coverage[f]) front += 3
+        }
+        this.grid.setIndex(new BufferAttribute(index, 1))
+        this.grid.addGroup(0, front, 0)
+        this.grid.addGroup(front, index.length - front, 1)
+        this.model.material = [this.surface, this.mannequin]
+      } else this.grid.setIndex(new BufferAttribute(data.index, 1))
     }
     this.grid.translate(0, -this.height * 0.5, 0)
     this.model.geometry = this.grid
@@ -256,6 +278,7 @@ export class Studio {
     this.surface.dispose()
     this.clearStitches()
     this.thermal.dispose()
+    this.mannequin.dispose()
     if (this.active) this.renderer.dispose()
   }
 }

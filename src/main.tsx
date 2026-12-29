@@ -1,3 +1,6 @@
+import AppHeader from './components/AppHeader'
+import SheetGrip from './components/SheetGrip'
+import type { Detent } from './components/sheet'
 import ArtworkViewer from './components/ArtworkViewer'
 import PrintPanel from './components/PrintPanel'
 import type { Controls } from './print/client'
@@ -6,8 +9,6 @@ import { panels, PatternGuide, guideTexture } from './components/PatternGuide'
 import { render } from 'preact'
 import { useState, useEffect, useMemo, useRef } from 'preact/hooks'
 import {
-  Activity,
-  CircleHelp,
   ChevronRight,
   Copy,
   Download,
@@ -17,7 +18,6 @@ import {
   X,
   Box,
   ScanLine,
-  PersonStanding,
   ArrowRight,
 } from 'lucide-preact'
 import { Inspector } from './components/Inspector'
@@ -30,11 +30,7 @@ import './style.css'
 import './components/measurements.css'
 import './components/simulation.css'
 
-const steps = [
-  { name: '量体建模', Icon: PersonStanding },
-  { name: '导入设计', Icon: Upload },
-  { name: '展开版图', Icon: Layers },
-]
+const mobileLayout = matchMedia('(max-width:800px)')
 function SampleDownloads() {
   return (
     <>
@@ -69,7 +65,8 @@ function Details({ close }: { close: () => void }) {
         </header>
         <h2>1　量体并下载白模</h2>
         <p>
-          先填已知的贴身净尺寸。轻点尺寸查看量法示意，点「全部」可按部位查找 {keys.length}{' '}
+          手机上轻点左上角标题切换设计流程，上下拖动面板可调整高度。先填已知的贴身净尺寸。轻点尺寸查看量法示意，点「全部」可按部位查找{' '}
+          {keys.length}{' '}
           项尺寸。「≈」表示自动估算，清空单项可恢复估算。点「完成」或切到相邻尺寸时保存。拖动模型旋转，双指缩放，双击复位。材质颜色只用于预览。白模使用
           GNM Body 拟合。站姿经过骨盆和脊柱调整，用于印花预览。手指和脚趾长度为估算值。
         </p>
@@ -84,7 +81,9 @@ function Details({ close }: { close: () => void }) {
         </p>
         <h2>3　导回并核对版图</h2>
         <p>
-          使用原尺寸导回单网格 GLB，或导入按模板排布的 3:4 贴图，还可以导回标准白模的 11 分区 ZIP。3D
+          使用原尺寸导回单网格 GLB，或导入按模板排布的 3:4 贴图，还可以导回标准白模的 11 分区
+          ZIP。保留原尺寸与 UV
+          的线性细分可以导入。整面删去头套、手套等部分时，肤色人台会补齐缺口，仅用于预览。3D
           预览会缩小大图，印花导出使用原始素材。双指或滚轮缩放查看原图，轻点「1:1」检查像素细节。所有文件在本机解析。
         </p>
         <p>
@@ -104,8 +103,8 @@ function Details({ close }: { close: () => void }) {
         </p>
         <h2>弹力实验</h2>
         <p>
-          从顶部心电波形图标进入。按当前量体数据试算贴合、压强和拉伸，或对照原 UV
-          的缝边差异。实验用的弹性与阈值可自行修改，结果不能用于医疗或穿戴安全判断。
+          手机上从右上角「更多」进入，桌面端点顶部心电波形图标。按当前量体数据试算贴合、压强和拉伸，或对照原
+          UV 的缝边差异。实验用的弹性与阈值可自行修改，结果不能用于医疗或穿戴安全判断。
         </p>
       </div>
     </div>
@@ -131,7 +130,7 @@ function App({
   function toggleLab(v: boolean) {
     setFocus(undefined)
     setLab(v)
-    setSheet(false)
+    setSheet('medium')
     setGuide(-1)
     setExpanded(false)
     const url = new URL(location.href)
@@ -147,7 +146,16 @@ function App({
   const [openSample] = useState(() => new URLSearchParams(location.search).get('view') === 'husky')
   const [step, setStep] = useState(openSample ? 1 : 0),
     [focus, setFocus] = useState<Key>(),
-    [selected, setSelected] = useState<Key>()
+    [pinned, setPinned] = useState<Key | null>()
+  const [mobile, setMobile] = useState(mobileLayout.matches)
+  const [reset, setReset] = useState(false)
+  useEffect(() => {
+    const resize = () => setMobile(mobileLayout.matches)
+    mobileLayout.addEventListener('change', resize)
+    return () => mobileLayout.removeEventListener('change', resize)
+  }, [])
+  const selected = pinned === undefined && mobile ? 'chest' : (pinned ?? undefined)
+  const measuring = !lab && guide < 0 && step === 0
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [notice, setNotice] = useState('')
@@ -155,7 +163,7 @@ function App({
     [help, setHelp] = useState(false),
     [expanded, setExpanded] = useState(false)
   const [drag, setDrag] = useState(false),
-    [sheet, setSheet] = useState(false)
+    [sheet, setSheet] = useState<Detent>('medium')
   const [lines, setLines] = useState(true),
     [progress, setProgress] = useState(0)
   const current = useRef<AbortController | undefined>(undefined)
@@ -191,7 +199,6 @@ function App({
   const live = focus && trial && preview?.inputs === trial ? preview : undefined
   const viewMesh = live?.mesh ?? mesh
   const m = mesh.values
-  const swipe = useRef(0)
   function toast(msg: string) {
     setNotice(msg)
     clearTimeout(alertTimer.current)
@@ -205,7 +212,7 @@ function App({
       const nextMesh =
         live && keys.every((k) => next[k] === live.inputs[k]) ? live.mesh : await makeSuit(next)
       if (!Number.isFinite(nextMesh.residual) || nextMesh.residual > 1) return false
-      if (!Object.keys(next).length) setSelected(undefined)
+      if (!Object.keys(next).length) setPinned(undefined)
       setInputs(next)
       setMesh(nextMesh)
     } catch {
@@ -223,11 +230,15 @@ function App({
   }
   function go(next: number) {
     if (busy || fitting) return
+    if (next === 2 && art?.coverage) {
+      toast('缺片模型仅供试穿，请导入完整模型或原 UV 贴图后展开。')
+      return
+    }
     setGuide(-1)
     if (lab) toggleLab(false)
     setStep(next)
     setError('')
-    setSheet(false)
+    setSheet('medium')
     setFocus(undefined)
     setPrompt(false)
   }
@@ -259,7 +270,7 @@ function App({
       const result = await loadFile(file, mesh, controls)
       setArt(result)
       setStep(1)
-      setSheet(false)
+      setSheet('medium')
       setPrompt(false)
     })
   }
@@ -267,7 +278,7 @@ function App({
     task(async (controls) => {
       setArt(await loadHusky(undefined, controls))
       setPrompt(false)
-      setSheet(false)
+      setSheet('medium')
     })
   }
   useEffect(() => {
@@ -283,37 +294,20 @@ function App({
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (help) setHelp(false)
+        if (reset) setReset(false)
+        else if (help) setHelp(false)
         else if (expanded) setExpanded(false)
         else if (focus) setFocus(undefined)
         else if (guide >= 0) setGuide(-1)
-        else if (selected && !lab && step === 0 && !sheet) setSelected(undefined)
-        else if (lab && !sheet) toggleLab(false)
-        else setSheet(false)
+        else if (selected && !lab && step === 0 && sheet === 'medium') setPinned(null)
+        else if (lab && sheet === 'medium') toggleLab(false)
+        else setSheet('medium')
       }
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [help, expanded, guide, lab, sheet, focus, selected, step])
-  const grip = (
-    <button
-      class="grip"
-      aria-label={sheet ? '收起面板' : '展开面板'}
-      onPointerDown={(e) => {
-        swipe.current = e.clientY
-        e.currentTarget.setPointerCapture(e.pointerId)
-      }}
-      onPointerUp={(e) => {
-        const dy = e.clientY - swipe.current
-        if (Math.abs(dy) > 15) setSheet(dy < 0)
-      }}
-      onClick={(e) => {
-        if (Math.abs(e.clientY - swipe.current) < 15 || !e.detail) setSheet(!sheet)
-      }}
-    >
-      <i />
-    </button>
-  )
+  }, [reset, help, expanded, guide, lab, sheet, focus, selected, step])
+  const grip = <SheetGrip value={sheet} change={setSheet} canPeek={measuring} />
   const display = reference ?? (step === 0 ? undefined : art)
   const render3D = guide >= 0 || step !== 2 || !art
   return (
@@ -322,61 +316,29 @@ function App({
         class={
           'app ' +
           (expanded ? 'expanded ' : '') +
-          (sheet || focus ? 'pulled ' : '') +
+          (sheet === 'full' || focus ? 'pulled ' : sheet === 'peek' ? 'peek ' : '') +
+          (measuring ? 'measuring ' : '') +
+          (focus ? 'editing ' : '') +
           (guide >= 0 ? 'show-guide' : lab ? 'show-guide sim-open' : '')
         }
       >
-        <header class="navbar">
-          <div class="brand">
-            <img width="35" height="35" src="/forge.svg" alt="" />
-            Zentai Forge
-          </div>
-          <nav aria-label="设计流程" style={{ '--step': step }}>
-            {steps.map(({ name, Icon }, i) => (
-              <button
-                key={name}
-                disabled={busy || fitting}
-                onClick={() => go(i)}
-                aria-current={!lab && guide < 0 && step === i ? 'page' : undefined}
-              >
-                <Icon size={18} />
-                {name}
-              </button>
-            ))}
-          </nav>
-          <div class="nav-tools">
-            <button
-              class="support"
-              title="弹力实验"
-              aria-label="弹力实验"
-              aria-pressed={lab}
-              disabled={busy || fitting}
-              onClick={() => toggleLab(!lab)}
-            >
-              <Activity size={21} />
-              <span>弹力实验</span>
-            </button>
-            <button
-              class="support"
-              aria-label="版型对照"
-              aria-pressed={guide >= 0}
-              disabled={busy || fitting}
-              onClick={() => {
-                if (lab) toggleLab(false)
-                setFocus(undefined)
-                setGuide(guide >= 0 ? -1 : 0)
-                setSheet(false)
-              }}
-            >
-              <ScanLine size={21} />
-              <span>版型对照</span>
-            </button>
-            <button class="support" aria-label="使用指南" onClick={() => setHelp(true)}>
-              <CircleHelp size={21} />
-              <span>使用指南</span>
-            </button>
-          </div>
-        </header>
+        <AppHeader
+          mobile={mobile}
+          step={step}
+          lab={lab}
+          guide={guide >= 0}
+          busy={busy || fitting}
+          go={go}
+          toggleLab={() => toggleLab(!lab)}
+          toggleGuide={() => {
+            if (lab) toggleLab(false)
+            setFocus(undefined)
+            setGuide(guide >= 0 ? -1 : 0)
+            setSheet('medium')
+          }}
+          help={() => setHelp(true)}
+          reset={measuring && Object.keys(inputs).length ? () => setReset(true) : undefined}
+        />
         <main>
           {lab ? (
             <Simulation
@@ -398,8 +360,8 @@ function App({
                   unit={unit}
                   focus={step === 0 && guide < 0 ? (focus ?? selected) : undefined}
                   editing={!!focus}
-                  select={setSelected}
-                  inputs={live?.inputs ?? inputs}
+                  select={(k) => setPinned(k ?? null)}
+                  inputs={measuring ? (live?.inputs ?? inputs) : undefined}
                   onPick={setFocus}
                   expanded={expanded}
                   expand={() => setExpanded(!expanded)}
@@ -420,18 +382,22 @@ function App({
                       index={guide}
                       choose={setGuide}
                       close={() => {
-                        setSheet(false)
+                        setSheet('medium')
                         setGuide(-1)
                       }}
                     />
                   ) : step === 0 ? (
                     <Inspector
                       mesh={viewMesh}
+                      mobile={mobile}
+                      full={mobile && sheet === 'full'}
+                      reset={reset}
+                      setReset={setReset}
                       preview={setTrial}
                       selected={selected}
                       pin={(k) => {
-                        setSelected(k)
-                        setSheet(false)
+                        setPinned(k)
+                        setSheet('medium')
                       }}
                       showBody={() => setExpanded(true)}
                       inputs={inputs}
@@ -441,14 +407,14 @@ function App({
                       focus={focus}
                       pick={setFocus}
                       download={() => task(() => exportModel(mesh))}
-                      expand={() => setSheet(true)}
+                      expand={() => setSheet('full')}
                       busy={busy}
                       fitting={fitting}
                     />
                   ) : step === 1 ? (
                     <>
                       <header class="panel-title">
-                        <h1>导入设计</h1>
+                        <h1>{mobile ? '设计文件' : '导入设计'}</h1>
                       </header>
                       <div class="panel-scroll import">
                         <button
@@ -490,10 +456,16 @@ function App({
                             </>
                           )}
                         </button>
-                        {art?.blank && (
+                        {art?.coverage && (
+                          <p class="hint">
+                            肤色部分是人台，仅供试穿。缺片没有对应的裁剪版型，请导入完整 GLB 或原 UV
+                            贴图后展开。
+                          </p>
+                        )}
+                        {art?.blank && !art.coverage && (
                           <p class="hint">当前贴图是纯色。请确认 AI 工具是否已经写入设计。</p>
                         )}
-                        {art && !art.sample && art.source.width > art.canvas.width && (
+                        {art && !art.coverage && !art.sample && art.source.width > art.canvas.width && (
                           <p class="hint">
                             3D 预览和预览 GLB 已缩小。展开版图会读取原图，请保留原始设计文件。
                           </p>
@@ -506,7 +478,7 @@ function App({
                         {art?.sample ? (
                           <>
                             <h2>示例文件</h2>
-                            <p>转到背面可查看拉链和卷尾。衣身展开为 11 片，尾巴另分 4 片。</p>
+                            <p>肤色人台仅用于预览。衣身展开为 11 片，尾巴另分 4 片。</p>
                             <SampleDownloads />
                           </>
                         ) : (
@@ -556,9 +528,11 @@ function App({
                             onClick={() => task(() => exportModel(mesh, art))}
                           >
                             <Box />
-                            {!art.sample && art.source.width > art.canvas.width
-                              ? '下载预览 GLB'
-                              : '下载设计 GLB'}
+                            {art.coverage
+                              ? '下载导入原件'
+                              : !art.sample && art.source.width > art.canvas.width
+                                ? '下载预览 GLB'
+                                : '下载设计 GLB'}
                             <Download />
                           </button>
                         )}
@@ -567,9 +541,9 @@ function App({
                         <button
                           class="primary"
                           disabled={busy}
-                          onClick={() => (art ? go(2) : openInput())}
+                          onClick={() => (art && !art.coverage ? go(2) : openInput())}
                         >
-                          {art ? (
+                          {art && !art.coverage ? (
                             <>
                               <Layers />
                               展开版图
@@ -577,7 +551,7 @@ function App({
                           ) : (
                             <>
                               <Upload />
-                              导入设计
+                              {art?.coverage ? '替换设计' : '导入设计'}
                             </>
                           )}
                         </button>

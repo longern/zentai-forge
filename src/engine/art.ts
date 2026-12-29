@@ -2,13 +2,20 @@ import { prepare, type Controls } from '../print/client.ts'
 import { maxImage, type Tiles, type Source } from '../print/plan.ts'
 import { width, height } from './atlas.ts'
 import regions from './regions.json'
-import { readGLB, maxFile, writeGLB } from './glb.ts'
+import { maxFile, writeGLB } from './glb.ts'
 import { isHusky, loadHusky, type Example } from './husky.ts'
 import type { MeshData } from './mesh.ts'
 
 export const hints =
   '请以我上传的 Zentai GLB 为基础，将参考图的服装设计绘制到原 UV 对应的基础色贴图。保持网格、尺寸、姿势、节点、UV 和顶点位置不变，不要重拓扑或添加配件。优先交付遵循原 UV 排布的 3:4 高清 PNG，使用 sRGB、8 位 RGB 或 RGBA、非交错格式。建议 12000 × 16000 像素，请保留真实细节，勿仅放大低清图。也可以交付带内嵌 PNG 基础色贴图的单网格、单材质、未压缩 GLB，或按我提供的 11 分区 ZIP 原样保留 layout.json、文件名和尺寸后分别上色。请勿把 UV 线框、水印或参考轮廓画入贴图。'
-export type Artwork = { canvas: HTMLCanvasElement; name: string; sample?: Example; blank?: boolean }
+export type Artwork = {
+  canvas: HTMLCanvasElement
+  name: string
+  sample?: Example
+  blank?: boolean
+  coverage?: Uint8Array
+  original?: File
+}
 export type Design = Artwork & { source: Source; tiles: Tiles }
 export function download(file: Blob, name: string) {
   const a = document.createElement('a'),
@@ -32,6 +39,7 @@ export function png(c: HTMLCanvasElement) {
   )
 }
 export async function exportModel(mesh: MeshData, art?: Artwork) {
+  if (art?.original) return download(art.original, art.original.name)
   if (art?.sample) return download(art.sample.file, 'Husky.glb')
   const c = art?.canvas ?? canvas()
   if (!art) {
@@ -54,13 +62,13 @@ export async function loadFile(file: File, mesh: MeshData, controls?: Controls):
   if (file.size > maxImage) throw Error('贴图或分区包请控制在 512 MiB 内。')
   if (!model && !pack && !/\.(png|jpe?g|webp)$/i.test(file.name))
     throw Error('请选择 GLB、PNG、JPEG、WebP 或标准分区 ZIP。')
-  let blob: Blob = file
   if (model) {
     const data = await file.arrayBuffer()
     if (await isHusky(data)) return loadHusky(data, controls)
-    blob = readGLB(data, mesh)
+    const result = await prepare(file, false, controls, { data, mesh })
+    return { name: file.name, ...result, original: result.coverage ? file : undefined }
   }
-  return { name: file.name, ...(await prepare(blob, pack, controls)) }
+  return { name: file.name, ...(await prepare(file, pack, controls)) }
 }
 export const regionList = Object.entries(regions)
 const outline = new Path2D(Object.values(regions).join(' '))

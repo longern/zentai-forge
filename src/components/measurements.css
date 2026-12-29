@@ -485,20 +485,246 @@
   font-size: 14px;
 }
 @media (max-width: 800px) {
+  .app.measuring {
+    --peek: calc(74px + var(--bottom));
+    --row: 48px;
+    --sheet: calc(176px + 3 * var(--row) + var(--bottom));
+  }
+  .measuring .panel {
+    --pad: 20px;
+    padding-top: 16px;
+    border: 0;
+    border-radius: 28px 28px 0 0;
+    box-shadow:
+      0 -3px 28px #2940600e,
+      0 -1px 4px #20355005;
+    transition: height 0.4s cubic-bezier(0.25, 0.8, 0.23, 1);
+  }
+  .measuring .panel[data-dragging] {
+    transition: none;
+    min-height: var(--peek);
+    max-height: 100%;
+  }
+  .measuring .grip {
+    width: 100%;
+    left: 0;
+    height: 60px;
+    z-index: 2;
+    align-items: flex-start;
+    padding-top: 8px;
+    cursor: grab;
+  }
+  .measuring .grip i {
+    width: 36px;
+    height: 5px;
+    background: #cacbd0;
+  }
+  .grip:active:not(:disabled) {
+    transform: none;
+    cursor: grabbing;
+  }
+  .measuring .studio {
+    transition: bottom 0.4s cubic-bezier(0.25, 0.8, 0.23, 1);
+  }
+  .measuring.peek:not(.expanded) .studio {
+    bottom: var(--peek);
+  }
+  .measuring.peek .panel {
+    height: var(--peek);
+  }
+  .peek-reading {
+    display: none;
+    color: #697585;
+    align-items: center;
+    gap: 8px;
+    font-size: 15px;
+  }
+  .peek-reading strong {
+    color: #0873ed;
+    font-weight: 550;
+  }
+  .peek .panel:not([data-dragging]) .peek-reading {
+    display: flex;
+  }
+  .peek .panel:not([data-dragging]) .unit-picker,
+  .peek .panel:not([data-dragging]) .measure-list > :not(.panel-title) {
+    display: none;
+  }
+  .measuring .viewport {
+    bottom: 64px;
+  }
+  .measuring.editing .panel {
+    border-radius: 0;
+  }
+  .measuring .measure-tabs button {
+    position: relative;
+  }
+  .measuring .measure-tabs button::after {
+    content: '';
+    position: absolute;
+    inset: -7px 0;
+  }
+  .measuring .tools .view {
+    font-size: 13px;
+    font-weight: 500;
+    gap: 6px;
+    padding-inline: 12px;
+  }
+  .measuring .tools .view svg:first-child {
+    display: none;
+  }
+  .measuring .bottom-tools {
+    width: fit-content;
+    left: 50%;
+    transform: translateX(-50%);
+    right: auto;
+    bottom: 12px;
+    gap: 0;
+    height: 48px;
+    padding: 0 6px;
+    border-radius: 28px;
+    border: 1px solid #fffe;
+    box-shadow:
+      0 4px 18px #20345210,
+      0 1px 3px #1d31480a;
+    background: #ffffffdb;
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+  }
+  .measuring .bottom-tools .glass {
+    border: 0;
+    box-shadow: none;
+    background: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    padding: 0;
+    height: 44px;
+  }
+  .measuring .bottom-tools button {
+    width: clamp(36px, 10vw, 43px);
+    height: 42px;
+  }
+  .measuring .modes::before {
+    content: '';
+    height: 23px;
+    width: 1px;
+    background: #172e4c21;
+    margin: 0 6px;
+  }
+  .measuring .modes svg {
+    width: 19px;
+    height: 19px;
+  }
+  .measuring .modes button[aria-pressed='true'] {
+    color: #007aff;
+    background: none;
+  }
+  .measuring .palette i {
+    width: 22px;
+    height: 22px;
+  }
+  .measuring .floor > div:last-child {
+    display: none;
+  }
+  .measuring .marker {
+    font-size: 12px;
+  }
+  .measuring .marker strong {
+    font-size: 16px;
+  }
+  .measuring .marker small {
+    font-size: 12px;
+  }
+  .measuring .marker.selected {
+    padding: 6px 9px;
+    gap: 6px;
+  }
+  .measuring .panel-title {
+    height: 44px;
+  }
+  .measuring .panel-title h1 {
+    font-size: 21px;
+    letter-spacing: -0.5px;
+  }
+  .unit-picker {
+    position: relative;
+    z-index: 3;
+    color: #0874e8;
+    font-size: 16px;
+    font-weight: 540;
+    display: flex;
+    height: 44px;
+    min-width: 48px;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+  .unit-picker svg {
+    stroke-width: 2.4;
+  }
+  .unit-picker select {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    font-size: 16px;
+    width: 100%;
+    cursor: pointer;
+  }
+  .unit-picker:focus-within {
+    outline: 2px solid var(--blue);
+    outline-offset: 1px;
+  }
   .app:not(.pulled) .measure-scroll section h2 {
     position: static;
   }
   .measure-tabs {
-    margin: 6px var(--pad);
+    margin: 5px var(--pad) 6px;
+    border-radius: 10px;
+    background: #ededf1;
+  }
+  .measure-tabs::before {
+    border-radius: 8px;
+  }
+  .measure-tabs button {
+    height: 28px;
+    font-size: 14px;
+  }
+  .measure-scroll {
+    scrollbar-width: none;
+  }
+  .measure-scroll::-webkit-scrollbar {
+    display: none;
   }
   .measure-row {
-    height: 50px;
+    height: var(--row);
+    font-size: 16px;
+    font-weight: 480;
   }
-  .measure-notes {
-    height: 32px;
+  .measure-row span {
+    font-size: 17px;
+  }
+  .measure-row[aria-current] {
+    background: #edf5ff;
+    box-shadow:
+      -5px 0 #edf5ff,
+      5px 0 #edf5ff;
+  }
+  .estimate-key {
+    padding-top: 10px;
+    font-size: 13px;
+    color: #727988;
   }
   .measure-list .actions {
-    padding-bottom: 10px;
+    padding: 10px var(--pad) 12px;
+    background: #ffffffed;
+  }
+  .measure-list .primary {
+    height: 48px;
+    border-radius: 17px;
+    font-size: 16px;
+  }
+  .measuring.editing .panel {
+    padding-top: calc(14px + env(safe-area-inset-top));
   }
   .measure-editor header {
     height: 48px;
@@ -506,9 +732,6 @@
   }
   .measure-editor footer {
     padding-block: 5px;
-  }
-  .app:has(.measure-list) {
-    --sheet: calc(353px + var(--bottom));
   }
   .app.pulled[data-keyboard] {
     height: var(--visible-height);
@@ -518,7 +741,11 @@
     height: 100%;
   }
   .pulled:not(.expanded):has(.measure-list) .studio {
+    pointer-events: none;
+  }
+  .measuring.pulled:not(.expanded):not(:has([data-dragging])) .studio {
     visibility: hidden;
+    transition: visibility 0s 0.4s;
   }
   .app[data-keyboard] .panel:has(.measure-list) {
     padding-bottom: 0;
@@ -536,20 +763,19 @@
     margin-bottom: 10px;
   }
 }
-@media (max-width: 800px) and (max-height: 760px) {
-  .app:has(.measure-list) {
-    --sheet: calc(303px + var(--bottom));
+@media (max-width: 800px) and (min-height: 800px) {
+  .app.measuring {
+    --sheet: calc(176px + 4 * var(--row) + var(--bottom));
+  }
+}
+@media (max-width: 800px) and (max-height: 700px) {
+  .app.measuring {
+    --row: 44px;
   }
 }
 @media (max-width: 800px) and (max-height: 610px) {
-  .app:has(.measure-list) {
-    --sheet: calc(281px + var(--bottom));
+  .app.measuring {
+    --sheet: calc(176px + 2 * var(--row) + var(--bottom));
     min-height: min(100dvh, 500px);
-  }
-  .measure-tabs {
-    margin-block: 2px;
-  }
-  .measure-row {
-    height: 44px;
   }
 }

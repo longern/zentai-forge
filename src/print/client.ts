@@ -1,4 +1,4 @@
-import type { Reply, Request, Job } from './plan.ts'
+import type { Reply, Request, Job, ModelInput } from './plan.ts'
 
 type Result = Exclude<Reply, { progress: number } | { error: string }>
 export type Controls = { signal: AbortSignal; progress: (n: number) => void }
@@ -28,12 +28,13 @@ function run(request: Request, controls?: Controls) {
       close()
       reject(Error('浏览器无法启动图像处理，请更新浏览器后重试。'))
     }
-    worker.postMessage(request)
+    const transfer = 'input' in request && request.model ? [request.model.data] : []
+    worker.postMessage(request, transfer)
   })
 }
 
-export async function prepare(input: Blob, pack = false, controls?: Controls) {
-  const result = await run({ input, pack }, controls)
+export async function prepare(input: Blob, pack = false, controls?: Controls, model?: ModelInput) {
+  const result = await run({ input, pack, model }, controls)
   if (!('preview' in result)) throw Error('贴图无法读取。')
   const { source, tiles, preview } = result
   const canvas = document.createElement('canvas')
@@ -46,7 +47,7 @@ export async function prepare(input: Blob, pack = false, controls?: Controls) {
   check.drawImage(canvas, 0, 0, 60, 80)
   const pixels = check.getImageData(0, 0, 60, 80).data
   const blank = pixels.every((v, i) => v === pixels[i % 4])
-  return { source, tiles, canvas, blank }
+  return { source, tiles, canvas, blank, coverage: result.coverage }
 }
 
 type Picker = (options: {

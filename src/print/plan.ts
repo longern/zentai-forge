@@ -1,3 +1,4 @@
+import type { MeshData } from '../engine/mesh.ts'
 import { width, height } from '../engine/atlas.ts'
 import regions from '../engine/regions.json' with { type: 'json' }
 import { profile } from '../engine/glb.ts'
@@ -22,11 +23,13 @@ export type Job = {
   cm: number
   sample: boolean
 }
-export type Request = { input: Blob; pack: boolean } | { job: Job; handle?: FileSystemFileHandle }
+export type ModelInput = { data: ArrayBuffer; mesh: MeshData }
+export type Request =
+  { input: Blob; pack: boolean; model?: ModelInput } | { job: Job; handle?: FileSystemFileHandle }
 export type Reply =
   | { error: string }
   | { progress: number }
-  | { source: Source; preview: ImageBitmap; tiles: Tiles }
+  | { source: Source; preview: ImageBitmap; tiles: Tiles; coverage?: Uint8Array }
   | { file?: Blob; backend: string }
 
 export const maxSize = { width: width * 15, height: height * 15 }

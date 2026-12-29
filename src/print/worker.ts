@@ -1,3 +1,4 @@
+import { readGarment } from '../engine/glb.ts'
 import { inspect } from './source.ts'
 import { pyramid } from './pyramid.ts'
 import { produce } from './export.ts'
@@ -16,9 +17,10 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
   let stream: FileSystemWritableFileStream | undefined
   try {
     if ('input' in data) {
-      const source = await inspect(data.input, data.pack)
+      const imported = data.model && readGarment(data.model.data, data.model.mesh)
+      const source = await inspect(imported?.image ?? data.input, data.pack)
       const { preview, tiles } = await pyramid(source, progress)
-      send({ source, preview, tiles }, [preview])
+      send({ source, preview, tiles, coverage: imported?.coverage }, [preview])
       return
     }
     stream = await data.handle?.createWritable()

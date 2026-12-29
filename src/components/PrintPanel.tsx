@@ -51,7 +51,7 @@ export default function PrintPanel({
   return (
     <>
       <header class="panel-title">
-        <h1>展开版图</h1>
+        <h1>印花设置</h1>
       </header>
       <div class="panel-scroll import print">
         <div class="file">

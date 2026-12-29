@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import {
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
   ChevronLeft,
   Download,
   Minus,
@@ -17,6 +19,10 @@ import MeasureIcon from './MeasureIcon'
 import MeasurementDiagram from './MeasurementDiagram'
 
 interface Props {
+  mobile: boolean
+  full: boolean
+  reset: boolean
+  setReset: (show: boolean) => void
   inputs: Inputs
   mesh: MeshData
   preview: (v?: Inputs) => void
@@ -210,7 +216,7 @@ export function Inspector(props: Props) {
   const { inputs, mesh, change, unit, setUnit, focus, pick, download, expand, busy, fitting } = props
   const [tab, setTab] = useState(0)
   const [search, searchFor] = useState('')
-  const [reset, setReset] = useState(false)
+  const { mobile, reset, setReset, selected } = props
   const filter = search.trim().toLowerCase()
   const filled = keys.filter((k) => inputs[k] !== undefined)
   const sections: [string, Key[]][] =
@@ -227,23 +233,29 @@ export function Inspector(props: Props) {
   const order = sections.flatMap(([, items]) => items)
   // Keep the list mounted to preserve the scroll position when returning.
   const list = useRef<HTMLDivElement>(null)
+  // A pull up from the short list opens the searchable directory. Explicit
+  // tab choices remain available while the sheet is already open.
+  useLayoutEffect(() => {
+    if (mobile && props.full && tab === 0) select(1)
+  }, [props.full])
   // Keep the pinned row visible as the sheet shrinks after Done. Use the
   // scroll container only, so this never moves the page under the keyboard.
   useLayoutEffect(() => {
     const box = list.current
-    if (!box || focus || !props.selected) return
+    if (!box || focus || !props.selected || props.full) return
     const row = box.querySelector<HTMLElement>('[aria-current="true"]')
     if (!row) return
     const observer = new ResizeObserver(() => {
       const bounds = box.getBoundingClientRect()
       const item = row.getBoundingClientRect()
+      if (bounds.height < item.height || box.closest('.peek, [data-dragging]')) return
       const top = bounds.top + (tab === 0 ? 0 : Math.min(35, Math.max(0, bounds.height - item.height)))
       if (item.bottom > bounds.bottom) box.scrollTop += item.bottom - bounds.bottom
       else if (item.top < top) box.scrollTop -= top - item.top
     })
     observer.observe(box)
     return () => observer.disconnect()
-  }, [focus, props.selected, tab])
+  }, [focus, props.selected, tab, props.full])
   // Mobile Safari keeps the layout viewport tall while the keyboard covers
   // it. Keep Done, the focused field and the next-item control reachable.
   useLayoutEffect(() => {
@@ -274,13 +286,44 @@ export function Inspector(props: Props) {
       <div class="measure-list" hidden={!!focus}>
         <header class="panel-title">
           <h1>身体尺寸</h1>
-          <div class="units" aria-label="单位">
-            {(['cm', 'in'] as const).map((u) => (
-              <button key={u} aria-pressed={unit === u} onClick={() => setUnit(u)}>
-                {u}
-              </button>
-            ))}
-          </div>
+          {mobile ? (
+            <>
+              <label class="unit-picker">
+                {unit}
+                <ChevronDown size={14} />
+                <select
+                  aria-label="尺寸单位"
+                  value={unit}
+                  onChange={(e) => setUnit(e.currentTarget.value as Unit)}
+                >
+                  <option value="cm">厘米 (cm)</option>
+                  <option value="in">英寸 (in)</option>
+                </select>
+              </label>
+              <span class="peek-reading">
+                {selected ? (
+                  <>
+                    {fields[selected][0]}{' '}
+                    <strong>
+                      {inputs[selected] === undefined && '≈ '}
+                      {amount(inputs[selected] ?? mesh.values[selected], unit)} {unit}
+                    </strong>
+                  </>
+                ) : (
+                  '已填 ' + filled.length + ' / ' + keys.length
+                )}
+                <ChevronUp size={16} />
+              </span>
+            </>
+          ) : (
+            <div class="units" aria-label="单位">
+              {(['cm', 'in'] as const).map((u) => (
+                <button key={u} aria-pressed={unit === u} onClick={() => setUnit(u)}>
+                  {u}
+                </button>
+              ))}
+            </div>
+          )}
         </header>
         <div class="measure-tabs" role="group" aria-label="尺寸筛选" style={{ '--tab': tab }}>
           {['常用', '全部 ' + keys.length, '已填 ' + filled.length].map((label, i) => (
@@ -351,6 +394,7 @@ export function Inspector(props: Props) {
               </button>
             </div>
           )}
+          {mobile && order.length > 0 && <p class="estimate-key">≈ 表示自动估算</p>}
           {tab === 0 && (
             <button class="all-sizes" onClick={() => select(1)}>
               查看全部 {keys.length} 项<ChevronRight size={16} />
@@ -358,10 +402,12 @@ export function Inspector(props: Props) {
           )}
         </div>
         <footer class="actions">
-          <div class="measure-notes">
-            <span>≈ 表示自动估算</span>
-            {filled.length > 0 && <button onClick={() => setReset(true)}>清空已填尺寸</button>}
-          </div>
+          {!mobile && (
+            <div class="measure-notes">
+              <span>≈ 表示自动估算</span>
+              {filled.length > 0 && <button onClick={() => setReset(true)}>清空已填尺寸</button>}
+            </div>
+          )}
           <button class="primary" onClick={download} disabled={busy || fitting}>
             <Download size={20} />
             {busy ? '正在生成…' : '下载标准 GLB'}
@@ -374,13 +420,16 @@ export function Inspector(props: Props) {
           <div
             class="dialog"
             role="alertdialog"
+            aria-modal="true"
             aria-label="清空已填尺寸"
             onClick={(e) => e.stopPropagation()}
           >
             <h2>清空已填尺寸？</h2>
             <p>本机已填的 {filled.length} 项尺寸将恢复为自动估算。</p>
             <div>
-              <button onClick={() => setReset(false)}>取消</button>
+              <button autoFocus onClick={() => setReset(false)}>
+                取消
+              </button>
               <button
                 class="danger"
                 onClick={async () => {

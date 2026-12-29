@@ -1,3 +1,4 @@
+import { matchFaces } from './correspondence.ts'
 import type { MeshData } from './mesh.ts'
 export const profile = 'ZF-Atlas-3'
 const jsonTag = 0x4e4f534a,
@@ -31,7 +32,11 @@ export function writeGLB(mesh: MeshData, image: Uint8Array, mimeType = 'image/pn
       generator: 'Zentai Forge',
       copyright:
         'Derived from Google GNM Body v4.0 (Apache-2.0), modified garment mesh and UV by Zentai Forge',
-      extras: { profile, stance: 'standing-v1', license: 'https://www.apache.org/licenses/LICENSE-2.0' },
+      extras: {
+        profile,
+        stance: 'standing-v1',
+        license: 'https://www.apache.org/licenses/LICENSE-2.0',
+      },
     },
     scene: 0,
     scenes: [{ nodes: [0] }],
@@ -39,7 +44,9 @@ export function writeGLB(mesh: MeshData, image: Uint8Array, mimeType = 'image/pn
     meshes: [
       {
         name: profile,
-        primitives: [{ attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, material: 0 }],
+        primitives: [
+          { attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, material: 0 },
+        ],
       },
     ],
     materials: [
@@ -87,11 +94,10 @@ function requireValue(ok: unknown, msg = 'GLB 文件结构不完整，请重新�
 }
 // Compare every textured triangle, also allowing exporters that reorder vertices.
 function verify(mesh: MeshData, pos: Float32Array, uv: Float32Array, idx: Uint32Array) {
-  const key = (p: Float32Array, u: Float32Array, i: number) =>
-    [p[i * 3], p[i * 3 + 1], p[i * 3 + 2], u[i * 2], u[i * 2 + 1]]
-      .map((x) => Math.round(x * 1e5))
-      .join(',')
-  const same = idx.every((v, i) => v === mesh.index[i]) && pos.length === mesh.positions.length
+  const same =
+    idx.length === mesh.index.length &&
+    pos.length === mesh.positions.length &&
+    idx.every((v, i) => v === mesh.index[i])
   if (same && uv.every((v, i) => Math.abs(v - mesh.uv[i]) < 1e-6)) {
     requireValue(
       pos.every((v, i) => Math.abs(v - mesh.positions[i]) < 1e-5),
@@ -99,21 +105,16 @@ function verify(mesh: MeshData, pos: Float32Array, uv: Float32Array, idx: Uint32
     )
     return
   }
-  const signatures = (p: Float32Array, u: Float32Array, indices: Uint16Array | Uint32Array) => {
-    const list = Array.from({ length: p.length / 3 }, (_, i) => key(p, u, i))
-    const result: string[] = []
-    for (let i = 0; i < indices.length; i += 3)
-      result.push([list[indices[i]], list[indices[i + 1]], list[indices[i + 2]]].sort().join('/'))
-    return result.sort()
-  }
-  const a = signatures(mesh.positions, mesh.uv, mesh.index),
-    b = signatures(pos, uv, idx)
-  requireValue(
-    a.every((v, i) => v === b[i]),
-    '网格或 UV 与当前模型不匹配。请保留原模型的尺寸和 UV，仅修改颜色贴图。',
-  )
+  const { covered } = matchFaces(mesh, { positions: pos, uv }, idx)
+  if (covered.includes(0)) return covered
 }
+
 export function readGLB(data: ArrayBuffer, mesh: MeshData) {
+  const { image, coverage } = readGarment(data, mesh)
+  requireValue(!coverage, '模型有缺片，仅支持人台预览。')
+  return image
+}
+export function readGarment(data: ArrayBuffer, mesh: MeshData) {
   const dv = new DataView(data)
   const u = (i: number) => dv.getUint32(i, true)
   requireValue(
@@ -145,7 +146,7 @@ export function readGLB(data: ArrayBuffer, mesh: MeshData) {
       g.meshes?.length === 1 &&
       g.meshes[0].primitives?.length === 1 &&
       !g.extensionsRequired?.length,
-    '仅支持保留原网格的单材质、未压缩 GLB。',
+    '仅支持保留原 UV 的单材质、未压缩 GLB。',
   )
   const node = g.nodes?.find((n: { mesh: number }) => n.mesh === 0)
   const identity = (v: number[] | undefined, expected: number[]) =>
@@ -187,7 +188,7 @@ export function readGLB(data: ArrayBuffer, mesh: MeshData) {
         integer(a.count) &&
         !a.sparse &&
         a.count > 0 &&
-        a.count <= mesh.index.length &&
+        a.count <= mesh.index.length * 16 &&
         integer(a.byteOffset ?? 0) &&
         a.type === (idx ? 'SCALAR' : 'VEC' + dim),
     )
@@ -226,18 +227,18 @@ export function readGLB(data: ArrayBuffer, mesh: MeshData) {
       ? Uint32Array.from({ length: pos.length / 3 }, (_, i) => i)
       : new Uint32Array(values(prim.indices, 1))
   requireValue(
-    pos.length / 3 === uv.length / 2 &&
-      idx.length === mesh.index.length &&
-      idx.every((i) => i < pos.length / 3),
+    pos.length / 3 === uv.length / 2 && idx.length % 3 === 0 && idx.every((i) => i < pos.length / 3),
     '三角形数量或顶点索引已更改。请勿重新建模。',
   )
-  verify(mesh, pos, uv, idx)
+  const coverage = verify(mesh, pos, uv, idx)
   const mat = g.materials?.[prim.material]?.pbrMetallicRoughness,
     tex = mat?.baseColorTexture
   const image = g.images?.[g.textures?.[tex?.index]?.source]
   requireValue(
     image && !image.uri && ['image/png', 'image/jpeg'].includes(image.mimeType),
-    '需要内嵌 PNG 或 JPEG 基础色贴图。',
+    prim.attributes.COLOR_0 != null
+      ? '请先把顶点色烘焙到原 UV 的基础色贴图。'
+      : '需要内嵌 PNG 或 JPEG 基础色贴图。',
   )
   requireValue(
     !tex.extensions?.KHR_texture_transform &&
@@ -246,5 +247,5 @@ export function readGLB(data: ArrayBuffer, mesh: MeshData) {
     '请将纹理变换和材质颜色烘焙进基础色贴图。',
   )
   const { offset, size } = view(image.bufferView)
-  return new Blob([data.slice(offset, offset + size)], { type: image.mimeType })
+  return { image: new Blob([data.slice(offset, offset + size)], { type: image.mimeType }), coverage }
 }

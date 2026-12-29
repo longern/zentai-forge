@@ -5,7 +5,8 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { defaults, keys, invalid, groups, common } from '../src/engine/measurements.ts'
 import { createTemplate } from '../src/engine/mesh.ts'
-import { readGLB, writeGLB } from '../src/engine/glb.ts'
+import { matchFaces } from '../src/engine/correspondence.ts'
+import { readGLB, readGarment, writeGLB } from '../src/engine/glb.ts'
 
 const { validateBytes } = createRequire(import.meta.url)('gltf-validator')
 const template = readFileSync(new URL('../public/garment.bin', import.meta.url))
@@ -217,4 +218,73 @@ test('accepts reordered triangles', async () => {
   index.set(mesh.index.subarray(3, 6), 0)
   index.set(mesh.index.subarray(0, 3), 3)
   assert.equal(readGLB(writeGLB({ ...mesh, index }, ink), mesh).size, ink.length)
+})
+
+test('four linear children of each triangle recover the correct original face across UV seams', () => {
+  const pos = [...mesh.positions],
+    uv = [...mesh.uv],
+    index: number[] = []
+  function mid(a: number, b: number) {
+    const id = pos.length / 3
+    for (let j = 0; j < 3; j++) pos.push((pos[3 * a + j] + pos[3 * b + j]) / 2)
+    for (let j = 0; j < 2; j++) uv.push((uv[2 * a + j] + uv[2 * b + j]) / 2)
+    return id
+  }
+  for (let i = 0; i < mesh.index.length; i += 3) {
+    const [a, b, c] = mesh.index.subarray(i, i + 3)
+    const d = mid(a, b),
+      e = mid(b, c),
+      f = mid(c, a)
+    index.push(a, d, f, b, e, d, c, f, e, d, e, f)
+  }
+  const refined = { positions: Float32Array.from(pos), uv: Float32Array.from(uv) }
+  const { parentOf, covered } = matchFaces(mesh, refined, Uint32Array.from(index))
+  assert.equal(parentOf.length, 188000)
+  assert.ok(parentOf.every((face, i) => face === Math.floor(i / 4)))
+  assert.ok(covered.every((v) => v === 1))
+})
+test('import accepts a subdivided face but rejects gaps, duplicate area, and altered positions or UV', async () => {
+  const [a, b, c] = mesh.index
+  const d = mesh.positions.length / 3
+  function midpoint(buffer: Float32Array, dim: number) {
+    return Float32Array.from([
+      ...buffer,
+      ...Array.from({ length: dim }, (_, i) => (buffer[dim * a + i] + buffer[dim * b + i]) / 2),
+    ])
+  }
+  const positions = midpoint(mesh.positions, 3)
+  const uv = midpoint(mesh.uv, 2)
+  const normals = midpoint(mesh.normals, 3)
+  const model = (split: number[]) =>
+    writeGLB(
+      {
+        ...mesh,
+        positions,
+        uv,
+        normals,
+        index: Uint16Array.from([...split, ...mesh.index.subarray(3)]),
+      },
+      ink,
+    )
+  const valid = [a, d, c, c, b, d]
+  assert.deepEqual(Buffer.from(await readGLB(model(valid), mesh).arrayBuffer()), ink)
+  assert.throws(() => readGLB(model([a, d, c]), mesh), /UV/)
+  assert.throws(() => readGLB(model([a, d, c, a, d, c]), mesh), /UV/)
+  uv[2 * d] += 0.02
+  assert.throws(() => readGLB(model(valid), mesh), /UV/)
+  uv[2 * d] -= 0.02
+  positions[3 * d] += 0.005
+  assert.throws(() => readGLB(model(valid), mesh), /尺寸/)
+})
+test('an open suit retains a per-face preview mask and is excluded from full-sheet import', () => {
+  const index = mesh.index.filter((_, i) => {
+    const j = i - (i % 3)
+    return mesh.positions[mesh.index[j] * 3 + 1] < 1.51
+  })
+  const open = writeGLB({ ...mesh, index }, ink)
+  const { coverage } = readGarment(open, mesh)
+  assert.ok(coverage)
+  assert.equal(coverage.length, mesh.index.length / 3)
+  assert.ok(coverage.every((v, i) => Boolean(v) === mesh.positions[mesh.index[i * 3] * 3 + 1] < 1.51))
+  assert.throws(() => readGLB(open, mesh), /缺片/)
 })

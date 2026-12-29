@@ -11,6 +11,7 @@ import {
   Tags,
   RotateCcw,
   Pause,
+  PersonStanding,
   X,
 } from 'lucide-preact'
 import { projectTape } from '../engine/tape'
@@ -79,6 +80,7 @@ export default function StudioView({
     [labels, setLabels] = useState(true),
     [view, setView] = useState(0),
     [spin, setSpin] = useState(false),
+    [showBody, setShowBody] = useState(true),
     [menu, setMenu] = useState(false),
     [failed, setFailed] = useState(false)
   const gesture = useRef(new Map<number, [number, number]>())
@@ -146,7 +148,11 @@ export default function StudioView({
       if (focus) {
         // A hand or shoulder can reach into the label column on a phone.
         // Route the leader above or below the limb in that case.
-        const tight = (tx - x) * side < (k === 'shoulder' ? 12 : 35)
+        const tight =
+          (tx - x) * side <
+          (['shoulder', 'chest', 'waist', 'hip', 'underbust', 'highHip', 'abdomen'].includes(k)
+            ? 12
+            : 35)
         const vertical = k === 'height' || k === 'waistHeight' || k === 'kneeHeight'
         if (vertical) {
           // Anchor the number on the free side of the dimension line.
@@ -203,12 +209,15 @@ export default function StudioView({
     }
   }, [])
   useEffect(() => {
-    stage.current?.setGeometry(mesh, m.height, field)
+    stage.current?.setGeometry(mesh, m.height, field, art?.coverage)
     setSample('')
-  }, [mesh, field])
+  }, [mesh, field, art?.coverage])
   useEffect(() => {
     stage.current?.setMaterial(color, art)
   }, [color, art])
+  useEffect(() => {
+    stage.current?.showMannequin(showBody)
+  }, [showBody, art])
   useEffect(() => {
     stage.current?.refresh()
   }, [labels, focus, unit, art, editing, expanded])
@@ -346,7 +355,7 @@ export default function StudioView({
             {sample}
           </button>
         )}
-        {!simulation && !failed && !art && labels && (
+        {inputs && !simulation && !failed && !art && labels && (
           <div class={'markers' + (focus ? ' focused' : '')}>
             <svg width="100%" height="100%" aria-hidden="true">
               {marked.map((k) => (
@@ -406,7 +415,17 @@ export default function StudioView({
           </div>
         )}
         <div class="glass modes">
-          {!simulation && !art && (
+          {(art?.sample || art?.coverage) && (
+            <button
+              aria-label="显示人台"
+              title="显示人台"
+              aria-pressed={showBody}
+              onClick={() => setShowBody(!showBody)}
+            >
+              <PersonStanding />
+            </button>
+          )}
+          {inputs && !simulation && !art && (
             <button
               aria-label="尺寸标注"
               title="尺寸标注"

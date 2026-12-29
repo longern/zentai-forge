@@ -44,3 +44,25 @@ test('the example shortens the three neckline panels without changing the other 
   assert.equal(sheet.readUInt32BE(16), 3000)
   assert.equal(sheet.readUInt32BE(20), 4000)
 })
+
+test('the optional preview head meets the original open collar at every boundary vertex', () => {
+  const head = new Uint8Array(asset('mannequin.bin'))
+  const count = new DataView(head.buffer).getUint32(0, true)
+  const vertices = new Float32Array(head.buffer, 4, count * 3)
+  const indices = new Uint16Array(head.buffer, 4 + count * 12)
+  assert.ok(indices.length && indices.length % 3 === 0 && indices.every((i) => i < count))
+  const start = new DataView(glb.buffer).getUint32(12, true) + 28
+  const doc = JSON.parse(new TextDecoder().decode(glb.subarray(20, start - 8)))
+  const a = doc.accessors[doc.meshes[doc.nodes[0].mesh].primitives[0].attributes.POSITION]
+  const p = new Float32Array(glb.buffer, start + doc.bufferViews[a.bufferView].byteOffset, a.count * 3)
+  const collar = (points: Float32Array) => {
+    const ring = new Set<string>()
+    for (let j = 0; j < points.length; j += 3)
+      if (Math.abs(points[j + 1] - 1.516) < 1e-6)
+        ring.add(points[j].toFixed(6) + ',' + points[j + 2].toFixed(6))
+    return ring
+  }
+  const seam = collar(p)
+  assert.ok(seam.size > 20)
+  assert.deepEqual(collar(vertices), seam)
+})
