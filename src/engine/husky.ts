@@ -1,5 +1,6 @@
 import type { Group, Mesh, MeshStandardMaterial } from 'three/webgpu'
-import type { Artwork } from './art.ts'
+import { prepare, type Controls } from '../print/client.ts'
+import type { Design } from './art.ts'
 
 export const examplePath = (import.meta.env?.BASE_URL ?? '/') + 'examples/husky/'
 export type Example = {
@@ -27,32 +28,23 @@ async function asset(name: string) {
   return response.arrayBuffer()
 }
 
-async function pattern() {
-  const img = new Image()
-  img.src = examplePath + 'pattern.png'
-  await img.decode()
-  if (img.naturalWidth !== 3000 || img.naturalHeight !== 4000) throw Error()
-  const canvas = document.createElement('canvas')
-  canvas.width = img.naturalWidth
-  canvas.height = img.naturalHeight
-  canvas.getContext('2d')!.drawImage(img, 0, 0)
-  return canvas
-}
-
-export async function loadHusky(copy?: ArrayBuffer): Promise<Artwork> {
+export async function loadHusky(copy?: ArrayBuffer, controls?: Controls): Promise<Design> {
   try {
-    const [data, canvas, { GLTFLoader }, { default: outlines }] = await Promise.all([
+    const [data, art, { GLTFLoader }, { default: outlines }] = await Promise.all([
       copy ?? asset('Husky.glb'),
-      pattern(),
+      asset('pattern.png').then((buf) =>
+        prepare(new Blob([buf], { type: 'image/png' }), false, controls),
+      ),
       import('three/addons/loaders/GLTFLoader.js'),
       import('./husky-outlines.json'),
     ])
+    if (art.source.width !== 3000 || art.source.height !== 4000) throw Error()
     const { scene } = await new GLTFLoader().parseAsync(data, '')
     const height = 1.516 // metres from the floor to the open neckline
     scene.position.y = -height / 2
     return {
       name: '哈士奇 · 无头连体衣',
-      canvas,
+      ...art,
       sample: {
         scene,
         height,
@@ -72,7 +64,8 @@ export async function loadHusky(copy?: ArrayBuffer): Promise<Artwork> {
         },
       },
     }
-  } catch {
+  } catch (e) {
+    if (controls?.signal.aborted) throw e
     throw Error('哈士奇示例加载失败，请检查网络后重试。')
   }
 }

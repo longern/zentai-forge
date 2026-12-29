@@ -1,0 +1,112 @@
+import { width, height } from '../engine/atlas.ts'
+import regions from '../engine/regions.json' with { type: 'json' }
+import { profile } from '../engine/glb.ts'
+
+export const presets = [
+  { label: '原图', scale: 0 },
+  { label: '标准', scale: 4 },
+  { label: '高清', scale: 10 },
+  { label: '超高清', scale: 15 },
+] as const
+export type Size = { width: number; height: number }
+export type Rect = Size & { x: number; y: number }
+export type Layer = Rect & { blob: Blob; channels?: number; key?: string }
+export type Source = Size & { layers: Layer[] }
+export type Format = 'png' | 'zip'
+export type Layout = Record<string, string>
+export type Job = {
+  source: Source
+  outlines: Layout
+  format: Format
+  size: Size
+  cm: number
+  sample: boolean
+}
+export type Request = { input: Blob; pack: boolean } | { job: Job; handle?: FileSystemFileHandle }
+export type Reply =
+  | { error: string }
+  | { progress: number }
+  | { source: Source; preview: ImageBitmap; tiles: Tiles }
+  | { file?: Blob; backend: string }
+
+export const maxSize = { width: width * 15, height: height * 15 }
+export const maxImage = 512 * 1024 * 1024
+export const validateSize = (w: number, h: number) => {
+  if (
+    !Number.isInteger(w) ||
+    !Number.isInteger(h) ||
+    w < 96 ||
+    h < 128 ||
+    w > maxSize.width ||
+    h > maxSize.height
+  )
+    throw Error('贴图尺寸须介于 96 × 128 和 18000 × 24000 像素之间。')
+  if (Math.abs(w / h - 0.75) > 0.001) throw Error('请使用按原 UV 排布的 3:4 贴图。')
+}
+export function plan(source: Size, scale: number, cm: number) {
+  const size = scale
+    ? { width: width * scale, height: height * scale }
+    : { width: source.width, height: source.height }
+  const valid = Number.isFinite(cm) && cm >= 1 && cm <= 1000
+  const ppi = (w: number) => (valid ? (w * 2.54) / cm : 0)
+  return {
+    size,
+    valid,
+    sourcePpi: ppi(source.width),
+    outputPpi: ppi(size.width),
+    cmHeight: (cm * size.height) / size.width,
+  }
+}
+
+// Absolute pixel coordinates in the full atlas. The control hull encloses
+// every point of each cubic, including antialiased boundary pixels.
+export function boxes(size: Size, paths: Layout = regions): Record<string, Rect> {
+  return Object.fromEntries(
+    Object.entries(paths).map(([key, path]) => {
+      const coords = path.match(/-?[0-9.]+/g)!.map(Number)
+      const xs = coords.filter((_, i) => !(i % 2)),
+        ys = coords.filter((_, i) => i % 2)
+      const sx = size.width / width,
+        sy = size.height / height
+      const x = Math.floor(Math.min(...xs) * sx),
+        y = Math.floor(Math.min(...ys) * sy)
+      return [
+        key,
+        {
+          x,
+          y,
+          width: Math.ceil(Math.max(...xs) * sx) - x,
+          height: Math.ceil(Math.max(...ys) * sy) - y,
+        },
+      ]
+    }),
+  )
+}
+export function manifest(job: Job) {
+  return {
+    profile: job.sample ? 'Husky-175' : profile,
+    units: 'pixels',
+    ...job.size,
+    printWidthCm: job.cm,
+    printHeightCm: (job.cm * job.size.height) / job.size.width,
+    sourceWidth: job.source.width,
+    sourceHeight: job.source.height,
+    note: 'Artwork placement only. No seam allowance, grading or calibrated pattern scale.',
+    regions: boxes(job.size, job.outlines),
+  }
+}
+export function checkPack(data: ReturnType<typeof manifest>) {
+  if (data?.profile !== profile || data.units !== 'pixels')
+    throw Error('请使用标准白模的 11 分区贴图包。')
+  validateSize(data.width, data.height)
+  const panels = boxes(data)
+  for (const [key, b] of Object.entries(panels)) {
+    const r = data.regions?.[key]
+    if (!r || r.x !== b.x || r.y !== b.y || r.width !== b.width || r.height !== b.height)
+      throw Error('分区坐标与原 UV 不符，请保留原 layout.json。')
+  }
+  return panels
+}
+export const tileSize = 512
+export const levels = (s: Size) => Math.max(0, Math.ceil(Math.log2(s.height / 2048)))
+export type Tiles = Record<string, Blob>

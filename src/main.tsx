@@ -1,3 +1,6 @@
+import ArtworkViewer from './components/ArtworkViewer'
+import PrintPanel from './components/PrintPanel'
+import type { Controls } from './print/client'
 import Simulation from './components/Simulation'
 import { panels, PatternGuide, guideTexture } from './components/PatternGuide'
 import { render } from 'preact'
@@ -11,29 +14,17 @@ import {
   FileBox,
   Layers,
   Upload,
-  Check,
   X,
   Box,
-  FileImage,
   ScanLine,
   PersonStanding,
-  Maximize2,
-  Minimize2,
   ArrowRight,
 } from 'lucide-preact'
 import { Inspector } from './components/Inspector'
 import StudioView, { type Unit } from './components/StudioView'
 import { loadMeasures, storageKey, type Key, type Measures } from './engine/measurements'
 import { createTemplate, type MeshData } from './engine/mesh'
-import {
-  exportLayout,
-  exportModel,
-  hints,
-  loadFile,
-  renderLayout,
-  exportGuide,
-  type Artwork,
-} from './engine/art'
+import { exportModel, hints, loadFile, exportGuide, type Design } from './engine/art'
 import { examplePath, loadHusky } from './engine/husky'
 import './style.css'
 import './components/simulation.css'
@@ -43,48 +34,6 @@ const steps = [
   { name: '导入设计', Icon: Upload },
   { name: '展开版图', Icon: Layers },
 ]
-const formats = [
-  { name: 'PNG', desc: '透明底整张图', id: 'png' },
-  { name: 'SVG', desc: '图稿与矢量轮廓', id: 'svg' },
-  { name: 'ZIP', desc: '11 张分区图', id: 'zip' },
-] as const
-function Layout({
-  art,
-  lines,
-  expanded,
-  expand,
-}: {
-  art: Artwork
-  lines: boolean
-  expanded: boolean
-  expand: () => void
-}) {
-  const holder = useRef<HTMLDivElement>(null)
-  const [zoom, setZoom] = useState(1)
-  useEffect(() => {
-    const c = renderLayout(art, lines, Math.min(2, art.canvas.width / 1200))
-    holder.current!.replaceChildren(c)
-  }, [art, lines])
-  return (
-    <section class="studio flat">
-      <div class="tools">
-        <div class="glass zoom">
-          {[1, 1.5, 2].map((z) => (
-            <button key={z} aria-pressed={zoom === z} onClick={() => setZoom(z)}>
-              {z * 100}%
-            </button>
-          ))}
-        </div>
-        <button aria-label={expanded ? '退出全屏' : '全屏预览'} class="circle glass" onClick={expand}>
-          {expanded ? <Minimize2 /> : <Maximize2 />}
-        </button>
-      </div>
-      <div class="layout-view">
-        <div ref={holder} class="paper" style={{ height: zoom * 100 + '%', width: zoom * 100 + '%' }} />
-      </div>
-    </section>
-  )
-}
 function SampleDownloads() {
   return (
     <>
@@ -133,12 +82,18 @@ function Details({ close }: { close: () => void }) {
         </p>
         <h2>3　导回并核对版图</h2>
         <p>
-          使用原尺寸导回单网格 GLB，或导入按模板排布的 3:4
-          贴图。直接导入图片时只能检查比例，需要你旋转模型核对图案。所有文件在本机解析。
+          使用原尺寸导回单网格 GLB，或导入按模板排布的 3:4 贴图，还可以导回标准白模的 11 分区 ZIP。3D
+          预览会缩小大图，印花导出使用原始素材。双指或滚轮缩放查看原图，轻点「1:1」检查像素细节。所有文件在本机解析。
         </p>
         <p>
           这套 11 区 UV
           以参考图的中央连片和左右五对轮廓为基础。点「版型对照」可以查看各片对应的身体部位和候选缝边。后头、掌片、拇指、鞋底的分区为推测。导出文件为像素图稿，未校准实物比例、缝份或面料缩率，打样前须由版师复核。
+        </p>
+        <h2>4　导出印花</h2>
+        <p>
+          选择原图、标准、高清或超高清，再输入整张版图的印刷宽度。PPI
+          表示每英寸的像素数。放大不会补回原图缺失的细节。支持直接存盘时，开启后可减少大文件导出时的内存占用。分区
+          ZIP 内的每张图与整图使用相同的印刷比例。
         </p>
         <h2>哈士奇示例</h2>
         <p>
@@ -191,13 +146,15 @@ function App({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [notice, setNotice] = useState('')
-  const [art, setArt] = useState<Artwork>(),
+  const [art, setArt] = useState<Design>(),
     [help, setHelp] = useState(false),
     [expanded, setExpanded] = useState(false)
   const [drag, setDrag] = useState(false),
     [sheet, setSheet] = useState(false)
   const [lines, setLines] = useState(true),
-    [format, setFormat] = useState<(typeof formats)[number]['id']>('png')
+    [progress, setProgress] = useState(0)
+  const current = useRef<AbortController | undefined>(undefined)
+  const cancel = () => current.current?.abort()
   const [showPrompt, setPrompt] = useState(false)
   const input = useRef<HTMLInputElement>(null),
     alertTimer = useRef<number>(0)
@@ -247,13 +204,17 @@ function App({
     setFocus(undefined)
     setPrompt(false)
   }
-  async function task(work: () => Promise<void>) {
+  async function task(work: (controls: Controls) => Promise<void>) {
     if (busy) return
+    const controller = new AbortController()
+    current.current = controller
+    setProgress(0)
     setBusy(true)
     setError('')
     try {
-      await work()
+      await work({ signal: controller.signal, progress: setProgress })
     } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') return
       const msg =
         e instanceof Error && /[\u4e00-\u9fff]/.test(e.message)
           ? e.message
@@ -261,13 +222,14 @@ function App({
       if (step === 0) toast(msg)
       else setError(msg)
     } finally {
+      current.current = undefined
       setBusy(false)
     }
   }
   function load(file?: File) {
     if (!file || busy) return
-    task(async () => {
-      const result = await loadFile(file, mesh)
+    task(async (controls) => {
+      const result = await loadFile(file, mesh, controls)
       setArt(result)
       setStep(1)
       setSheet(false)
@@ -275,8 +237,8 @@ function App({
     })
   }
   function showExample() {
-    task(async () => {
-      setArt(await loadHusky())
+    task(async (controls) => {
+      setArt(await loadHusky(undefined, controls))
       setPrompt(false)
       setSheet(false)
     })
@@ -415,7 +377,7 @@ function App({
                   expand={() => setExpanded(!expanded)}
                 />
               ) : (
-                <Layout
+                <ArtworkViewer
                   art={art}
                   lines={lines}
                   expanded={expanded}
@@ -475,7 +437,7 @@ function App({
                           {busy ? (
                             <>
                               <span class="loader" />
-                              <b>正在检查模型…</b>
+                              <b>正在读取文件{progress > 0 ? ' ' + progress + '%' : '…'}</b>
                             </>
                           ) : art ? (
                             <>
@@ -484,7 +446,7 @@ function App({
                               <span>
                                 {art.sample
                                   ? '175 cm 固定示例'
-                                  : `${art.canvas.width} × ${art.canvas.height} px`}
+                                  : `${art.source.width} × ${art.source.height} px`}
                                 　·　轻点替换
                               </span>
                             </>
@@ -492,12 +454,17 @@ function App({
                             <>
                               <Upload />
                               <b>选择或拖入设计文件</b>
-                              <span>GLB 或 3:4 的 PNG、JPG、WebP 贴图</span>
+                              <span>GLB、3:4 贴图或 11 分区 ZIP</span>
                             </>
                           )}
                         </button>
                         {art?.blank && (
                           <p class="hint">当前贴图是纯色。请确认 AI 工具是否已经写入设计。</p>
+                        )}
+                        {art && !art.sample && art.source.width > art.canvas.width && (
+                          <p class="hint">
+                            3D 预览和预览 GLB 已缩小。展开版图会读取原图，请保留原始设计文件。
+                          </p>
                         )}
                         {error && (
                           <p role="alert" class="error">
@@ -514,7 +481,8 @@ function App({
                           <>
                             <h2>交给自己的 AI 工具</h2>
                             <p>
-                              把标准 GLB 和设计图一起交给支持保留 UV 的纹理工具。要求它只更改基础色贴图。
+                              推荐使用原 UV 的 3:4 高清 PNG。大图请用 8 位 RGB 或 RGBA 非交错格式，最高
+                              18000 × 24000 px。GLB 限 48 MiB，贴图与分区包限 512 MiB。
                             </p>
                             <button
                               class="row-btn"
@@ -556,7 +524,9 @@ function App({
                             onClick={() => task(() => exportModel(mesh, art))}
                           >
                             <Box />
-                            下载设计 GLB
+                            {!art.sample && art.source.width > art.canvas.width
+                              ? '下载预览 GLB'
+                              : '下载设计 GLB'}
                             <Download />
                           </button>
                         )}
@@ -581,10 +551,11 @@ function App({
                         </button>
                         <button
                           class="reset"
-                          disabled={busy}
-                          onClick={() => (art ? (setArt(undefined), setError('')) : showExample())}
+                          onClick={() =>
+                            busy ? cancel() : art ? (setArt(undefined), setError('')) : showExample()
+                          }
                         >
-                          {art ? '移除设计' : '试用哈士奇示例'}
+                          {busy ? '取消处理' : art ? '移除设计' : '试用哈士奇示例'}
                         </button>
                       </footer>
                     </>
@@ -615,68 +586,20 @@ function App({
                       </footer>
                     </>
                   ) : (
-                    <>
-                      <header class="panel-title">
-                        <h1>展开版图</h1>
-                      </header>
-                      <div class="panel-scroll import">
-                        <div class="file">
-                          <FileImage />
-                          <div>
-                            <b>{art.name}</b>
-                            <small>
-                              {art.canvas.width} × {art.canvas.height} px · 11 个分区
-                            </small>
-                          </div>
-                        </div>
-                        <button
-                          class="row-btn toggle"
-                          role="switch"
-                          aria-checked={lines}
-                          onClick={() => setLines(!lines)}
-                        >
-                          显示参考轮廓
-                          <i />
-                        </button>
-                        <h2>导出格式</h2>
-                        {formats.map((f) => (
-                          <button
-                            class="row-btn format"
-                            key={f.id}
-                            aria-pressed={format === f.id}
-                            onClick={() => setFormat(f.id)}
-                          >
-                            <b>{f.name}</b>
-                            <span>{f.desc}</span>
-                            {format === f.id && <Check />}
-                          </button>
-                        ))}
-                        {art.sample && <SampleDownloads />}
-                        <p>
-                          {art.sample
-                            ? '示例采用预先校正的无头版图，踝部按 8% 缩量试排。缝线为推算结果，未标定实物比例和缝份。'
-                            : '这是按 UV 展开的印花图稿，未标定实物比例和缝份。请先由版师确认裁片与拼接方向。'}
-                        </p>
-                        {error && (
-                          <p role="alert" class="error">
-                            {error}
-                          </p>
-                        )}
-                      </div>
-                      <footer class="actions">
-                        <button
-                          class="primary"
-                          disabled={busy}
-                          onClick={() => task(() => exportLayout(art, format))}
-                        >
-                          <Download />
-                          {busy ? '正在导出…' : '导出 ' + format.toUpperCase()}
-                        </button>
-                        <button class="reset" disabled={busy} onClick={() => go(1)}>
-                          返回 3D 预览
-                        </button>
-                      </footer>
-                    </>
+                    <PrintPanel
+                      art={art}
+                      lines={lines}
+                      toggle={() => setLines(!lines)}
+                      busy={busy}
+                      progress={progress}
+                      cancel={cancel}
+                      saved={() => toast('已写入所选文件')}
+                      back={() => go(1)}
+                      task={task}
+                      error={error}
+                    >
+                      {art.sample && <SampleDownloads />}
+                    </PrintPanel>
                   )}
                 </div>
               </aside>
@@ -687,7 +610,7 @@ function App({
           hidden
           type="file"
           ref={input}
-          accept=".glb,.png,.jpg,.jpeg,.webp"
+          accept=".glb,.png,.jpg,.jpeg,.webp,.zip"
           onChange={(e) => {
             load(e.currentTarget.files?.[0])
             e.currentTarget.value = ''
