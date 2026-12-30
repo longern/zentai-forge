@@ -8,6 +8,7 @@ export type MeshData = {
   weld: Uint16Array
   normals: Float32Array
   uv: Float32Array
+  rasterUV: Float32Array
   index: Uint16Array
   guides: Record<Key, V3[]>
   values: Measures
@@ -88,13 +89,23 @@ function projection(active: number[], inputs: Inputs) {
 export async function createTemplate(buffer: ArrayBuffer) {
   const [n, count, length] = new Uint32Array(buffer, 0, 3)
   const start = 12 + n * 12 + count * 10 + length * 2
-  if (!n || count > 65535 || start + n * 6 * names.length !== buffer.byteLength)
+  const end = start + n * 6 * names.length
+  const rasterStart = buffer.byteLength - count * 8
+  if (!n || count > 65535 || end > rasterStart || (rasterStart - end) % 12)
     throw new Error('模型模板无法读取')
   const base = new Float32Array(buffer, 12, n * 3)
   const uv = new Float32Array(buffer, 12 + n * 12, count * 2)
   const ids = new Uint16Array(buffer, 12 + n * 12 + count * 8, count)
   const index = new Uint16Array(buffer, 12 + n * 12 + count * 10, length)
-  const modes = new Int16Array(buffer, start)
+  const modes = new Int16Array(buffer, start, n * 3 * names.length)
+  // Each new shell point has an exact rational position on an original
+  // triangle. Both sides of a seam share this address for all body sizes.
+  const extra = new Uint16Array(buffer, end, (rasterStart - end) / 2)
+  // The raster support extends into boundary pixels. Never use it to
+  // sample the clipped file or in the exported GLB.
+  const rasterUV = new Float32Array(buffer.slice(rasterStart))
+  const total = n + extra.length / 6
+  if (ids.some((i) => i >= total)) throw Error('模型模板的细分索引无效')
   const faces = index.map((i) => ids[i])
   let accelerated = await gpuBlend(modes, base.length).catch(() => undefined)
   // Compatibility path for browsers without a WebGPU adapter. The baked
@@ -122,7 +133,7 @@ export async function createTemplate(buffer: ArrayBuffer) {
         return target === undefined ? 0 : target - (values ? values[k] : measurements.reference[i])
       })
     const offsets = differences(centre?.values)
-    const surface: V3[] = Array.from({ length: n }, () => [0, 0, 0])
+    const surface: V3[] = Array.from({ length: total }, () => [0, 0, 0])
     let result: ReturnType<typeof measure> | undefined
     let residual = Infinity,
       weights: number[] = []
@@ -149,7 +160,7 @@ export async function createTemplate(buffer: ArrayBuffer) {
         low = Math.min(low, surface[i][1])
         high = Math.max(high, surface[i][1])
       }
-      for (const p of surface) p[1] = ((p[1] - low) * height) / (high - low)
+      for (let i = 0; i < n; i++) surface[i][1] = ((surface[i][1] - low) * height) / (high - low)
       result = measure(surface, height)
       const diff = differences(result.values)
       residual = Math.max(...diff.map(Math.abs))
@@ -157,7 +168,16 @@ export async function createTemplate(buffer: ArrayBuffer) {
       for (let k = 0; k < offsets.length; k++) offsets[k] += diff[k]
     }
     if (!result) throw Error('量体失败')
-    const sums = new Float32Array(n * 3)
+    for (let i = 0; i < extra.length; i += 6) {
+      const a = surface[extra[i]],
+        b = surface[extra[i + 2]],
+        c = surface[extra[i + 4]]
+      const x = extra[i + 1],
+        y = extra[i + 3],
+        z = extra[i + 5]
+      for (let j = 0; j < 3; j++) surface[n + i / 6][j] = (a[j] * x + b[j] * y + c[j] * z) / (x + y + z)
+    }
+    const sums = new Float32Array(total * 3)
     for (let i = 0; i < length; i += 3) {
       const a = surface[faces[i]],
         b = surface[faces[i + 1]],
@@ -192,6 +212,7 @@ export async function createTemplate(buffer: ArrayBuffer) {
       uv,
       index,
       weld: ids,
+      rasterUV,
       ...result,
       residual,
       backend: accelerated ? 'WebGPU' : 'CPU',

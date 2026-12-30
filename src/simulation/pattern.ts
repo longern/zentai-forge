@@ -53,6 +53,7 @@ export type Pattern = {
   shortEdgePx: Float64Array
   internalCuts: number
   rawRatio: Float32Array
+  distortion: Float32Array
   // Canonical local rest basis inverse and area before shrinking.
   metric: Float32Array
 }
@@ -133,6 +134,7 @@ export function pattern(mesh: MeshData): Pattern {
     island = new Uint8Array(count),
     zones = new Uint8Array(count)
   const rawRatio = new Float32Array(count),
+    distortion = new Float32Array(count),
     metric = new Float32Array(4 * count)
   const pieces = [...new Set(Array.from(keys, panel))]
     .sort()
@@ -182,6 +184,9 @@ export function pattern(mesh: MeshData): Pattern {
       z = (span * s - len * j) / det,
       q = (altitude * s) / det
     rawRatio[f] = principalRatio(x * x + y * y, x * z + y * q, z * z + q * q)
+    // Condition number is independent of the chosen paper scale and
+    // identical in either direction. σ₁/σ₂ = σ₁² / |det(J)|.
+    distortion[f] = (rawRatio[f] ** 2 * Math.abs(det)) / (len * altitude)
   }
   const nominal = Math.sqrt(total / pixels)
   for (let f = 0; f < count; f++) rawRatio[f] /= nominal
@@ -258,6 +263,7 @@ export function pattern(mesh: MeshData): Pattern {
     shortEdgePx: new Float64Array(shortEdgePx),
     internalCuts,
     rawRatio,
+    distortion,
     metric,
   }
 }

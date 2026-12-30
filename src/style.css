@@ -1584,3 +1584,51 @@ a.row-btn {
     font-size: 15px;
   }
 }
+.print .proof-result {
+  order: -2;
+  margin-bottom: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.proof-title,
+.proof-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+}
+.proof-title {
+  margin: 0 0 10px;
+}
+.proof-title span,
+.proof-row span:last-child {
+  margin-left: auto;
+}
+.proof-title.passed {
+  color: #097648;
+}
+.proof-result .failed {
+  color: #b63224;
+}
+.print .proof-result p {
+  margin: 8px 0;
+}
+.proof-result summary {
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--blue);
+  padding: 5px 0;
+}
+.proof-row {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr 1.1fr;
+  font-size: 13px;
+  padding: 6px 0;
+  border-top: 1px solid #e7ebf1;
+}
+
+.proof-row span:not(:first-child) {
+  text-align: right;
+}
+.proof-result .choices button {
+  padding-inline: 2px;
+}

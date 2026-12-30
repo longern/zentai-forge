@@ -1,3 +1,5 @@
+import type { SurfaceBinding } from '../engine/surface.ts'
+import type { MeshData } from '../engine/mesh.ts'
 import { mannequinColor } from '../engine/atlas.ts'
 import { checkOutput, type Reply, type Request, type Job, type ModelInput } from './plan.ts'
 
@@ -76,23 +78,31 @@ type Picker = (options: {
 }) => Promise<FileSystemFileHandle>
 const picker = (globalThis as { showSaveFilePicker?: Picker }).showSaveFilePicker
 export const canSaveDirectly = !!picker && window.self === window.top
-export async function print(job: Job, controls: Controls, direct: boolean) {
+export async function checkPrint(
+  job: Job,
+  mesh: MeshData,
+  binding: SurfaceBinding | undefined,
+  controls: Controls,
+) {
   checkOutput(job.source, job.size)
   const png = job.format === 'png'
   const name = png ? 'Zentai-atlas.png' : 'Zentai-panels.zip'
-  const handle =
-    direct && picker
-      ? await picker.call(window, {
-          suggestedName: name,
-          types: [
-            {
-              description: png ? 'PNG 版图' : '分区 ZIP',
-              accept: png ? { 'image/png': ['.png'] } : { 'application/zip': ['.zip'] },
-            },
-          ],
-        })
-      : undefined
-  const result = await run({ job, handle }, controls)
-  if (!('backend' in result)) throw Error('未能生成图稿。')
+  const result = await run({ job, mesh, binding }, controls)
+  if (!('proof' in result)) throw Error('未能生成图稿。')
   return { ...result, name }
+}
+export async function saveChecked(file: Blob, name: string, signal: AbortSignal) {
+  if (!picker) throw Error('当前浏览器不支持直接写入磁盘。')
+  const png = file.type === 'image/png'
+  const handle = await picker.call(window, {
+    suggestedName: name,
+    types: [
+      {
+        description: png ? 'PNG 版图' : '分区 ZIP',
+        accept: png ? { 'image/png': ['.png'] } : { 'application/zip': ['.zip'] },
+      },
+    ],
+  })
+  signal.throwIfAborted()
+  await file.stream().pipeTo(await handle.createWritable(), { signal })
 }

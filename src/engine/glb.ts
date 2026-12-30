@@ -3,7 +3,7 @@ import { facePanels } from '../simulation/pattern.ts'
 import { matchFaces } from './correspondence.ts'
 import type { InkMesh } from '../print/plan.ts'
 import type { MeshData } from './mesh.ts'
-export const profile = 'ZF-Atlas-4'
+export const profile = 'ZF-Atlas-5'
 const jsonTag = 0x4e4f534a,
   binTag = 0x004e4942,
   gltf = 0x46546c67
@@ -117,6 +117,54 @@ export function readGLB(data: ArrayBuffer, mesh: MeshData) {
   requireValue(!coverage, '模型有缺片，仅支持人台预览。')
   requireValue(image, '材质或顶点色需要按 UV 渲染。')
   return image
+}
+// The file's UVs address surface texels. For MSAA only, project the same
+// triangle corners onto the slightly wider support of the curved cut.
+// Shared UV knots get the exact same Float32 raster position, even if
+// independently rounded barycentric coordinates were recovered on each side.
+function rasterCorners(
+  mesh: MeshData,
+  vertices: Float32Array,
+  parents?: Uint32Array,
+  local?: Float32Array,
+) {
+  const out = vertices.slice()
+  const { index, uv, rasterUV } = mesh
+  const first = new Map<number, number>()
+  const bits = new Uint32Array(vertices.buffer, vertices.byteOffset, vertices.length)
+  const addresses = new Map<number, Map<number, number>>()
+  for (let i = 0; i < vertices.length / 6; i++) {
+    const offset = 6 * i
+    if (!parents || !local) {
+      out[offset] = rasterUV[2 * index[i]]
+      out[offset + 1] = rasterUV[2 * index[i] + 1]
+      continue
+    }
+    const u = bits[offset],
+      v = bits[offset + 1]
+    const found = first.get(u)
+    if (found !== undefined) {
+      const pos = bits[found + 1] === v ? found : addresses.get(u)?.get(v)
+      if (pos !== undefined) {
+        out[offset] = out[pos]
+        out[offset + 1] = out[pos + 1]
+        continue
+      }
+      if (!addresses.has(u)) addresses.set(u, new Map())
+      addresses.get(u)!.set(v, offset)
+    } else first.set(u, offset)
+    const parent = parents[Math.floor(i / 3)] * 3
+    const x = local[2 * i],
+      y = local[2 * i + 1]
+    for (let d = 0; d < 2; d++) {
+      const a = 2 * index[parent] + d,
+        b = 2 * index[parent + 1] + d,
+        c = 2 * index[parent + 2] + d
+      out[offset + d] +=
+        (1 - x - y) * (rasterUV[a] - uv[a]) + x * (rasterUV[b] - uv[b]) + y * (rasterUV[c] - uv[c])
+    }
+  }
+  return out
 }
 export function readGarment(data: ArrayBuffer, mesh: MeshData) {
   const dv = new DataView(data)
@@ -343,5 +391,7 @@ export function readGarment(data: ArrayBuffer, mesh: MeshData) {
   // Display vertex colours on their original 3D faces, so filtering a
   // downscaled atlas cannot mix in the backdrop at UV boundaries.
   const binding = !images.length && !coverage ? { vertices, parentOf, local } : undefined
-  return { coverage, binding, paint: { ...paint, images } }
+  const support = { ...original, vertices: rasterCorners(mesh, vertices, parentOf, local) }
+  const raster = parentOf && local ? conformSubdivision(mesh, support, parentOf, local) : support
+  return { coverage, binding, paint: { ...paint, images, raster } }
 }

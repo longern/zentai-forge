@@ -18,7 +18,7 @@ import regions from '../src/engine/regions.json' with { type: 'json' }
 const data = (path: string) => new Blob([readFileSync(new URL('../public/' + path, import.meta.url))])
 const make = await createTemplate(await data('garment.bin').arrayBuffer())
 const mesh = await make({})
-const file = data('cuts/ZF-Atlas-4.zfcut')
+const file = data('cuts/ZF-Atlas-5.zfcut')
 const cut = await decodeCut(file, mesh)
 const sleeve = await decodeCut(data('cuts/ZF-Sleeve.zfcut'), mesh)
 function equalPoint(a: number[], b: number[], epsilon = 1e-6) {
@@ -32,11 +32,11 @@ test('the binary cut reproduces the reference outlines, all face panels and UV c
     Object.entries(regions),
   )
   assert.equal(cut.points.length, 37)
-  assert.equal(cut.piece.length, 47000)
+  assert.equal(cut.piece.length, 56874)
   assert.ok(cut.piece.every((id, f) => cut.panels[id].id === model.pieces[model.island[f]].name))
   assert.ok(cut.uv.every((v, k) => v === mesh.uv[2 * mesh.index[k >> 1] + (k % 2)]))
   assert.equal(cut.pairs.length, 2 * model.joins.reduce((total, j) => total + j.edges, 0))
-  assert.equal(cut.pairs.length, 1350)
+  assert.equal(cut.pairs.length, 6024)
   assert.deepEqual(await decodeCut(new Blob([await encodeCut(cut, mesh)]), mesh), cut)
 })
 

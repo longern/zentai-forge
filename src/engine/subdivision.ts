@@ -60,6 +60,15 @@ export function conformSubdivision(
       const points: number[][] = []
       for (const { i: ref, t } of knots) {
         if (t <= prev + eps || t >= hi - eps) continue
+        // Two sides of a slit may have distinct 3D lengths but the same exact UV knot.
+        const same = (j: number) =>
+          vertices[6 * ref] === vertices[6 * j] && vertices[6 * ref + 1] === vertices[6 * j + 1]
+        if (
+          same(i) ||
+          same(next(i)) ||
+          points.some((p) => p[0] === vertices[6 * ref] && p[1] === vertices[6 * ref + 1])
+        )
+          continue
         prev = t
         const u = (t - start) / (end - start)
         const point = [vertices[6 * ref], vertices[6 * ref + 1]]

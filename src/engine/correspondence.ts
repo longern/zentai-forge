@@ -43,6 +43,37 @@ function locate({ a, b, c, s, t, det }: Triangle, p: number[], out: number[], of
     v = p[t] - a[t]
   const x = (u * c[t] - v * c[s]) / det,
     y = (b[s] * v - b[t] * u) / det
+  // A short altitude amplifies Float32 rounding on the edge of a
+  // subdivided face. Check against the actual 5D edge before evaluating
+  // the interior. Accept only a point reproduced at Float32 precision.
+  const edge = Math.min(1 - x - y, x, y)
+  if (edge !== 0 && Math.abs(edge) < 0.003) {
+    const opposite = edge === x ? 1 : edge === y ? 2 : 0
+    const i = (opposite + 1) % 3,
+      j = (opposite + 2) % 3
+    const component = (v: number, d: number) => (v === 0 ? 0 : v === 1 ? b[d] : c[d])
+    let dot = 0,
+      length2 = 0
+    for (let d = 0; d < 5; d++) {
+      const start = component(i, d),
+        delta = component(j, d) - start
+      dot += (p[d] - a[d] - start) * delta
+      length2 += delta * delta
+    }
+    const z = dot / length2
+    if (
+      z >= 0 &&
+      z <= 1 &&
+      p.every(
+        (value, d) =>
+          Math.abs(a[d] + (1 - z) * component(i, d) + z * component(j, d) - value) <= 1.2e-7,
+      )
+    ) {
+      out[offset] = i === 1 ? 1 - z : j === 1 ? z : 0
+      out[offset + 1] = i === 2 ? 1 - z : j === 2 ? z : 0
+      return true
+    }
+  }
   if (!(x >= -tolerance && y >= -tolerance && x + y <= 1 + tolerance)) return false
   for (let j = 0; j < 5; j++) {
     if (Math.abs(a[j] + x * b[j] + y * c[j] - p[j]) > (j < 3 ? 1e-5 : 1e-6)) return false

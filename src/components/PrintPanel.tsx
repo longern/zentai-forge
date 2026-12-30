@@ -1,11 +1,18 @@
-import { useState } from 'preact/hooks'
-import { Download, FileImage, Files, Layers } from 'lucide-preact'
-import { download, type Design } from '../engine/art'
+import { useEffect, useRef, useState } from 'preact/hooks'
+import { Download, FileImage, Files, Layers, ScanLine, CircleCheck, CircleAlert } from 'lucide-preact'
+import { download, type Artwork, type Design } from '../engine/art'
 import { directInk, presets, plan, type Format } from '../print/plan'
-import { print, canSaveDirectly, type Controls } from '../print/client'
+import { checkPrint, saveChecked, canSaveDirectly, type Controls } from '../print/client'
 import regions from '../engine/regions.json'
 
+import type { MeshData } from '../engine/mesh'
+import { overlay } from '../print/proof'
+
+const views = { flat: '版图', original: '原模型', actual: '回贴', errors: '色差', distortion: '形变' }
+type Mode = keyof typeof views
 type Props = {
+  mesh: MeshData
+  show: (art?: Artwork) => void
   art: Design
   lines: boolean
   toggle: () => void
@@ -19,6 +26,8 @@ type Props = {
 }
 export default function PrintPanel({
   art,
+  mesh,
+  show,
   lines,
   toggle,
   back,
@@ -38,22 +47,119 @@ export default function PrintPanel({
   const { size, valid, available, cmHeight, outputPpi, sourcePpi } = plan(art.source, scale, cm)
   const low = outputPpi < 150
   const needed = 3 * Math.ceil((cm * 150) / 2.54 / 3)
+  const scroll = useRef<HTMLDivElement>(null)
+  const [checked, setChecked] = useState<Awaited<ReturnType<typeof checkPrint>>>()
+  const [mode, setMode] = useState<Mode>('flat')
+  const proof = checked?.proof
+  useEffect(() => {
+    setChecked(undefined)
+    setMode('flat')
+    return () => show()
+  }, [format, scale, width, art, mesh, show])
+  function switchView(next: Mode) {
+    if (!proof || !checked) return
+    setMode(next)
+    show(
+      next === 'flat'
+        ? undefined
+        : next === 'original'
+          ? art
+          : next === 'actual'
+            ? { canvas: art.canvas, readback: checked.readback, name: checked.name }
+            : { ...art, binding: overlay(proof, next) },
+    )
+  }
   const run = () =>
     task(async (controls) => {
-      const result = await print(
+      if (checked?.file && checked.proof.ok) {
+        if (direct) {
+          await saveChecked(checked.file, checked.name, controls.signal)
+          saved()
+        } else download(checked.file, checked.name)
+        return
+      }
+      const result = await checkPrint(
         { format, size, cm, source: art.source, outlines: regions },
+        mesh,
+        art.binding,
         controls,
-        direct,
       )
-      if (result.file) download(result.file, result.name)
-      else saved()
+      setChecked(result)
+      if (scroll.current) scroll.current.scrollTop = 0
     })
   return (
     <>
       <header class="panel-title">
         <h1>印花设置</h1>
       </header>
-      <div class="panel-scroll import print">
+      <div ref={scroll} class="panel-scroll import print">
+        {proof && (
+          <section class="proof-result" aria-label="回贴检查">
+            <div class={'proof-title ' + (proof.ok ? 'passed' : 'failed')} role="status">
+              {proof.ok ? <CircleCheck size={19} /> : <CircleAlert size={19} />}
+              <strong>回贴{proof.ok ? '通过' : '未通过'}</strong>
+              <span>{(proof.overall.rate * 100).toFixed(3)}% 达标</span>
+            </div>
+            <div class="choices" role="group" aria-label="回贴对照">
+              {(Object.keys(views) as Mode[]).map((k) => (
+                <button key={k} aria-pressed={mode === k} onClick={() => switchView(k)}>
+                  {views[k]}
+                </button>
+              ))}
+            </div>
+            <p>
+              {mode === 'distortion' ? (
+                <>
+                  橙红色区域的局部长短轴比超过 2∶1，占体表 {(100 * proof.overall.stretched).toFixed(1)}
+                  %。用于识别图案变形，不代表面料拉伸率。
+                </>
+              ) : (
+                <>
+                  {mode === 'errors'
+                    ? '橙红色面内有超差采样点。'
+                    : mode === 'actual'
+                      ? '由导出文件缩小回贴，检查读取原始像素。'
+                      : ''}
+                  {proof.overall.total.toLocaleString('zh-CN')} 点中 {proof.overall.failed} 点超差，
+                  {proof.overall.lost} 点丢失。{!proof.ok && '已暂停导出，请核对设计或提高输出分辨率。'}
+                </>
+              )}
+            </p>
+            <details>
+              <summary>分区与十指 · 回贴和形变</summary>
+              <p>
+                比较预乘色与透明度，任一通道误差大于 8/255 即超差。整件至少 99% 达标，各分区和指尖至少
+                98%，不允许不透明点完全丢失。另核对指尖分片和次序。最大偏差 {proof.worst}/255。
+              </p>
+              <p>右列为局部长短轴比超过 2∶1 的体表占比。回贴通过只表示采样一致，平面图案仍可能变形。</p>
+              <div class="proof-row">
+                <span>分区</span>
+                <span>回贴达标</span>
+                <span>形变超过 2∶1</span>
+              </div>
+              {[...proof.pieces, ...proof.hands].map((r) => (
+                <div class={'proof-row ' + (r.ok ? '' : 'failed')} key={r.name}>
+                  <span>{r.name}</span>
+                  <span>
+                    {'paired' in r && !r.paired
+                      ? '分片异常'
+                      : r.lost
+                        ? r.lost + ' 点丢失'
+                        : (100 * r.rate).toFixed(2) + '%'}
+                  </span>
+                  <span>{(100 * r.stretched).toFixed(1)}%</span>
+                </div>
+              ))}
+              <p>
+                {!art.binding &&
+                  (art.source.model
+                    ? '材质以裁切前的渲染结果为基准。'
+                    : '以输入贴图为基准，原图是否对位需要目检。')}
+                回贴只检验图案，不验证缝合或压强。
+              </p>
+            </details>
+          </section>
+        )}
         <div class="file">
           <FileImage />
           <div>
@@ -72,6 +178,7 @@ export default function PrintPanel({
         </div>
         <button
           class="row-btn toggle reference-toggle"
+          disabled={mode !== 'flat'}
           role="switch"
           aria-checked={lines}
           onClick={toggle}
@@ -167,7 +274,7 @@ export default function PrintPanel({
               <i />
             </button>
           )}
-          <p>印刷宽度控制整图的物理尺寸。参考轮廓仅供预览，图稿未含缝份和放码。</p>
+          <p>通过回贴检查后可保存同一份文件。参考轮廓仅供预览，图稿未含缝份和放码。</p>
         </fieldset>
       </div>
       <footer class="actions">
@@ -177,9 +284,21 @@ export default function PrintPanel({
           </p>
         )}
         {busy && <progress aria-label="导出进度" value={progress} max={100} />}
-        <button class="primary" disabled={busy || !valid || !available} onClick={run}>
-          {!busy && (format === 'zip' ? <Layers /> : <Download />)}
-          {busy ? '正在导出 ' + progress + '%' : '导出 ' + format.toUpperCase()}
+        <button
+          class="primary"
+          disabled={busy || !valid || !available || proof?.ok === false}
+          onClick={run}
+        >
+          {!busy && (!checked ? <ScanLine /> : format === 'zip' ? <Layers /> : <Download />)}
+          {busy
+            ? checked
+              ? '正在保存…'
+              : (progress < 64 ? '正在生成 ' : '正在回贴 ') + progress + '%'
+            : !checked
+              ? '检查回贴'
+              : proof?.ok
+                ? '导出 ' + format.toUpperCase()
+                : '回贴未通过'}
           {!busy && (
             <small class="print-size" aria-hidden="true">
               {size.width} × {size.height}
@@ -187,7 +306,7 @@ export default function PrintPanel({
           )}
         </button>
         <button class="reset" onClick={busy ? cancel : back}>
-          {busy ? '取消导出' : '返回 3D 预览'}
+          {busy ? '取消处理' : '返回 3D 预览'}
         </button>
       </footer>
     </>

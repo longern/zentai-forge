@@ -162,6 +162,7 @@ test('material import preserves every original UV and triangle across body sizes
     assert.deepEqual([...native.slice(2, 6)], [1, 0, 0, 1])
     assert.deepEqual([...native.slice(-4)], [0, 0, 1, 1])
     assertSheets(native, paint.panels)
+    assertSheets(paint.raster.vertices, paint.raster.panels)
   }
 })
 test('two primitives cannot paint the same faces twice', async () => {
@@ -181,6 +182,7 @@ test('the example is an ordinary validated subdivided GLB without a pre-baked te
   assert.ok(paint)
   const native = paint.vertices
   assertSheets(native, paint.panels)
+  assertSheets(paint.raster.vertices, paint.raster.panels)
   assert.equal(paint.images.length, 0)
   assert.ok(native.length > mesh.index.length * 6)
   assert.ok(native.some((v, i) => i % 6 === 5 && v === 0))

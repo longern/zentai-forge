@@ -5,8 +5,10 @@ measurement at the rest surface is sparse. Projecting before shipping avoids
 sending unused face, skeleton and expression modes to every browser.
 """
 
-import sys, json
+import json
+import sys
 from pathlib import Path
+
 import numpy as np
 import scipy.sparse as sp
 from scipy.spatial import cKDTree
@@ -19,10 +21,12 @@ v = (
     .reshape(-1, 3)
     .astype(float)
 )
-ids = np.fromfile(garment, offset=12 + n * 12 + k * 8, count=k, dtype="<u2")
-f = ids[
-    np.fromfile(garment, offset=12 + n * 12 + k * 10, count=l, dtype="<u2")
-].reshape(-1, 3)
+ids = np.fromfile(garment, offset=12 + n * 12, count=4 * k, dtype="<u2").reshape(-1, 4)[
+    :, 0
+]
+f = ids[np.fromfile(garment, offset=12 + n * 12 + k * 8, count=l, dtype="<u2")].reshape(
+    -1, 3
+)
 edges = np.c_[f.ravel(), np.roll(f, -1, axis=1).ravel()]
 adj = sp.coo_matrix((np.ones(len(edges)), edges.T), shape=(n, n)).tocsr()
 smooth = 0.5 * (sp.eye(n) + adj.multiply(1 / adj.sum(axis=1)))
@@ -127,10 +131,22 @@ line("waistHeight", y.argmin(), y.argmin())
 line("kneeHeight", y.argmin(), y.argmin())
 # Substitute the centre of a measured section for an endpoint. The same
 # constraints are applied to each fitted surface in mesh.ts.
-centres = {"arm": "wrist", "hand": "wrist", "upperArm": "elbow",
-           "waistHeight": "waist", "kneeHeight": "knee"}
-axes = {"height": 1, "inseam": 1, "shoulder": 0, "foot": 2,
-        "footWidth": 0, "waistHeight": 1, "kneeHeight": 1}
+centres = {
+    "arm": "wrist",
+    "hand": "wrist",
+    "upperArm": "elbow",
+    "waistHeight": "waist",
+    "kneeHeight": "knee",
+}
+axes = {
+    "height": 1,
+    "inseam": 1,
+    "shoulder": 0,
+    "foot": 2,
+    "footWidth": 0,
+    "waistHeight": 1,
+    "kneeHeight": 1,
+}
 
 
 def sample(line):
@@ -215,25 +231,22 @@ project = prior @ jac.T @ np.linalg.inv(mapping)
 # Associativity gives the same identity as applying the regularized linear
 # fit to 352 weights, followed by the posed garment basis.
 modes = (project.T @ basis.reshape(len(basis), -1)).reshape(len(values), -1, 3)
-meta = dict(
-    names=list(measures),
-    axes=axes,
-    centres=centres,
-    gram=gram.round(10).tolist(),
-    mapping=mapping.round(10).tolist(),
-    reference=values,
-    landmarks={k: line.round(6).tolist() for k, line in measures.items()},
-)
+meta = {
+    "names": list(measures),
+    "axes": axes,
+    "centres": centres,
+    "gram": gram.round(10).tolist(),
+    "mapping": mapping.round(10).tolist(),
+    "reference": values,
+    "landmarks": {k: line.round(6).tolist() for k, line in measures.items()},
+}
 out = Path(dest)
 out.mkdir(exist_ok=True, parents=True)
 (out / "measurements.json").write_text(json.dumps(meta, separators=(",", ":")))
 print("rest", np.round(values, 2))
 print("modes", np.max(abs(modes), axis=(1, 2)).round(2))
 
-with open(out / "garment.bin", "wb") as file:
-    src = Path(garment).read_bytes()
-    file.write(src[:12])
+with open(out / "basis.bin", "wb") as file:
     rest.astype("<f4").tofile(file)
-    file.write(src[12 + n * 12 :])
     assert np.max(np.abs(modes)) < 4
     np.round(modes * 8191).astype("<i2").tofile(file)

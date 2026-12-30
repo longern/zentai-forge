@@ -1,5 +1,5 @@
 import { uncovered, type Cut } from '../cut/mapping.ts'
-import measurements from '../engine/landmarks.json' with { type: 'json' }
+import paths from '../engine/paths.json' with { type: 'json' }
 
 export const torso = ['chest', 'underbust', 'waist', 'abdomen', 'highHip', 'hip'] as const
 export type Section = (typeof torso)[number]
@@ -9,36 +9,20 @@ export type Section = (typeof torso)[number]
 // across the blank space between two panel copies of the same point.
 // These are print coordinates, NOT physical sewing-line lengths.
 export function printedSections(cut: Cut) {
-  const faces = new Map<string, number>()
-  const key = (ids: number[]) => ids.sort((a, b) => a - b).join(',')
-  for (let i = 0; i < cut.body.length; i += 3)
-    faces.set(key([cut.body[i], cut.body[i + 1], cut.body[i + 2]]), i)
-
   const result = {} as Record<Section, { pixels: number; panels: string[] } | null>
   for (const name of torso) {
-    const loop = measurements.landmarks[name]
     const panels = new Set<string>()
     let pixels = 0
-    for (let j = 0; j < loop.length; j++) {
-      const a = loop[j],
-        b = loop[(j + 1) % loop.length]
-      const ids = [...new Set([a[0], a[1], b[0], b[1]])]
-      const i = faces.get(key(ids))
-      if (i === undefined) throw Error('围度标记与人体三角面不匹配')
-      if (cut.piece[i / 3] === uncovered) {
+    // Paths are split at every refined edge in the parent triangle.
+    for (const [f, a, b, c, d, e, g] of paths[name]) {
+      if (cut.piece[f] === uncovered) {
         pixels = NaN
         break
       }
-      panels.add(cut.panels[cut.piece[i / 3]].id)
-      const uv = (id: number, dim: number) => {
-        const corner = cut.body[i] === id ? i : cut.body[i + 1] === id ? i + 1 : i + 2
-        return cut.uv[2 * corner + dim]
-      }
-      const coord = ([u, v, t]: number[], d: number) => (1 - t) * uv(u, d) + t * uv(v, d)
-      pixels += Math.hypot(
-        (coord(a, 0) - coord(b, 0)) * cut.width,
-        (coord(a, 1) - coord(b, 1)) * cut.height,
-      )
+      panels.add(cut.panels[cut.piece[f]].id)
+      const difference = (i: number) =>
+        (a - d) * cut.uv[i] + (b - e) * cut.uv[i + 2] + (c - g) * cut.uv[i + 4]
+      pixels += Math.hypot(difference(6 * f) * cut.width, difference(6 * f + 1) * cut.height)
     }
     result[name] = Number.isFinite(pixels) ? { pixels, panels: [...panels].sort() } : null
   }

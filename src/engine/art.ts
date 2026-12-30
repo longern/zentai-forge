@@ -1,5 +1,5 @@
 import { prepare, type Controls } from '../print/client.ts'
-import { maxImage, type Tiles, type Size, type Source } from '../print/plan.ts'
+import { maxImage, type Tiles, type Size, type Source, type Readback } from '../print/plan.ts'
 import { width, height } from './atlas.ts'
 import regions from './regions.json'
 import { maxFile, writeGLB } from './glb.ts'
@@ -11,6 +11,7 @@ export const hints =
 export type Artwork = {
   canvas: HTMLCanvasElement
   surface?: HTMLCanvasElement
+  readback?: Readback
   name: string
   blank?: boolean
   coverage?: Uint8Array

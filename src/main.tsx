@@ -24,7 +24,7 @@ import { Inspector } from './components/Inspector'
 import StudioView, { type Unit } from './components/StudioView'
 import { loadMeasures, storageKey, type Key, type Inputs, keys } from './engine/measurements'
 import { createTemplate, type MeshData } from './engine/mesh'
-import { exportModel, hints, loadFile, exportGuide, type Design } from './engine/art'
+import { exportModel, hints, loadFile, exportGuide, type Artwork, type Design } from './engine/art'
 import './style.css'
 import './components/measurements.css'
 import './components/simulation.css'
@@ -77,8 +77,8 @@ function Details({ close }: { close: () => void }) {
         <p>
           选择输出像素宽度，再输入整张版图的印刷宽度。PPI
           表示每英寸的像素数。位图最多按原尺寸导出。纯材质色和顶点色由 WebGPU
-          按输出分辨率绘制。支持直接存盘时，开启后可减少大文件导出时的内存占用。分区 ZIP
-          内的每张图与整图使用相同的印刷比例。
+          按输出分辨率绘制。点「检查回贴」，从实际文件采样，对照原模型、回贴、色差和形变。通过后即可保存，修改输出设置需重检。分区
+          ZIP 内的每张图与整图使用相同的印刷比例。
         </p>
         <h2>哈士奇示例</h2>
         <p>
@@ -293,8 +293,9 @@ function App({
   }, [reset, help, expanded, guide, lab, sheet, focus, selected, step])
   const grip = <SheetGrip value={sheet} change={setSheet} canPeek={measuring} />
   const cuts = useCutGuide(guide, mesh, toast)
-  const display = guide || step === 0 ? undefined : art
-  const render3D = guide || step !== 2 || !art
+  const [proofArt, setProofArt] = useState<Artwork>()
+  const display = guide || step === 0 ? undefined : step === 2 ? proofArt : art
+  const render3D = guide || step !== 2 || !art || !!proofArt
   return (
     <>
       <div
@@ -572,6 +573,8 @@ function App({
                     </>
                   ) : (
                     <PrintPanel
+                      mesh={mesh}
+                      show={setProofArt}
                       art={art}
                       lines={lines}
                       toggle={() => setLines(!lines)}

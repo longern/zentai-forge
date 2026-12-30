@@ -4,8 +4,10 @@ Run after shell.py. The fit and template geometry are in centimetres.
 """
 
 import sys
+
 import numpy as np
 import scipy.sparse as sp
+from hands import joints, separate
 from scipy.sparse.csgraph import connected_components
 from scipy.sparse.linalg import spsolve
 
@@ -33,9 +35,13 @@ lab[sleeve] = (
     * np.where(rad > np.interp(arm, [0, 15, 31, 50], [0.35, -1.18, -1.18, -0.2]), 9, 10)
 )[sleeve]
 hand = sleeve & (arm > 52.5)
-lab[hand] = (
-    side * np.where(rad > np.interp(arm, [52, 58, 68], [-0.7, -1.25, -1.1]), 11, 12)
-)[hand]
+bones = joints(sys.argv[3])
+for side0 in [-1, 1]:
+    selected = hand & (side == side0)
+    faces0 = np.stack((a[selected], y[selected], z[selected]), axis=1)
+    lab[selected] = side0 * np.where(
+        separate(faces0, bones[side0][1:] * [side0, 1, 1]), 11, 12
+    )
 thumb = sleeve & (a < 43.95) & (z > 9.6) & (y < 92.4)
 lab[thumb] = (side * np.where(a > 42.25, 8, 14))[thumb]
 # Keep the largest connected component of each label, flood-fill stray facets.
@@ -49,7 +55,7 @@ neigh = neighbours.indices.reshape(-1, 3)
 def clean():
     for key in np.unique(lab):
         ids = np.where(lab == key)[0]
-        n, cc = connected_components(neighbours[ids][:, ids])
+        _n, cc = connected_components(neighbours[ids][:, ids])
         lab[ids[cc != np.bincount(cc).argmax()]] = 0
     while (lab == 0).any():
         idx = np.where(lab == 0)[0]
@@ -62,7 +68,7 @@ clean()
 
 def boundary(faces):
     edges = np.stack((faces, np.roll(faces, -1, axis=1)), axis=2).reshape(-1, 2)
-    ue, id, cnt = np.unique(
+    _ue, id, cnt = np.unique(
         np.sort(edges, axis=1), axis=0, return_index=True, return_counts=True
     )
     return edges[id[cnt == 1]]

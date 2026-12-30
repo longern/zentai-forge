@@ -1,3 +1,4 @@
+import type { Proof } from './proof.ts'
 import type { SurfaceBinding } from '../engine/surface.ts'
 import type { MeshData } from '../engine/mesh.ts'
 import { width, height } from '../engine/atlas.ts'
@@ -11,6 +12,7 @@ export const presets = [
   { label: '18000', scale: 15 },
 ] as const
 export type Size = { width: number; height: number }
+export type Readback = Size & { rgba: Uint8Array<ArrayBuffer> }
 export type Rect = Size & { x: number; y: number }
 export type Layer = Rect & { blob: Blob; channels?: number; key?: string }
 // Six floats per triangle corner: sheet UV followed by linear RGBA.
@@ -32,7 +34,8 @@ export type Job = {
 }
 export type ModelInput = { data: ArrayBuffer; mesh: MeshData }
 export type Request =
-  { input: Blob; pack: boolean; model?: ModelInput } | { job: Job; handle?: FileSystemFileHandle }
+  | { input: Blob; pack: boolean; model?: ModelInput }
+  | { job: Job; mesh: MeshData; binding?: SurfaceBinding }
 export type Reply =
   | { error: string }
   | { progress: number }
@@ -44,7 +47,7 @@ export type Reply =
       coverage?: Uint8Array
       binding?: SurfaceBinding
     }
-  | { file?: Blob; backend: string }
+  | { file?: Blob; backend: string; proof: Proof; readback: Readback }
 
 export const maxSize = { width: width * 15, height: height * 15 }
 export const maxImage = 512 * 1024 * 1024

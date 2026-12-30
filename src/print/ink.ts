@@ -6,14 +6,14 @@ import { cpu, blockRows, inputRows } from './resample.ts'
 import regions from '../engine/regions.json' with { type: 'json' }
 
 export async function materialSource(
-  paint: Omit<InkMesh, 'textures'> & { images: Blob[] },
+  paint: Omit<InkMesh, 'textures'> & { images: Blob[]; raster?: Omit<InkMesh, 'textures'> },
 ): Promise<Source> {
-  const { images, ...attributes } = paint
+  const { images, raster, ...attributes } = paint
   const textures = []
   for (const blob of images) textures.push((await inspect(blob, false)).layers[0])
   const width = textures.length ? Math.min(...textures.map((l) => l.width)) : 3000
   const height = textures.length ? Math.min(...textures.map((l) => l.height)) : 4000
-  return { width, height, layers: [], model: { ...attributes, textures } }
+  return { width, height, layers: [], model: { ...(raster ?? attributes), textures } }
 }
 
 export async function inkPainter(source: Source, size: Size, outlines: Layout) {

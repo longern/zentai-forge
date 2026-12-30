@@ -1,0 +1,303 @@
+import { inkPainter } from './ink.ts'
+import type { MeshData } from '../engine/mesh.ts'
+import type { SurfaceBinding } from '../engine/surface.ts'
+import type { Source, Size } from './plan.ts'
+import regions from '../engine/regions.json' with { type: 'json' }
+import tips from '../engine/fingertips.json' with { type: 'json' }
+import { facePanels, pattern } from '../simulation/pattern.ts'
+import { bands, inspect } from './source.ts'
+
+// Never infer fingers from the colours in the artwork. These marks are
+// selected on the skeleton before fitting the two sides of the glove.
+const labels = ['拇指', '食指', '中指', '无名指', '小指']
+const names = Object.keys(regions)
+export function fingerTopology(mesh: MeshData, panels = facePanels(mesh)) {
+  const hits = new Map<number, Map<string, number>>()
+  for (const pin of tips) hits.set(pin.vertex, new Map())
+  for (let i = 0; i < mesh.index.length; i++) {
+    const v = mesh.index[i],
+      m = hits.get(mesh.weld[v])
+    if (m) m.set(names[panels[Math.floor(i / 3)] - 1], mesh.uv[2 * v])
+  }
+  return tips.map(({ side, vertex, finger, faces }) => {
+    const expected = finger ? ['A', 'C'] : ['D']
+    const found = hits.get(vertex)!
+    const ok =
+      found.size === expected.length &&
+      expected.every((prefix) => {
+        const key = prefix + '-' + side
+        const x = found.get(key)
+        if (x === undefined || !faces.some((f) => names[panels[f] - 1] === key)) return false
+        if (finger < 2) return true
+        const prev = tips.find((t) => t.side === side && t.finger === finger - 1)!
+        const other = hits.get(prev.vertex)!.get(key)
+        return other !== undefined && (side === 'L' ? x < other : x > other)
+      })
+    return { name: '纸面' + (side === 'L' ? '左' : '右') + ' · ' + labels[finger], ok }
+  })
+}
+
+const bary = [
+  [1 / 3, 1 / 3],
+  [0.2, 0.2],
+  [0.6, 0.2],
+  [0.2, 0.6],
+]
+const per = bary.length
+const srgb = (v: number) => (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)
+const byte = (v: number) => Math.round(Math.max(0, Math.min(v, 1)) * 255)
+export function probes(mesh: MeshData) {
+  const count = (mesh.index.length / 3) * per
+  const coords = new Float64Array(2 * count)
+  for (let i = 0; i < count; i++) {
+    const [x, y] = bary[i % per]
+    const j = 3 * Math.floor(i / per)
+    for (let d = 0; d < 2; d++)
+      coords[i * 2 + d] =
+        (1 - x - y) * mesh.uv[2 * mesh.index[j] + d] +
+        x * mesh.uv[2 * mesh.index[j + 1] + d] +
+        y * mesh.uv[2 * mesh.index[j + 2] + d]
+  }
+  return coords
+}
+
+// Look up the original linear RGBA in parent barycentric space. This does
+// not read the export UVs, display canvas, shader, or post-split print data.
+export function originalColors(binding: SurfaceBinding, count: number) {
+  const { vertices, local, parentOf } = binding
+  const rgba = new Uint8Array(count * 4)
+  const found = new Uint8Array(count)
+  for (let f = 0; f < vertices.length / 18; f++) {
+    const base = 6 * f
+    const x = local?.[base] ?? 0,
+      y = local?.[base + 1] ?? 0
+    const u = (local?.[base + 2] ?? 1) - x,
+      v = (local?.[base + 3] ?? 0) - y
+    const r = (local?.[base + 4] ?? 0) - x,
+      s = (local?.[base + 5] ?? 1) - y
+    const det = u * s - v * r
+    if (!det) throw Error('设计含有退化三角面。')
+    for (let j = 0; j < per; j++) {
+      const i = per * (parentOf?.[f] ?? f) + j
+      if (found[i]) continue
+      const a = bary[j][0] - x,
+        b = bary[j][1] - y
+      const m = (a * s - b * r) / det,
+        n = (u * b - v * a) / det
+      if (Math.min(m, n, 1 - m - n) < -1e-5) continue
+      for (let k = 0; k < 4; k++) {
+        const o = 18 * f + 2 + k
+        const c = (1 - m - n) * vertices[o] + m * vertices[o + 6] + n * vertices[o + 12]
+        rgba[4 * i + k] = byte(k === 3 ? c : srgb(c))
+      }
+      found[i] = 1
+    }
+  }
+  if (found.includes(0)) throw Error('原模型未覆盖全部回贴采样点。')
+  return rgba
+}
+export type Proof = ReturnType<typeof compare>
+export function compare(mesh: MeshData, expected: Uint8Array, actual: Uint8Array) {
+  const panels = facePanels(mesh),
+    fingers = fingerTopology(mesh, panels)
+  const n = panels.length
+  if (expected.length !== 4 * per * n || actual.length !== expected.length)
+    throw Error('回贴采样数量不符。')
+  const counts = new Uint8Array(n)
+  const missing = new Uint8Array(n)
+  const errors = new Uint8Array(n)
+  let worst = 0,
+    centerLoss = 0
+  const { area, distortion } = pattern(mesh)
+  for (let i = 0; i < n * per; i++) {
+    const f = Math.floor(i / per)
+    const o = i * 4,
+      a = actual[o + 3],
+      b = expected[o + 3]
+    let err = Math.abs(a - b)
+    for (let k = 0; k < 3; k++) {
+      err = Math.max(err, Math.abs(actual[o + k] * a - expected[o + k] * b) / 255)
+    }
+    worst = Math.max(worst, err)
+    if (err > 8) {
+      counts[f]++
+      errors[f] = Math.max(errors[f], Math.ceil(err))
+    }
+    if (b >= 250 && a === 0) {
+      missing[f]++
+      if (i % per === 0) centerLoss++
+    }
+  }
+  const summarize = (name: string, faces: number[], limit: number) => {
+    const total = faces.length * per
+    const failed = faces.reduce((sum, i) => sum + counts[i], 0)
+    const lost = faces.reduce((sum, i) => sum + missing[i], 0)
+    const rate = 1 - failed / total
+    const surface = faces.reduce((sum, i) => sum + area[i], 0)
+    const stretched = faces.reduce((sum, i) => sum + (distortion[i] > 2 ? area[i] : 0), 0) / surface
+    return {
+      name,
+      total,
+      failed,
+      lost,
+      rate,
+      stretched,
+      ok: Number.isFinite(rate) && rate >= limit && lost === 0,
+    }
+  }
+  const all = Array.from({ length: n }, (_, f) => f)
+  const overall = summarize('整件', all, 0.99)
+  const pieces = names.map((name, i) =>
+    summarize(
+      name,
+      all.filter((f) => panels[f] === i + 1),
+      0.98,
+    ),
+  )
+  const hands = tips.map((tip, i) => {
+    const stats = summarize(fingers[i].name, tip.faces, 0.98)
+    return { ...stats, ok: stats.ok && fingers[i].ok, paired: fingers[i].ok }
+  })
+  return {
+    overall,
+    pieces,
+    hands,
+    worst: Math.ceil(worst),
+    centerLoss,
+    ok: [overall, ...pieces, ...hands].every((m) => m.ok),
+    errors,
+    distortion,
+  }
+}
+
+export function overlay(proof: Proof, mode: 'distortion' | 'errors'): SurfaceBinding {
+  const vertices = new Float32Array(proof.errors.length * 18)
+  for (let f = 0; f < proof.errors.length; f++) {
+    const value = mode === 'errors' ? proof.errors[f] > 8 : proof.distortion[f] > 2
+    const color = value ? [0.98, 0.09, 0.025, 1] : [0.23, 0.32, 0.43, 1]
+    for (let k = 0; k < 3; k++) vertices.set(color, 18 * f + 6 * k + 2)
+  }
+  return { vertices }
+}
+
+type ReadBand = (y: number, height: number, pixels: Uint8Array<ArrayBuffer>) => void
+async function sample(
+  source: Source,
+  coords: Float64Array,
+  progress: (v: number) => void,
+  read?: ReadBand,
+) {
+  const n = coords.length / 2
+  const pixels = new Uint8Array(4 * n)
+  const list = Uint32Array.from({ length: n }, (_, i) => i)
+  list.sort((a, b) => coords[a * 2 + 1] - coords[b * 2 + 1])
+  let next = 0
+  for await (const band of bands(source, 128)) {
+    const end = band.y + band.height
+    while (next < n) {
+      const i = list[next],
+        x = Math.floor(source.width * coords[2 * i]),
+        y = Math.floor(source.height * coords[2 * i + 1])
+      if (y >= end) break
+      if (y < band.y || x < 0 || x >= source.width) throw Error('回贴坐标超出版图。')
+      const start = 4 * ((y - band.y) * source.width + x)
+      pixels.set(band.pixels.subarray(start, start + 4), 4 * i)
+      next++
+    }
+    read?.(band.y, band.height, band.pixels)
+    progress(end / source.height)
+  }
+  if (next !== n) throw Error('回贴采样不完整。')
+  return pixels
+}
+export async function verifyFile(
+  file: Blob,
+  pack: boolean,
+  size: Size,
+  source: Source,
+  mesh: MeshData,
+  binding: SurfaceBinding | undefined,
+  progress: (v: number) => void,
+  read?: ReadBand,
+) {
+  const output = await inspect(file, pack)
+  if (output.width !== size.width || output.height !== size.height)
+    throw Error('导出文件尺寸与设定不符。')
+  const coords = probes(mesh)
+  let expected: Uint8Array
+  if (binding) expected = originalColors(binding, coords.length / 2)
+  else if (!source.model) expected = await sample(source, coords, (v) => progress(v / 2))
+  else {
+    // Textured multi-material GLBs need their original texels and factors.
+    const render = await inkPainter(source, size, regions)
+    try {
+      const refs = new Uint8Array(coords.length * 2)
+      const order = Uint32Array.from({ length: coords.length / 2 }, (_, i) => i).sort(
+        (a, b) => coords[2 * a + 1] - coords[2 * b + 1],
+      )
+      let i = 0
+      for await (const band of render.crop({ ...size, x: 0, y: 0 }, undefined, true)) {
+        const end = band.y + band.height
+        while (i < order.length) {
+          const j = order[i],
+            x = Math.floor(coords[j * 2] * size.width),
+            y = Math.floor(coords[j * 2 + 1] * size.height)
+          if (y >= end) break
+          const offset = ((y - band.y) * size.width + x) * 4
+          refs.set(band.pixels.subarray(offset, offset + 4), 4 * j)
+          i++
+        }
+        progress(end / size.height / 2)
+      }
+      if (i !== order.length) throw Error('材质采样不完整。')
+      expected = refs
+    } finally {
+      render.close()
+    }
+  }
+  const actual = await sample(output, coords, (v) => progress(binding ? v : 0.5 + v / 2), read)
+  return compare(mesh, expected, actual)
+}
+
+// Pair identical UV half-edges including both sides of a folded finger slit.
+// Traverse each remaining edge in pixel space, stepping at grid crossings.
+// Point sampling the triangle interiors alone would miss a clipped perimeter.
+export function* rimPixels({ uv, index }: Pick<MeshData, 'uv' | 'index'>, size: Size) {
+  const ids = new Map<string, number>()
+  const nodes = Uint32Array.from({ length: uv.length / 2 }, (_, i) => {
+    const key = uv[i * 2] + ',' + uv[i * 2 + 1]
+    if (!ids.has(key)) ids.set(key, i)
+    return ids.get(key)!
+  })
+  const edges = new Set<number>()
+  for (let i = 0; i < index.length; i++) {
+    const a = nodes[index[i]],
+      b = nodes[index[i % 3 === 2 ? i - 2 : i + 1]]
+    if (!edges.delete(b * 65536 + a)) edges.add(a * 65536 + b)
+  }
+  const { width, height } = size
+  for (const e of edges) {
+    const i = 2 * Math.floor(e / 65536),
+      j = 2 * (e % 65536)
+    const x = uv[i] * width,
+      y = uv[i + 1] * height,
+      u = uv[j] * width,
+      v = uv[j + 1] * height
+    const dx = u - x,
+      dy = v - y
+    const sx = Math.sign(dx),
+      sy = Math.sign(dy)
+    let a = Math.floor(x),
+      b = Math.floor(y)
+    const endA = Math.floor(u),
+      endB = Math.floor(v)
+    yield b * width + a
+    while (a !== endA || b !== endB) {
+      const tx = a === endA ? Infinity : (a + (sx > 0 ? 1 : 0) - x) / dx
+      const ty = b === endB ? Infinity : (b + (sy > 0 ? 1 : 0) - y) / dy
+      if (tx <= ty) a += sx
+      if (ty <= tx) b += sy
+      yield b * width + a
+    }
+  }
+}

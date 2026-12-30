@@ -1,3 +1,4 @@
+import { texture, vec4, colorSpaceToWorking } from 'three/tsl'
 import { surfaceAttributes } from './surface.ts'
 import { mannequinColor } from './atlas.ts'
 import type { Field } from '../simulation/field'
@@ -8,6 +9,10 @@ import {
   Color,
   SphereGeometry,
   CanvasTexture,
+  DataTexture,
+  LinearFilter,
+  LinearMipmapLinearFilter,
+  MeshStandardNodeMaterial,
   DoubleSide,
   Group,
   Mesh,
@@ -44,13 +49,15 @@ export class Studio {
   private scene = new Scene()
   private pivot = new Group()
   private surface = new MeshStandardMaterial({ side: DoubleSide, metalness: 0.05, roughness: 0.52 })
+  private printed = new MeshStandardNodeMaterial({ side: DoubleSide, metalness: 0.05, roughness: 0.55 })
+  private paperMap?: DataTexture
   private mannequin = new MeshStandardMaterial({ color: mannequinColor, roughness: 0.8 })
   private grid = new BufferGeometry()
   private pin = new Mesh(new SphereGeometry(1, 20, 14), new MeshBasicMaterial({ color: 0xff7620 }))
   private thermal = new MeshBasicMaterial({ side: DoubleSide, vertexColors: true })
   private model = new Mesh<
     BufferGeometry,
-    MeshStandardMaterial | MeshBasicMaterial | MeshStandardMaterial[]
+    MeshStandardMaterial | MeshBasicMaterial | MeshStandardMaterial[] | MeshStandardNodeMaterial
   >(this.grid, this.surface)
   private stitches?: LineSegments<BufferGeometry, LineBasicMaterial>
 
@@ -162,7 +169,7 @@ export class Studio {
     this.grid.dispose()
     this.grid = new BufferGeometry()
     this.clearStitches()
-    this.model.material = field ? this.thermal : this.surface
+    this.model.material = field ? this.thermal : art?.readback ? this.printed : this.surface
     const coverage = art?.coverage
     this.surface.vertexColors = !!cut || !!art?.binding
     let segments = field?.lines?.slice()
@@ -255,7 +262,27 @@ export class Studio {
       this.surface.map?.dispose()
       this.surface.map = null
       this.surface.color.set(art || this.surface.vertexColors ? '#ffffff' : finishes[id].color)
-      if (art && !art.binding) {
+      this.paperMap?.dispose()
+      this.paperMap = undefined
+      this.printed.colorNode = null
+      if (art?.readback) {
+        const { width, height, rgba } = art.readback
+        const map = new DataTexture(rgba, width, height)
+        map.magFilter = LinearFilter
+        map.minFilter = LinearMipmapLinearFilter
+        map.generateMipmaps = true
+        map.anisotropy = 4
+        map.needsUpdate = true
+        this.paperMap = map
+        // Divide AFTER filtering so the sheet outside the printed piece
+        // contributes neither colour nor weight at any viewing distance.
+        const texel = texture(map)
+        this.printed.colorNode = colorSpaceToWorking(
+          vec4(texel.rgb.div(texel.a.max(1 / 255)), 1),
+          SRGBColorSpace,
+        )
+        this.printed.needsUpdate = true
+      } else if (art && !art.binding) {
         const map = new CanvasTexture(art.surface ?? art.canvas)
         map.flipY = false
         map.colorSpace = SRGBColorSpace
@@ -360,6 +387,8 @@ export class Studio {
     this.disposed = true
     this.surface.map?.dispose()
     this.surface.dispose()
+    this.paperMap?.dispose()
+    this.printed.dispose()
     this.clearStitches()
     this.pin.geometry.dispose()
     this.pin.material.dispose()

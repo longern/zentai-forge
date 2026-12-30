@@ -22,7 +22,7 @@ const glb = writeGLB(mesh, ink)
 
 test('garment remains closed across split texture seams', async () => {
   const { positions, index, normals } = mesh
-  assert.equal(index.length, 47000 * 3)
+  assert.equal(index.length, 56874 * 3)
   const coords = new Map<string, number>(),
     edges = new Map<number, number>()
   const ids = Array.from({ length: positions.length / 3 }, (_, i) => {
@@ -52,9 +52,9 @@ test('all UV triangles are non-degenerate and oriented consistently', async () =
     assert.ok(det < 0, 'triangle ' + i / 3)
   }
 })
-test('standing fit preserves the published ZF-Atlas-4 UV, welds and face order', () => {
+test('standing fit preserves the published ZF-Atlas-5 UV, welds and face order', () => {
   const digest = createHash('sha256').update(mesh.uv).update(mesh.weld).update(mesh.index).digest('hex')
-  assert.equal(digest, '56980b233cedb0bbb69cd28e8d24d16f72008409995d71622ca56497f4a7430c')
+  assert.equal(digest, '3014db9eedfcf93d1897c8287cc3abafbdcbdada34284f06e991191a0b1d642e')
 })
 
 test('default standing fit has a gentle lower-back curve and smooth lateral hips', () => {
@@ -106,11 +106,11 @@ test('all 28 controls move their measured section without changing UVs or face o
     assert.deepEqual(altered.index, mesh.index)
   }
 })
-test('v1 dimensions still produce the previously exported standing geometry', async () => {
+test('v1 dimensions reproduce the refined standing template', async () => {
   const larger = await makeSuit({ ...defaults, height: 185, chest: 103, waist: 90, hip: 107 })
   assert.equal(
     createHash('sha256').update(larger.positions).digest('hex'),
-    '2221cce5a552e238f364d9ad0a3d85b5834d82cd61042ccb410e42e7cd31770a',
+    '99bb66e3beea21d558e6b8ccdaf34e764ad14272b5564c96a959b81984bff9b0',
   )
 })
 test('one extremity measurement does not dominate estimated height or build', async () => {
@@ -239,7 +239,7 @@ test('four linear children of each triangle recover the correct original face ac
   }
   const refined = { positions: Float32Array.from(pos), uv: Float32Array.from(uv) }
   const { parentOf, covered } = matchFaces(mesh, refined, Uint32Array.from(index))
-  assert.equal(parentOf.length, 188000)
+  assert.equal(parentOf.length, (mesh.index.length / 3) * 4)
   assert.ok(parentOf.every((face, i) => face === Math.floor(i / 4)))
   assert.ok(covered.every((v) => v === 1))
 })
