@@ -1,6 +1,7 @@
 import AppHeader from './components/AppHeader'
 import SheetGrip from './components/SheetGrip'
 import type { Detent } from './components/sheet'
+import type { GuideMode } from './print/guides'
 import ArtworkViewer from './components/ArtworkViewer'
 import PrintPanel from './components/PrintPanel'
 import type { Controls } from './print/client'
@@ -108,8 +109,8 @@ function App({
   const [guide, setGuide] = useState(
     () => new URLSearchParams(location.search).get('view') === 'pattern',
   )
-  const [lab, setLab] = useState(
-    () => new URLSearchParams(location.search).get('view') === 'simulation',
+  const [lab, setLab] = useState(() =>
+    ['simulation', 'sewn'].includes(new URLSearchParams(location.search).get('view') ?? ''),
   )
   function toggleLab(v: boolean) {
     setFocus(undefined)
@@ -147,7 +148,7 @@ function App({
     [expanded, setExpanded] = useState(false)
   const [drag, setDrag] = useState(false),
     [sheet, setSheet] = useState<Detent>('medium')
-  const [lines, setLines] = useState(true),
+  const [lines, setLines] = useState<GuideMode>('visible'),
     [progress, setProgress] = useState(0)
   const current = useRef<AbortController | undefined>(undefined)
   const cancel = () => current.current?.abort()
@@ -263,7 +264,9 @@ function App({
         signal: controls.signal,
       })
       if (!response.ok) throw Error('示例下载失败。')
-      const file = new File([await response.blob()], 'Husky-Surface.glb', { type: 'model/gltf-binary' })
+      const file = new File([await response.blob()], 'Husky-Surface.glb', {
+        type: 'model/gltf-binary',
+      })
       setArt(await loadFile(file, await makeSuit({}), controls))
       setPrompt(false)
       setSheet('medium')
@@ -329,6 +332,7 @@ function App({
           {lab ? (
             <Simulation
               grip={grip}
+              expandPanel={(full = true) => mobile && setSheet(full ? 'full' : 'medium')}
               mesh={mesh}
               m={m}
               expanded={expanded}
@@ -423,7 +427,10 @@ function App({
                           {busy ? (
                             <>
                               <span class="loader" />
-                              <b>正在读取文件{progress > 0 ? ' ' + progress + '%' : '…'}</b>
+                              <b>
+                                正在读取文件
+                                {progress > 0 ? ' ' + progress + '%' : '…'}
+                              </b>
                             </>
                           ) : art ? (
                             <>
@@ -466,8 +473,9 @@ function App({
                         <>
                           <h2>交给自己的 AI 工具</h2>
                           <p>
-                            推荐使用原 UV 的 3:4 高清 PNG。大图请用 8 位 RGB 或 RGBA 非交错格式，最高
-                            18000 × 24000 px。GLB 限 48 MiB，贴图与分区包限 512 MiB。
+                            推荐使用原 UV 的 3:4 高清 PNG。大图请用 8 位 RGB 或 RGBA
+                            非交错格式，最高 18000 × 24000 px。GLB 限 48 MiB，贴图与分区包限 512
+                            MiB。
                           </p>
                           <button
                             class="row-btn"
@@ -538,7 +546,11 @@ function App({
                         <button
                           class="reset"
                           onClick={() =>
-                            busy ? cancel() : art ? (setArt(undefined), setError('')) : showExample()
+                            busy
+                              ? cancel()
+                              : art
+                                ? (setArt(undefined), setError(''))
+                                : showExample()
                           }
                         >
                           {busy ? '取消处理' : art ? '移除设计' : '试用哈士奇示例'}
@@ -577,7 +589,7 @@ function App({
                       show={setProofArt}
                       art={art}
                       lines={lines}
-                      toggle={() => setLines(!lines)}
+                      setLines={setLines}
                       busy={busy}
                       progress={progress}
                       cancel={cancel}
@@ -632,7 +644,8 @@ fetch('/garment.bin')
   .catch(() =>
     render(
       <div class="webglError">
-        无法读取衣服模板。<button onClick={() => location.reload()}>重新加载</button>
+        无法读取衣服模板。
+        <button onClick={() => location.reload()}>重新加载</button>
       </div>,
       root,
     ),

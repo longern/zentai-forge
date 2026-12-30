@@ -22,7 +22,7 @@ const glb = writeGLB(mesh, ink)
 
 test('garment remains closed across split texture seams', async () => {
   const { positions, index, normals } = mesh
-  assert.equal(index.length, 56874 * 3)
+  assert.equal(index.length, 56962 * 3)
   const coords = new Map<string, number>(),
     edges = new Map<number, number>()
   const ids = Array.from({ length: positions.length / 3 }, (_, i) => {
@@ -52,9 +52,9 @@ test('all UV triangles are non-degenerate and oriented consistently', async () =
     assert.ok(det < 0, 'triangle ' + i / 3)
   }
 })
-test('standing fit preserves the published ZF-Atlas-5 UV, welds and face order', () => {
+test('standing fit preserves the published ZF-Atlas-6 UV, welds and face order', () => {
   const digest = createHash('sha256').update(mesh.uv).update(mesh.weld).update(mesh.index).digest('hex')
-  assert.equal(digest, '3014db9eedfcf93d1897c8287cc3abafbdcbdada34284f06e991191a0b1d642e')
+  assert.equal(digest, 'b48b9d9c683303d98c7aa5b35eee09384ef163d772e052437c02d8b891d27fd3')
 })
 
 test('default standing fit has a gentle lower-back curve and smooth lateral hips', () => {
@@ -110,7 +110,7 @@ test('v1 dimensions reproduce the refined standing template', async () => {
   const larger = await makeSuit({ ...defaults, height: 185, chest: 103, waist: 90, hip: 107 })
   assert.equal(
     createHash('sha256').update(larger.positions).digest('hex'),
-    '99bb66e3beea21d558e6b8ccdaf34e764ad14272b5564c96a959b81984bff9b0',
+    'b2d30b2d6c71f1a1d8f192518f848e64ca39dc1ca41993b653d77a5ebd8bd421',
   )
 })
 test('one extremity measurement does not dominate estimated height or build', async () => {

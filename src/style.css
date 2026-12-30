@@ -1399,6 +1399,17 @@ a.row-btn {
 .cut-select button {
   min-width: 30px;
 }
+.run-inspect {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.run-inspect input {
+  display: block;
+  margin: 0;
+  width: 100%;
+  height: 32px;
+  accent-color: #1163c5;
+}
 .cut-coordinates {
   display: grid;
   gap: 4px;
@@ -1428,6 +1439,16 @@ a.row-btn {
   stroke: #9aacca;
   stroke-width: calc(3px * var(--map-scale));
   cursor: pointer;
+}
+.map .inset-lines {
+  fill: none;
+  stroke: #007aa9;
+  stroke-width: calc(2.4px * var(--map-scale));
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.map [aria-pressed='true'] .inset-lines {
+  stroke: #fff;
 }
 .map .paired-panel {
   fill: #d6e8ff;

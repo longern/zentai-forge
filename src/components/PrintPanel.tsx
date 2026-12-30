@@ -1,21 +1,42 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { Download, FileImage, Files, Layers, ScanLine, CircleCheck, CircleAlert } from 'lucide-preact'
+import {
+  Download,
+  FileImage,
+  Files,
+  Layers,
+  ScanLine,
+  CircleCheck,
+  CircleAlert,
+} from 'lucide-preact'
 import { download, type Artwork, type Design } from '../engine/art'
 import { directInk, presets, plan, type Format } from '../print/plan'
-import { checkPrint, saveChecked, canSaveDirectly, type Controls } from '../print/client'
+import type { GuideMode } from '../print/guides'
+import {
+  exportGuides,
+  checkPrint,
+  saveChecked,
+  canSaveDirectly,
+  type Controls,
+} from '../print/client'
 import regions from '../engine/regions.json'
 
 import type { MeshData } from '../engine/mesh'
 import { overlay } from '../print/proof'
 
-const views = { flat: '版图', original: '原模型', actual: '回贴', errors: '色差', distortion: '形变' }
+const views = {
+  flat: '版图',
+  original: '原模型',
+  actual: '回贴',
+  errors: '色差',
+  distortion: '形变',
+}
 type Mode = keyof typeof views
 type Props = {
   mesh: MeshData
   show: (art?: Artwork) => void
   art: Design
-  lines: boolean
-  toggle: () => void
+  lines: GuideMode
+  setLines: (v: GuideMode) => void
   back: () => void
   busy: boolean
   error: string
@@ -29,7 +50,7 @@ export default function PrintPanel({
   mesh,
   show,
   lines,
-  toggle,
+  setLines,
   back,
   busy,
   error,
@@ -65,10 +86,33 @@ export default function PrintPanel({
         : next === 'original'
           ? art
           : next === 'actual'
-            ? { canvas: art.canvas, readback: checked.readback, name: checked.name }
+            ? {
+                canvas: art.canvas,
+                readback: checked.readback,
+                name: checked.name,
+              }
             : { ...art, binding: overlay(proof, next) },
     )
   }
+  const [savingGuides, setSavingGuides] = useState(false)
+  const saveGuides = () =>
+    task(async (controls) => {
+      setSavingGuides(true)
+      try {
+        const inferred = lines === 'all'
+        const file = await exportGuides(size, cm, inferred, controls)
+        download(
+          file,
+          'Zentai-reference-' +
+            (inferred ? 'with-estimates' : 'visible') +
+            '-' +
+            size.width +
+            '.png',
+        )
+      } finally {
+        setSavingGuides(false)
+      }
+    })
   const run = () =>
     task(async (controls) => {
       if (checked?.file && checked.proof.ok) {
@@ -110,7 +154,8 @@ export default function PrintPanel({
             <p>
               {mode === 'distortion' ? (
                 <>
-                  橙红色区域的局部长短轴比超过 2∶1，占体表 {(100 * proof.overall.stretched).toFixed(1)}
+                  橙红色区域的局部长短轴比超过 2∶1，占体表{' '}
+                  {(100 * proof.overall.stretched).toFixed(1)}
                   %。用于识别图案变形，不代表面料拉伸率。
                 </>
               ) : (
@@ -121,17 +166,21 @@ export default function PrintPanel({
                       ? '由导出文件缩小回贴，检查读取原始像素。'
                       : ''}
                   {proof.overall.total.toLocaleString('zh-CN')} 点中 {proof.overall.failed} 点超差，
-                  {proof.overall.lost} 点丢失。{!proof.ok && '已暂停导出，请核对设计或提高输出分辨率。'}
+                  {proof.overall.lost} 点丢失。
+                  {!proof.ok && '已暂停导出，请核对设计或提高输出分辨率。'}
                 </>
               )}
             </p>
             <details>
               <summary>分区与十指 · 回贴和形变</summary>
               <p>
-                比较预乘色与透明度，任一通道误差大于 8/255 即超差。整件至少 99% 达标，各分区和指尖至少
-                98%，不允许不透明点完全丢失。另核对指尖分片和次序。最大偏差 {proof.worst}/255。
+                比较预乘色与透明度，任一通道误差大于 8/255 即超差。整件至少 99%
+                达标，各分区和指尖至少 98%，不允许不透明点完全丢失。另核对指尖分片和次序。最大偏差{' '}
+                {proof.worst}/255。
               </p>
-              <p>右列为局部长短轴比超过 2∶1 的体表占比。回贴通过只表示采样一致，平面图案仍可能变形。</p>
+              <p>
+                右列为局部长短轴比超过 2∶1 的体表占比。回贴通过只表示采样一致，平面图案仍可能变形。
+              </p>
               <div class="proof-row">
                 <span>分区</span>
                 <span>回贴达标</span>
@@ -176,16 +225,26 @@ export default function PrintPanel({
             </small>
           </div>
         </div>
-        <button
-          class="row-btn toggle reference-toggle"
-          disabled={mode !== 'flat'}
-          role="switch"
-          aria-checked={lines}
-          onClick={toggle}
-        >
-          显示参考轮廓
-          <i />
-        </button>
+        <fieldset class="trace-settings" disabled={mode !== 'flat' || busy}>
+          <legend>版图参考线</legend>
+          <div class="choices" role="group" aria-label="参考线图层">
+            {(
+              [
+                ['off', '隐藏'],
+                ['outline', '外轮廓'],
+                ['visible', '原图细线'],
+                ['all', '含推断'],
+              ] as const
+            ).map(([id, label]) => (
+              <button key={id} aria-pressed={lines === id} onClick={() => setLines(id)}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <p>
+            蓝色为手描内线，粉色为指间和指端短记号。橙色虚线为遮挡或不清晰处的推断，不能直接裁剪。
+          </p>
+        </fieldset>
         <fieldset disabled={busy}>
           <legend>输出宽度（像素）</legend>
           <div class="choices" role="group" aria-label="印花分辨率">
@@ -249,6 +308,10 @@ export default function PrintPanel({
                 : '请提高输出像素或核对印刷宽度。'}
             </p>
           ) : null}
+          <button class="row-btn" disabled={!valid || !available} onClick={saveGuides}>
+            <Download />
+            下载透明细线层{lines === 'all' ? '（含推断）' : ''}
+          </button>
           <h2>导出格式</h2>
           <div class="choices" role="group" aria-label="导出格式">
             <button aria-pressed={format === 'png'} onClick={() => setFormat('png')}>
@@ -274,7 +337,9 @@ export default function PrintPanel({
               <i />
             </button>
           )}
-          <p>通过回贴检查后可保存同一份文件。参考轮廓仅供预览，图稿未含缝份和放码。</p>
+          <p>
+            通过回贴检查后可保存同一份文件。参考线单独下载，与整图同尺寸。印花不含参考线、缝份和放码。
+          </p>
         </fieldset>
       </div>
       <footer class="actions">
@@ -291,9 +356,11 @@ export default function PrintPanel({
         >
           {!busy && (!checked ? <ScanLine /> : format === 'zip' ? <Layers /> : <Download />)}
           {busy
-            ? checked
-              ? '正在保存…'
-              : (progress < 64 ? '正在生成 ' : '正在回贴 ') + progress + '%'
+            ? savingGuides
+              ? '正在生成细线层 ' + progress + '%'
+              : checked
+                ? '正在保存…'
+                : (progress < 64 ? '正在生成 ' : '正在回贴 ') + progress + '%'
             : !checked
               ? '检查回贴'
               : proof?.ok

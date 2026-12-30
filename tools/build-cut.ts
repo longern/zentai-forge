@@ -14,6 +14,7 @@ import {
   type Cut,
   type Panel,
 } from '../src/cut/mapping.ts'
+import { traces } from '../src/cut/traces.ts'
 import { encodeCut } from '../src/cut/file.ts'
 
 const groups = [
@@ -70,7 +71,9 @@ const pairs = [
   '',
 ]
 
-const mesh = await (await createTemplate(readFileSync('public/garment.bin').buffer as ArrayBuffer))({})
+const mesh = await (
+  await createTemplate(readFileSync('public/garment.bin').buffer as ArrayBuffer)
+)({})
 const model = pattern(mesh)
 const panels = Object.entries(regions).map(([id, outline]): Panel => {
   const i = groups.findIndex((p) => id.split('-')[0] === p.id)
@@ -80,7 +83,16 @@ const panels = Object.entries(regions).map(([id, outline]): Panel => {
   const mirror = arc.replace(/[\d.]+/g, (n) => ((x = !x) ? n : String(1174 - Number(n))))
   const right = id.endsWith('-R')
   const candidate = arc ? (right ? mirror : id === 'M' ? arc + ' ' + mirror : arc) : undefined
-  return { id, title, detail, clue, outline, candidate, at: [right ? 1174 - at[0] : at[0], at[1]] }
+  return {
+    id,
+    title,
+    detail,
+    clue,
+    outline,
+    traces: traces[id as keyof typeof traces],
+    candidate,
+    at: [right ? 1174 - at[0] : at[0], at[1]],
+  }
 })
 const piece = Uint16Array.from(model.island, (i) =>
   panels.findIndex((p) => p.id === model.pieces[i].name),
@@ -91,7 +103,7 @@ const uv = Float32Array.from(
   (_, i) => mesh.uv[2 * mesh.index[i >> 1] + (i % 2)],
 )
 const cut: Cut = {
-  name: 'ZF-Atlas-5',
+  name: 'ZF-Atlas-6',
   width,
   height,
   panels,
@@ -131,7 +143,11 @@ for (const key of Object.keys(rings) as (keyof typeof rings)[]) {
   cut.points.push({ id: key, label: rings[key] + '前点', face, bary })
 }
 panels.forEach((p, i) =>
-  cut.points.push({ id: 'panel.' + p.id, label: p.id + ' · 片内参考点', ...panelCenter(cut, i) }),
+  cut.points.push({
+    id: 'panel.' + p.id,
+    label: p.id + ' · 片内参考点',
+    ...panelCenter(cut, i),
+  }),
 )
 // One reproducible example on each group of shared edges. Prefer a long
 // edge to keep the two endpoints away from numerical slivers in the atlas.
@@ -148,10 +164,14 @@ for (let i = 0; i < cut.pairs.length; i += 2) {
   if (length > (joins.get(key)?.length ?? 0)) joins.set(key, { edge, length })
 }
 for (const [label, { edge }] of joins)
-  cut.points.push({ id: 'join.' + edge, label: label + ' 共边', ...edgePoint(edge) })
+  cut.points.push({
+    id: 'join.' + edge,
+    label: label + ' 共边',
+    ...edgePoint(edge),
+  })
 const file = await encodeCut(cut, mesh)
 mkdirSync('public/cuts', { recursive: true })
-writeFileSync('public/cuts/ZF-Atlas-5.zfcut', file)
+writeFileSync('public/cuts/ZF-Atlas-6.zfcut', file)
 console.log(
   cut.name,
   panels.length,
@@ -188,6 +208,7 @@ for (let f = 0; f < sleeve.piece.length; f++) {
 sleeve.pairs = panelEdges(body, sleeve.piece)
 sleeve.points = cut.points.filter(
   (p) =>
-    sleeve.piece[p.face] !== uncovered && (!p.id.startsWith('join.') || onSheet(sleeve, p).length > 1),
+    sleeve.piece[p.face] !== uncovered &&
+    (!p.id.startsWith('join.') || onSheet(sleeve, p).length > 1),
 )
 writeFileSync('public/cuts/ZF-Sleeve.zfcut', await encodeCut(sleeve, mesh))

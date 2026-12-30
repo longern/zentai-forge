@@ -52,11 +52,11 @@ test('cylindrical membrane reproduces Laplace pressure in pascals and carries no
 test('only cross-panel half-edges are counted as candidate stitches', () => {
   assert.equal(p.pieces.length, 11)
   assert.equal(p.joins.length, 15)
-  assert.equal(p.boundaries.length / 2, 3012)
-  assert.equal(p.internalCuts, 1044)
+  assert.equal(p.boundaries.length / 2, 3413)
+  assert.equal(p.internalCuts, 787)
   assert.equal(
     p.joins.reduce((a, j) => a + j.edges, 0),
-    3012,
+    3413,
   )
   const weld = mesh.weld.slice()
   weld[weld.indexOf(p.boundaries[0])] = p.body.length / 3
@@ -82,12 +82,12 @@ test('contact resolves, measured pressure scales with stiffness and raw UV stays
     run.pressure.every((v, i) => Number.isFinite(v) && v >= 0 && (v === 0 || run.gap[i] < 1e-6)),
   )
   assert.ok(a.residual99KPa < 0.005)
-  assert.equal(a.shortGroups, 12)
-  assert.equal(a.shortEdges, 1558)
-  assert.ok(Math.abs(a.shortSeamFraction - 0.67225) < 0.001)
+  assert.equal(a.shortGroups, 4)
+  assert.equal(a.shortEdges, 1591)
+  assert.ok(Math.abs(a.shortSeamFraction - 0.63497) < 0.001)
   const elastic = report(p, run, { ...settings, maxStretch: 100 })
   assert.ok(elastic.shortEdges < a.shortEdges && elastic.shortGroups < a.shortGroups)
-  assert.ok(a.overall.withinRawStretch > 0.79 && a.overall.withinRawStretch < 0.8)
+  assert.ok(Math.abs(a.overall.withinRawStretch - 0.77436) < 0.001)
   assert.ok(a.overall.near > 0.98 && a.overall.near < 1 && a.overall.loaded < a.overall.near)
   assert.equal(b.overall.p95KPa, a.overall.p95KPa * 2)
   assert.equal(b.overall.near, a.overall.near)

@@ -1,3 +1,5 @@
+import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js'
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js'
 import { texture, vec4, colorSpaceToWorking } from 'three/tsl'
 import { surfaceAttributes } from './surface.ts'
 import { mannequinColor } from './atlas.ts'
@@ -22,6 +24,7 @@ import {
   MeshBasicMaterial,
   LineSegments,
   LineBasicMaterial,
+  Line2NodeMaterial,
   Raycaster,
   Vector2,
   Vector3,
@@ -49,7 +52,11 @@ export class Studio {
   private scene = new Scene()
   private pivot = new Group()
   private surface = new MeshStandardMaterial({ side: DoubleSide, metalness: 0.05, roughness: 0.52 })
-  private printed = new MeshStandardNodeMaterial({ side: DoubleSide, metalness: 0.05, roughness: 0.55 })
+  private printed = new MeshStandardNodeMaterial({
+    side: DoubleSide,
+    metalness: 0.05,
+    roughness: 0.55,
+  })
   private paperMap?: DataTexture
   private mannequin = new MeshStandardMaterial({ color: mannequinColor, roughness: 0.8 })
   private grid = new BufferGeometry()
@@ -59,7 +66,7 @@ export class Studio {
     BufferGeometry,
     MeshStandardMaterial | MeshBasicMaterial | MeshStandardMaterial[] | MeshStandardNodeMaterial
   >(this.grid, this.surface)
-  private stitches?: LineSegments<BufferGeometry, LineBasicMaterial>
+  private stitches?: LineSegments<BufferGeometry, LineBasicMaterial> | LineSegments2
 
   private height = 1.75
   private design?: Artwork
@@ -130,7 +137,8 @@ export class Studio {
   }
   setPin(point?: number[]) {
     this.pin.visible = !!point
-    if (point) this.pin.position.set(point[0] / 100, point[1] / 100 - this.height / 2, point[2] / 100)
+    if (point)
+      this.pin.position.set(point[0] / 100, point[1] / 100 - this.height / 2, point[2] / 100)
     this.refresh()
   }
   // A surface normal can point directly into the adjacent finger or leg.
@@ -238,7 +246,23 @@ export class Studio {
         this.model.material = [this.surface, this.mannequin]
       } else this.grid.setIndex(new BufferAttribute(data.index, 1))
     }
-    if (segments) {
+    if (segments && field?.focus) {
+      for (let j = 1; j < segments.length; j += 3) segments[j] -= this.height * 0.5
+      const geometry=new LineSegmentsGeometry().setPositions(segments)
+      const paired=!!field.focus.paired
+      if(paired){
+        // trialField emits two consecutive segments per material edge.
+        const shades=[new Color(0x49e2ff),new Color(0xff85c8)]
+        const rgb=new Float32Array(segments.length)
+        for(let j=0;j<rgb.length;j+=3)shades[Math.floor(j/6)%2].toArray(rgb,j)
+        geometry.setColors(rgb)
+      }
+      this.stitches = new LineSegments2(
+        geometry,
+        new Line2NodeMaterial({ color: paired?0xffffff:0xfff46d, linewidth: paired?2.6:3.5,vertexColors:paired }),
+      )
+      this.model.add(this.stitches)
+    } else if (segments) {
       const edges = new BufferGeometry()
       edges.setAttribute('position', new BufferAttribute(segments, 3))
       edges.translate(0, -this.height * 0.5, 0)
@@ -294,6 +318,26 @@ export class Studio {
     }
     this.refresh()
   }
+  frameBoundary(mesh: MeshData, edges?: number[], focus?: Float32Array) {
+    if (focus?.length) {
+      this.detail = {
+        line: Array.from({ length: focus.length / 3 }, (_, i) => [
+          focus[3 * i] * 100,
+          focus[3 * i + 1] * 100,
+          focus[3 * i + 2] * 100,
+        ]),
+        span: 12,
+      }
+    } else if (!edges) this.detail = undefined
+    else {
+      const line = edges.map((corner) => {
+        const start = 3 * mesh.index[corner]
+        return Array.from(mesh.positions.subarray(start, start + 3), (m) => m * 100)
+      })
+      this.detail = { line, span: 32 }
+    }
+    this.refresh()
+  }
   // Frame a measurement in a separate, fixed orthographic view. The drawing
   // uses the same surface and landmarks as the exported model.
   frameGuide(line: number[][], span: number, yaw: number, pitch: number) {
@@ -308,7 +352,6 @@ export class Studio {
     const height = this.height
     const width = this.height * 0.91
     this.span = Math.max(height * margin, (width * this.h) / this.w) / zoom
-    if (this.pin.visible) this.pin.scale.setScalar(Math.min(0.027, (this.span * 6) / this.h))
     this.pivot.rotation.set(pitch, yaw, 0, 'XYZ')
     let cx = 0,
       cy = 0
@@ -320,12 +363,14 @@ export class Studio {
         ys = points.map((p) => p.y)
       cx = (Math.min(...xs) + Math.max(...xs)) / 2
       cy = (Math.min(...ys) + Math.max(...ys)) / 2
-      this.span = Math.max(
-        this.detail.span / 100,
-        (Math.max(...ys) - Math.min(...ys)) * 1.32,
-        ((Math.max(...xs) - Math.min(...xs)) * 1.55 * this.h) / this.w,
-      )
+      this.span =
+        Math.max(
+          this.detail.span / 100,
+          (Math.max(...ys) - Math.min(...ys)) * 1.32,
+          ((Math.max(...xs) - Math.min(...xs)) * 1.55 * this.h) / this.w,
+        ) / zoom
     }
+    if (this.pin.visible) this.pin.scale.setScalar(Math.min(0.027, (this.span * 6) / this.h))
     const a = (this.span * this.w) / this.h / 2
     Object.assign(this.camera, {
       top: this.span / 2 + cy,

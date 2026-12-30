@@ -1,3 +1,4 @@
+import { drawGuides, guidePaths, type GuideMode } from '../print/guides'
 import regions from '../engine/regions.json'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { Maximize2, Minimize2, Minus, Plus } from 'lucide-preact'
@@ -12,10 +13,12 @@ export default function ArtworkViewer({
   expand,
 }: {
   art: Design
-  lines: boolean
+  lines: GuideMode
   expanded: boolean
   expand: () => void
 }) {
+  const mode = useRef(lines)
+  mode.current = lines
   const holder = useRef<HTMLDivElement>(null),
     overlay = useRef<HTMLCanvasElement>(null)
   const view = useRef<OSD.Viewer | undefined>(undefined),
@@ -31,7 +34,9 @@ export default function ArtworkViewer({
       size: { width: number; height: number },
     ) {
       if (!worker) {
-        worker = new Worker(new URL('../print/detail.worker.ts', import.meta.url), { type: 'module' })
+        worker = new Worker(new URL('../print/detail.worker.ts', import.meta.url), {
+          type: 'module',
+        })
         worker.onmessage = ({ data }) => {
           pending.get(data.id)?.(data.bitmap)
           pending.delete(data.id)
@@ -56,10 +61,16 @@ export default function ArtworkViewer({
         const size = native ? maxSize : art.previewSize
         const { width, height } = size,
           depth = levels(size)
+        const paths = guidePaths()
         const outline = new Path2D(Object.values(regions).join(' '))
         // OSD schedules visible tiles and owns the decoded cache. The keys
         // are local IDs only. No request is ever sent to a tile server.
-        const source = new OS.TileSource({ width, height, tileSize, maxLevel: depth })
+        const source = new OS.TileSource({
+          width,
+          height,
+          tileSize,
+          maxLevel: depth,
+        })
         source.getTileUrl = (level, x, y) => [level, x, y].join('/') + '.png'
         source.downloadTileAbort = (job) => {
           job.userData.aborted = true
@@ -78,11 +89,20 @@ export default function ArtworkViewer({
             g.clip(outline)
             g.resetTransform()
             if (level === 0)
-              g.drawImage(art.canvas, -left, -top, Math.ceil(width * scale), Math.ceil(height * scale))
+              g.drawImage(
+                art.canvas,
+                -left,
+                -top,
+                Math.ceil(width * scale),
+                Math.ceil(height * scale),
+              )
             else if (native) {
               const tile = await detail(
                 { x: left, y: top, width: c.width, height: c.height },
-                { width: Math.ceil(width * scale), height: Math.ceil(height * scale) },
+                {
+                  width: Math.ceil(width * scale),
+                  height: Math.ceil(height * scale),
+                },
               )
               g.drawImage(tile, 0, 0)
               tile.close()
@@ -107,14 +127,20 @@ export default function ArtworkViewer({
           maxImageCacheCount: 48,
           imageLoaderLimit: 4,
           animationTime: 0.3,
-          subPixelRoundingForTransparency: { '*': OS.SUBPIXEL_ROUNDING_OCCURRENCES.ALWAYS },
+          subPixelRoundingForTransparency: {
+            '*': OS.SUBPIXEL_ROUNDING_OCCURRENCES.ALWAYS,
+          },
           blendTime: 0,
           visibilityRatio: 0.7,
           maxZoomPixelRatio: 6,
           minZoomImageRatio: 1,
           constrainDuringPan: true,
           gestureSettingsMouse: { clickToZoom: false, dblClickToZoom: true },
-          gestureSettingsTouch: { pinchToZoom: true, dblClickToZoom: true, clickToZoom: false },
+          gestureSettingsTouch: {
+            pinchToZoom: true,
+            dblClickToZoom: true,
+            clickToZoom: false,
+          },
         })
         view.current = viewer
         const draw = () => {
@@ -128,7 +154,10 @@ export default function ArtworkViewer({
             canvas.width = w
             canvas.height = h
           }
-          const p = viewer.viewport.pixelFromPoint(item.imageToViewportCoordinates(0, 0, true), true)
+          const p = viewer.viewport.pixelFromPoint(
+            item.imageToViewportCoordinates(0, 0, true),
+            true,
+          )
           const q = viewer.viewport.pixelFromPoint(
             item.imageToViewportCoordinates(width, height, true),
             true,
@@ -136,10 +165,19 @@ export default function ArtworkViewer({
           const ctx = canvas.getContext('2d')!
           ctx.resetTransform()
           ctx.clearRect(0, 0, w, h)
-          ctx.setTransform(((q.x - p.x) * d) / 1200, 0, 0, ((q.y - p.y) * d) / 1600, p.x * d, p.y * d)
+          ctx.setTransform(
+            ((q.x - p.x) * d) / 1200,
+            0,
+            0,
+            ((q.y - p.y) * d) / 1600,
+            p.x * d,
+            p.y * d,
+          )
           ctx.strokeStyle = '#466791'
           ctx.lineWidth = 1200 / (q.x - p.x)
           ctx.stroke(outline)
+          if (mode.current === 'visible' || mode.current === 'all')
+            drawGuides(ctx, paths, mode.current === 'all', 1.4 * ctx.lineWidth, true)
         }
         redraw.current = draw
         viewer.addHandler('update-viewport', draw)
@@ -188,13 +226,17 @@ export default function ArtworkViewer({
             <Plus size={17} />
           </button>
         </div>
-        <button aria-label={expanded ? '退出全屏' : '全屏预览'} class="circle glass" onClick={expand}>
+        <button
+          aria-label={expanded ? '退出全屏' : '全屏预览'}
+          class="circle glass"
+          onClick={expand}
+        >
           {expanded ? <Minimize2 /> : <Maximize2 />}
         </button>
       </div>
       <div class="layout-view">
         <div ref={holder} class="deep-zoom" aria-label="高清版图，可拖动、滚轮或双指缩放" />
-        <canvas ref={overlay} hidden={!lines} aria-hidden="true" />
+        <canvas ref={overlay} hidden={lines === 'off'} aria-hidden="true" />
       </div>
       {failed && (
         <p role="alert" class="webglError">

@@ -9,7 +9,7 @@ import { torso, printedSections, sectionWindow } from '../src/simulation/section
 const fit = await createTemplate(new Uint8Array(readFileSync('public/garment.bin')).buffer)
 const base = await fit(defaults)
 const bigger = await fit({ ...defaults, chest: 104 })
-const file = new Blob([new Uint8Array(readFileSync('public/cuts/ZF-Atlas-5.zfcut'))])
+const file = new Blob([new Uint8Array(readFileSync('public/cuts/ZF-Atlas-6.zfcut'))])
 const cut = await decodeCut(file, base)
 const flat = printedSections(cut)
 if (torso.some((k) => !flat[k])) throw Error('躯干围度未全部覆盖')

@@ -3,7 +3,7 @@ import { facePanels } from '../simulation/pattern.ts'
 import { matchFaces } from './correspondence.ts'
 import type { InkMesh } from '../print/plan.ts'
 import type { MeshData } from './mesh.ts'
-export const profile = 'ZF-Atlas-5'
+export const profile = 'ZF-Atlas-6'
 const jsonTag = 0x4e4f534a,
   binTag = 0x004e4942,
   gltf = 0x46546c67
@@ -75,6 +75,15 @@ export function writeGLB(mesh: MeshData, image: Uint8Array, mimeType = 'image/pn
       { bufferView: 3, componentType: 5123, count: index.length, type: 'SCALAR' },
     ],
   }
+  return encodeGLB(meta, chunks)
+}
+
+export function encodeGLB(
+  meta: { buffers: { byteLength: number }[]; bufferViews: { byteOffset: number }[] },
+  chunks: ArrayBufferView[],
+) {
+  const { bufferViews } = meta
+  const offset = meta.buffers[0].byteLength
   const json = new TextEncoder().encode(JSON.stringify(meta))
   const start = 28 + align(json.length)
   const buffer = new ArrayBuffer(start + offset),
@@ -88,7 +97,10 @@ export function writeGLB(mesh: MeshData, image: Uint8Array, mimeType = 'image/pn
   d.setUint32(start - 8, offset, true)
   d.setUint32(start - 4, binTag, true)
   chunks.forEach((c, i) =>
-    out.set(new Uint8Array(c.buffer, c.byteOffset, c.byteLength), start + bufferViews[i].byteOffset),
+    out.set(
+      new Uint8Array(c.buffer, c.byteOffset, c.byteLength),
+      start + bufferViews[i].byteOffset,
+    ),
   )
   return buffer
 }
@@ -319,13 +331,18 @@ export function readGarment(data: ArrayBuffer, mesh: MeshData) {
         ? Float32Array.from({ length: pos.length / 3 }, (_, i) => i)
         : values(prim.indices, 1)
     requireValue(
-      pos.length / 3 === uv.length / 2 && idx.length % 3 === 0 && idx.every((i) => i < pos.length / 3),
+      pos.length / 3 === uv.length / 2 &&
+        idx.length % 3 === 0 &&
+        idx.every((i) => i < pos.length / 3),
       '三角形数量或顶点索引已更改。请勿重新建模。',
     )
     requireValue(total + idx.length <= mesh.index.length * 16, '模型细分过密。')
     const material = g.materials?.[prim.material]
     requireValue(prim.material == null || !!material)
-    requireValue(!material?.extensions?.KHR_materials_pbrSpecularGlossiness, '请使用标准基础色材质。')
+    requireValue(
+      !material?.extensions?.KHR_materials_pbrSpecularGlossiness,
+      '请使用标准基础色材质。',
+    )
     const pbr = material?.pbrMetallicRoughness
     const tex = pbr?.baseColorTexture
     const factor = pbr?.baseColorFactor ?? [1, 1, 1, 1]

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<title>Zentai Forge · 逐点核对</title>
+<style><!--CSS--></style>
+</head>
+<body>
+<main>
+<header><strong><i>Z</i>Zentai Forge</strong><span id="edition"></span></header>
+<section class="heading">
+<div><h1>纸样、平铺与人台</h1><p>点选任意裁片，追踪同一位置。拖动模型旋转，轻点可反查纸样。</p></div>
+<span class="status">数字试样 · 未放行裁剪</span>
+</section>
+<div class="toolbar box">
+<div class="navigator">
+<button id="prev" aria-label="上一个图案标记">‹</button>
+<select id="marks" aria-label="图案标记"></select>
+<button id="next" aria-label="下一个图案标记">›</button>
+</div>
+<div class="key"><b id="pinName">照片反查</b><b id="pinExpected">原图标记</b></div>
+<button id="magnify" aria-pressed="false">放大两张图</button>
+</div>
+<details class="box routes" id="routes">
+<summary><span id="routeTitle">沿缝线查看</span><span id="routeCounts"></span></summary>
+<div class="routeControl">
+<div class="navigator">
+<button id="routePrev" aria-label="上一条缝">‹</button>
+<select id="routeList" aria-label="选择接缝"></select>
+<button id="routeNext" aria-label="下一条缝">›</button>
+</div>
+<div class="routeTrack">
+<div id="routeBand"></div>
+<input id="routePosition" type="range" min="0" max="10000" value="5000" step="1" aria-label="沿站姿合缝弧长定位">
+</div>
+<output id="routeValue" for="routePosition"></output>
+<button id="swap" type="button">切换缝边</button>
+</div>
+<div class="routeRead">
+<div id="routeLegend"></div><span id="routeInfo"></span>
+</div>
+</details>
+<div class="cards">
+<article class="box" id="cardPaper">
+<div class="title"><h2>纸样</h2><div class="switch"><button id="raw">原净线</button><button id="net">试样</button></div></div>
+<div class="stage">
+<svg id="sheet" viewBox="0 58 1174 1422" role="img" aria-label="点选纸样位置，较深区域对应当前平铺层"><g id="paperPaths"></g><g id="panelLayer" pointer-events="none"></g><g class="pins"></g></svg>
+</div>
+<p class="coord" id="sheetLine"></p>
+<div class="readout" id="sideArea"></div>
+</article>
+<article class="box" id="cardFlat">
+<div class="title"><h2>平铺</h2><div class="switch"><button id="front">前层</button><button id="back">后层</button></div></div>
+<div class="stage">
+<svg id="flat" role="img" aria-label="点选平铺位置"><g id="layerPaths"></g><g id="outline"></g><g class="pins"></g></svg>
+</div>
+<p class="coord" id="flatLine"></p>
+<div class="readout">切换前后层，纸样上对应部分会加深。</div>
+</article>
+<article class="box" id="cardForm">
+<div class="title">
+<h2 id="onlyStanding">站姿</h2>
+<div class="switch" id="poseSwitch" role="group" aria-label="模型姿态" hidden>
+<button id="standing" aria-pressed="true">站姿</button><button id="table" aria-pressed="false">桌面</button>
+</div>
+<div class="switch"><button id="turn">翻面</button><button id="zoom">局部</button><button id="reset">复位</button></div>
+</div>
+<div class="stage" id="gpu">
+<canvas id="model" tabindex="0" aria-label="合缝人台，拖动旋转，点击定位"></canvas>
+<svg id="overlay" role="presentation"><g class="pins"></g></svg>
+<p id="unavailable">正在准备 WebGPU</p>
+</div>
+<p class="coord" id="bodyLine"></p>
+<div class="readout" id="poseHint">白线标出合缝处。轻点反查两张平面图。</div>
+</article>
+</div>
+<aside class="box">
+<div class="result"><div><h2 id="which"></h2><p id="status" role="status"></p></div><span id="number"></span></div>
+<div class="addresses"><div><small>原净线 · px</small><p id="source"></p></div><div><small>试样位置 · mm</small><p id="actual"></p></div><div><small id="poseLabel">合缝位置 · mm</small><p id="point"></p></div><div><small>母面编号与重心权重</small><p id="bary"></p></div></div>
+</aside>
+<footer>
+<p id="counts"></p>
+<p>虚线来自正面照的手描外轮廓。背面和遮挡处按几何推断。三维圆点可穿透遮挡，局部视图会裁去近侧几何。左右按原纸样图标记。</p>
+<p id="hint">平铺使用外轮廓配准，未用图案点调整衣片。投影只用于核对位置，不能量取裁剪尺寸或推算压强。</p>
+</footer>
+</main>
+<script type="text/plain" id="license"><!--LICENSE--></script>
+<script type="application/json" id="payload"><!--DATA--></script>
+<script id="shader" type="text/plain"><!--WGSL--></script>
+<script><!--JS--></script>
+</body></html>

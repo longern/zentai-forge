@@ -405,3 +405,274 @@
     padding: 19px;
   }
 }
+.lab-switch {
+  margin-bottom: 12px;
+}
+.sewn-sheet {
+  position: relative;
+  width: min(100%, 294px);
+  margin: 0 auto;
+  display: block;
+  aspect-ratio: 3 / 4;
+}
+.seam-select {
+  width: 100%;
+  font: inherit;
+  font-size: 14px;
+  color: var(--blue);
+  border: none;
+  background-color: #eef3fa;
+  padding: 12px;
+  border-radius: 12px;
+}
+.heat-modes button:only-child {
+  white-space: nowrap;
+  padding-inline: 11px;
+}
+.lab .sew-mode {
+  margin-top: 9px;
+}
+.sew-width,
+.seam-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: space-between;
+  margin-top: 10px;
+  font-size: 14px;
+}
+.sew-width select {
+  background: #eef3fa;
+  border: none;
+  color: var(--blue);
+  font-size: 14px;
+  border-radius: 10px;
+  padding: 10px;
+}
+.seam-nav button {
+  background: #eef3fa;
+  width: 40px;
+  height: 42px;
+  color: var(--blue);
+  border-radius: 11px;
+  flex-shrink: 0;
+}
+.seam-nav select {
+  min-width: 0;
+}
+.sew-detail {
+  margin: 10px 0 0;
+  padding: 12px;
+  font-size: 14px;
+  line-height: 1.7;
+  background: #f6f8fb;
+  border-radius: 12px;
+}
+.sew-detail b {
+  color: var(--blue);
+}
+.sew-detail div:nth-child(2) b {
+  color: #b53682;
+}
+.sew-detail p {
+  color: #5b697e;
+  font-size: 13px;
+  margin: 4px 0;
+}
+.sew-detail button {
+  color: var(--blue);
+  padding: 4px 0;
+}
+.lab .sew-good {
+  color: #087654;
+}
+.sew-action {
+  display: grid;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #55667d;
+  margin: 10px 0;
+  text-align: center;
+}
+.sew-action button {
+  margin-top: 7px;
+  min-height: 42px;
+  border-radius: 12px;
+  font-size: 14px;
+  color: var(--blue);
+  background: #edf4ff;
+  font-weight: 560;
+}
+.grade-map {
+  cursor: crosshair;
+}
+.seam-metrics div:last-child strong {
+  color: #113c7d;
+}
+
+.sewn-sheet .grade-map {
+  width: 100%;
+  display: block;
+}
+.sewn-sheet i {
+  position: absolute;
+  width: 13px;
+  height: 13px;
+  border: 2px solid white;
+  background: #ff7620;
+  border-radius: 50%;
+  pointer-events: none;
+  box-shadow: 0 1px 4px #48290066;
+  transform: translate(-50%, -50%);
+}
+.sew-probe {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: #345476;
+}
+.sew-loupe {
+  display: block;
+  width: 100%;
+  grid-column: 1/-1;
+  margin: 4px 0 7px;
+  border-radius: 8px;
+}
+.sew-probe input {
+  grid-column: 1/-1;
+  width: 100%;
+  height: 32px;
+  accent-color: var(--blue);
+}
+.section-gauge {
+  padding: 14px 0 3px;
+  font-variant-numeric: tabular-nums;
+}
+.gauge-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.gauge-controls > * {
+  min-width: 0;
+  flex: 1;
+}
+.gauge-controls .lab-cuts {
+  flex: 1.6;
+}
+.gauge-controls > button,
+.gauge-controls select {
+  color: var(--blue);
+  padding: 0 9px;
+  background: #f0f4fa;
+  border: 0;
+  height: 40px;
+  border-radius: 12px;
+  font-size: 14px;
+}
+.gauge-controls > button[aria-pressed='true'] {
+  background: #def;
+  font-weight: 620;
+}
+.section-gauge svg {
+  width: 100%;
+  display: block;
+  margin: 14px auto 0;
+  max-height: 220px;
+}
+.section-gauge svg text {
+  text-anchor: middle;
+  fill: #697488;
+  font-size: 11px;
+}
+.section-gauge .gauge-number {
+  fill: #183858;
+  font-weight: 640;
+  font-size: 22px;
+}
+.section-gauge input {
+  display: block;
+  height: 34px;
+  width: 100%;
+  margin: 0 0 5px;
+  accent-color: var(--blue);
+}
+.gauge-position {
+  font-size: 12px;
+  color: #425572;
+  margin-top: 12px;
+  text-align: center;
+}
+.gauge-jumps button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  font-size: 14px;
+  color: var(--blue);
+  text-align: left;
+  border-top: 1px solid #d9e2ec;
+}
+.gauge-jumps button span:first-child {
+  flex: 1;
+}
+.gauge-jumps button span + span {
+  color: #49566c;
+  font-variant-numeric: tabular-nums;
+}
+.gauge-jumps button svg {
+  width: 16px;
+  flex: none;
+  margin: 0;
+}
+.gauge-jumps button:active {
+  background: #eaf0f6;
+}
+.sew-playback {
+  padding: 12px 14px 6px;
+  margin: 14px 0;
+  border-radius: 16px;
+  background: color-mix(in srgb, #007aff 6%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+.sew-playback div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 14px;
+  line-height: 1.4;
+  gap: 4px;
+}
+.sew-playback div[role] {
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  border-radius: 10px;
+  padding: 3px;
+}
+.sew-playback button {
+  flex: 1;
+  border-radius: 8px;
+  font-size: 14px;
+  color: inherit;
+  min-height: 34px;
+}
+.sew-playback input {
+  width: 100%;
+  margin: 0;
+  height: 36px;
+  accent-color: #007aff;
+}
+.sew-playback button[aria-pressed='true'] {
+  background: white;
+  color: #0066cc;
+  box-shadow: 0 1px 4px #0002;
+  font-weight: 590;
+}
+.sew-watch {
+  display: block;
+  margin: 0 auto 12px;
+  font-weight: 550;
+  color: #007aff;
+  min-height: 40px;
+}

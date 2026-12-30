@@ -34,9 +34,11 @@ export type Job = {
 }
 export type ModelInput = { data: ArrayBuffer; mesh: MeshData }
 export type Request =
+  | { guides: Size; cm: number; inferred: boolean }
   | { input: Blob; pack: boolean; model?: ModelInput }
   | { job: Job; mesh: MeshData; binding?: SurfaceBinding }
 export type Reply =
+  | { guides: Blob }
   | { error: string }
   | { progress: number }
   | {
@@ -70,7 +72,8 @@ export function fits(source: Size & { model?: InkMesh }, size: Size) {
 }
 export function checkOutput(source: Source, size: Size) {
   validateSize(size.width, size.height)
-  if (!fits(source, size)) throw Error('输出尺寸超过原始贴图，无法放大导出。请使用更高分辨率的源文件。')
+  if (!fits(source, size))
+    throw Error('输出尺寸超过原始贴图，无法放大导出。请使用更高分辨率的源文件。')
 }
 export function plan(source: Size & { model?: InkMesh }, scale: number, cm: number) {
   const size = scale

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 from hands import align, joints, stitch
+from notches import neighbours, register_notches, slit_tips, sole_marks
 from matplotlib.path import Path as Polygon
 from refine import (
     combine,
@@ -232,6 +233,9 @@ def solve_panel(metric, seed, faces, rim, edge):
     a, b, c = metric.transpose(1, 0, 2)
     surf = norm(np.cross(b - a, c - a)).sum() / 2
     scale = np.sqrt(-area(edge) / surf)
+    # A trial scale of 1.25 mm per traced pixel. Discourage very short
+    # rest directions, with a margin to the 50% material screen.
+    min_span = 10 / (1.25 * 1.40 * scale)
     x = (b - a)[moving] * scale
     y = (c - a)[moving] * scale
     a, b, c = faces[moving].T
@@ -278,6 +282,28 @@ def solve_panel(metric, seed, faces, rim, edge):
         scale = weight * inv
         val = scale @ stretch
         grad_d = (scale * (d - stretch / length))[:, None]
+        if eps <= 0.01:
+            # Rotation-invariant print distortion. A robust transition
+            # favours near-conformal faces without concentrating stresses
+            # from a few unavoidable high-curvature tips in their neighbours.
+            trace = stretch - 0.5 * (1 + d * d)
+            ratio = trace * inv
+            excess = np.maximum(ratio - 2.24, 0.)
+            soft = 1 / (0.095 + excess**2)
+            val += 3.0 * weight @ (excess**2 * soft)
+            grad = 0.57 * weight * excess * soft**2
+            scale += grad * inv
+            grad_d -= (grad * ratio / length)[:, None]
+            # Singular values of d(paper)/d(body). Smooth the repeated
+            # eigenvalue, and defer the term during initial untangling.
+            delta = np.sqrt(np.maximum(trace**2 - 4 * d**2, 0.) + 1.e-5)
+            major = np.sqrt((trace + delta) / 2.)
+            minor = d / major
+            low = np.minimum(minor - min_span, 0.)
+            val += 12 * weight @ low**2
+            grad = 24 * weight * low / delta
+            scale -= 0.5 * grad * minor
+            grad_d += (grad * major)[:, None]
         gu = 2 * scale[:, None] * u + grad_d * normal(v)
         gv = 2 * scale[:, None] * v - grad_d * normal(u)
         gb = gu * p + gv * r
@@ -308,7 +334,7 @@ def solve_panel(metric, seed, faces, rim, edge):
             args=(eps,),
             jac=True,
             method="L-BFGS-B",
-            options={"maxiter": 280, "ftol": 1e-11, "maxcor": 8},
+            options={"maxiter": 390, "ftol": 1e-11, "maxcor": 8},
         )
         flat = opt.x
         q[free] = flat.reshape(-1, 2) * pre
@@ -331,7 +357,9 @@ def main(shell, source, atlas, weights, basis, dest):
     )
     guide = np.fromfile(atlas, "<f4").reshape(-1, 2) * SIZE
     pieces = np.array([panel(k - 16) for k in rows[tri[:, 0], 1]])
+    mates = neighbours(rows[tri, 0], pieces)
     catalog = {}
+    blocks = {}
     for key in PATHS:
         selection = tri[pieces == key]
         pts, seed, faces, rim = disk(selection, rows[:, 0], v, guide)
@@ -348,14 +376,19 @@ def main(shell, source, atlas, weights, basis, dest):
                 key,
                 boundary,
             )
+        blocks[key] = (faces, rows[selection, 0], rim, seed, path, anchors, metric)
+    sole = sole_marks(contour("M"), contour("B-L"))
+    tips = slit_tips({k: b[:3] for k, b in blocks.items()}, mates)
+    for key, (faces, surface, rim, seed, path, anchors, metric) in blocks.items():
         t, s, at = register(path, seed[rim])
         if anchors:
             t = align(t, s, path, rim, anchors)
-        seed, t = relax(
-            metric, seed, faces, rim, t, s[-1], at, anchors[0] if anchors else None
+        t, pins = register_notches(
+            key, faces, surface, rim, mates, v, t, s, at, anchors, tips, sole
         )
+        seed, t = relax(metric, seed, faces, rim, t, s[-1], at, pins)
         catalog[key] = {
-            "surface": rows[selection, 0],
+            "surface": surface,
             "metric": metric,
             "seed": seed,
             "faces": faces,

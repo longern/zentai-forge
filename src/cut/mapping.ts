@@ -5,6 +5,7 @@ import type { MeshData, V3 } from '../engine/mesh.ts'
 export type Anchor = { face: number; bary: V3 }
 export type Landmark = Anchor & { id: string; label: string }
 export type Panel = {
+  traces?: import('./traces.ts').Traces
   id: string
   title: string
   at: [number, number]

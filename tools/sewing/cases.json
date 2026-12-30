@@ -1,0 +1,179 @@
+{
+  "raw150": {
+    "mode": 150,
+    "full": true
+  },
+  "local": {
+    "mode": "local",
+    "full": true
+  },
+  "reference": {
+    "mode": "reference",
+    "full": true,
+    "plate": true
+  },
+  "raw210": {
+    "mode": 210,
+    "full": true
+  },
+  "raw243": {
+    "mode": 243,
+    "full": true
+  },
+  "local3": {
+    "mode": "local",
+    "fabric": "CL03",
+    "full": true
+  },
+  "balanced": {
+    "full": true,
+    "plate": true
+  },
+  "cl03": {
+    "fabric": "CL03",
+    "full": true
+  },
+  "twice": {
+    "iterations": 2048,
+    "full": true
+  },
+  "halfBacking": {
+    "support": {
+      "line": 180,
+      "backing": 0.75
+    },
+    "full": true
+  },
+  "halfLine": {
+    "support": {
+      "line": 90,
+      "backing": 1.5
+    },
+    "full": true
+  },
+  "slim": {
+    "inputs": {
+      "height": 165,
+      "chest": 88,
+      "waist": 70,
+      "hip": 92
+    },
+    "full": true,
+    "support": {
+      "line": 180,
+      "backing": 1.5
+    }
+  },
+  "large": {
+    "inputs": {
+      "height": 188,
+      "chest": 110,
+      "waist": 96,
+      "hip": 109
+    },
+    "full": true,
+    "support": {
+      "line": 180,
+      "backing": 1.5
+    }
+  },
+  "hip": {
+    "inputs": {
+      "hip": 106
+    },
+    "full": true,
+    "support": {
+      "line": 180,
+      "backing": 1.5
+    }
+  },
+  "chest": {
+    "inputs": {
+      "chest": 104
+    },
+    "full": true,
+    "support": {
+      "line": 180,
+      "backing": 1.5
+    }
+  },
+  "waist": {
+    "inputs": {
+      "waist": 88
+    },
+    "full": true,
+    "support": {
+      "line": 180,
+      "backing": 1.5
+    }
+  },
+  "height": {
+    "inputs": {
+      "height": 182
+    },
+    "full": true,
+    "support": {
+      "line": 180,
+      "backing": 1.5
+    }
+  },
+  "neck": {
+    "inputs": { "neck": 39, "head": 59 },
+    "full": true,
+    "support": { "line": 180, "backing": 1.5 }
+  },
+  "wrist": {
+    "inputs": { "wrist": 18.5, "forearm": 28.5 },
+    "full": true,
+    "support": { "line": 180, "backing": 1.5 }
+  },
+  "calf": {
+    "inputs": { "calf": 40 },
+    "full": true,
+    "support": { "line": 180, "backing": 1.5 }
+  },
+  "softFree": {
+    "support": {
+      "line": 180,
+      "backing": 0
+    },
+    "fabric": "CL03",
+    "full": true
+  },
+  "raw180": {
+    "mode": 180,
+    "full": true
+  },
+  "free": {
+    "full": true,
+    "support": {
+      "line": 180,
+      "backing": 0
+    },
+    "iterations": 1024
+  },
+  "weak": {
+    "full": true,
+    "support": {
+      "line": 180,
+      "backing": 0.125
+    },
+    "iterations": 1024
+  },
+  "quarter": {
+    "full": true,
+    "support": {
+      "line": 180,
+      "backing": 0.375
+    },
+    "iterations": 1024
+  },
+  "freeTwice": {
+    "full": true,
+    "support": {
+      "line": 180,
+      "backing": 0
+    },
+    "iterations": 2048
+  }
+}

@@ -1,3 +1,4 @@
+import { guidePaths, drawGuides } from '../print/guides.ts'
 import { prepare, type Controls } from '../print/client.ts'
 import { maxImage, type Tiles, type Size, type Source, type Readback } from '../print/plan.ts'
 import { width, height } from './atlas.ts'
@@ -7,7 +8,7 @@ import type { SurfaceBinding } from './surface.ts'
 import type { MeshData } from './mesh.ts'
 
 export const hints =
-  '请以我上传的 Zentai GLB 为基础，将参考图的服装设计绘制到原 UV 对应的基础色贴图。保持网格、尺寸、姿势、节点、UV 和顶点位置不变，不要重拓扑或添加配件。优先交付遵循原 UV 排布的 3:4 高清 PNG，使用 sRGB、8 位 RGB 或 RGBA、非交错格式。建议 12000 × 16000 像素，请保留真实细节，勿仅放大低清图。也可以交付带内嵌 PNG 基础色贴图的单网格、未压缩 GLB，也支持按三角面分配多种基础色材质或使用 COLOR_0 顶点色，或按我提供的 11 分区 ZIP 原样保留 layout.json、文件名和尺寸后分别上色。请勿把 UV 线框、水印或参考轮廓画入贴图。'
+  '请以我上传的 Zentai GLB 为基础，将参考图的服装设计绘制到原 UV 对应的基础色贴图。保持网格、尺寸、姿势、节点、UV 和顶点位置不变，不要重拓扑或添加配件。优先交付遵循原 UV 排布的 3:4 高清 PNG，使用 sRGB、8 位 RGB 或 RGBA、非交错格式。建议 12000 × 16000 像素，请保留真实细节，勿仅放大低清图。也可以交付带内嵌 PNG 基础色贴图的单网格、未压缩 GLB，也支持按三角面分配多种基础色材质或使用 COLOR_0 顶点色，或按我提供的 11 分区 ZIP 原样保留 layout.json、文件名和尺寸后分别上色。请勿把 UV 线框、水印、内侧细线或参考轮廓画入贴图。'
 export type Artwork = {
   canvas: HTMLCanvasElement
   surface?: HTMLCanvasElement
@@ -18,7 +19,11 @@ export type Artwork = {
   binding?: SurfaceBinding
   original?: File
 }
-export type Design = Artwork & { source: Source; tiles: Tiles; previewSize: Size }
+export type Design = Artwork & {
+  source: Source
+  tiles: Tiles
+  previewSize: Size
+}
 export function download(file: Blob, name: string) {
   const a = document.createElement('a'),
     url = URL.createObjectURL(file)
@@ -37,7 +42,10 @@ export function canvas(w = width, h = height) {
 }
 export function png(c: HTMLCanvasElement) {
   return new Promise<Blob>((resolve, reject) =>
-    c.toBlob((b) => (b ? resolve(b) : reject(Error('图像无法导出，请尝试较小的贴图。'))), 'image/png'),
+    c.toBlob(
+      (b) => (b ? resolve(b) : reject(Error('图像无法导出，请尝试较小的贴图。'))),
+      'image/png',
+    ),
   )
 }
 export async function exportModel(mesh: MeshData, art?: Artwork) {
@@ -96,5 +104,6 @@ export async function exportGuide(mesh: MeshData) {
   g.strokeStyle = '#245cb7'
   g.lineWidth = 0.85
   g.stroke(outline)
+  drawGuides(g, guidePaths(), false, 0.85, true)
   download(await png(c), 'Zentai-UV-guide.png')
 }

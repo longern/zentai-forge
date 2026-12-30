@@ -1,0 +1,29 @@
+{
+  "branch": "primary",
+  "id": "ZF-Atlas-6",
+  "seedSHA256": "71db10f0dad64bf03fbe997e017a92bd99c21dff9ec4854322fcf7d0643aeccb",
+  "finalSHA256": "e1d6932e9f979d17549fe8cd69e831a792183b0671d10ec98ffdfc0bc32c953b",
+  "candidateSHA256": "fa5e1eacb91d75487869ab1751e9eee9db02d57356d1ae7a8aa0037f1cc44495",
+  "candidateId": "ZF-Atlas-6-B3n",
+  "registeredDraftMatchesReference": true,
+  "archivedSeedIdentical": true,
+  "areaMm2": 1645735.7809114205,
+  "maxFeed": 0.08132570317284205,
+  "immutable": {
+    "header": "884e251593d592ae34b4f9bdb4d63811104e435ca0cc972f4cd3d584a1bd0ec8",
+    "referencePx": "c92b76777cf8dfafac9ac773f79d48361d406720ebe1a9ed169b294e63eaeaef",
+    "local": "f0fcc0873b8efb0f2129f2b528b7a9ef5b7e2b1653814ac34228b413cca48250",
+    "triangleAndWeights": "69533807594af34e507060e6034affa8e9e8d5dfadc2802ceedcd4193b44391f",
+    "offsetXYZ": "a1b6991baff0c68757954b0f578c36b48e37e87c20048ef8f6298ce6c6ff1826",
+    "index": "73b9528c18d3398409ccae0093592212ea184a99441396791e185a7fcb53ebeb",
+    "paperToSewn": "899c01e640acd066a8317ce66df05d26a4b25942ce89440be4915ce0ecbfc6bb",
+    "panelPerFace": "c245936e6217469f0891ed94cdf3f86bf8fb9834790b6504fd8fe2f30430129c",
+    "stations": "6c5b18d5d259dd45cddd26c6fad817da7449b87fc7b8d075a39a49378aaa0087"
+  },
+  "planar": {
+    "self": 0,
+    "between": 0
+  },
+  "digitalPass": null,
+  "productionReady": false
+}

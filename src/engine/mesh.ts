@@ -1,8 +1,10 @@
+import { creases, narrowest, creaseStep } from './crease.ts'
 import { defaults, invalid, type Inputs, type Measures, type Key } from './measurements.ts'
 import { gpuBlend } from './gpu.ts'
 import measurements from './landmarks.json' with { type: 'json' }
 export type V3 = [number, number, number]
 export type MeshData = {
+  block?: Pick<MeshData, 'positions' | 'values'>
   positions: Float32Array
   /** Topological vertex ID shared by all duplicates at print boundaries. */
   weld: Uint16Array
@@ -82,7 +84,9 @@ function projection(active: number[], inputs: Inputs) {
       for (let j = i + 1; j < x.length; j++) x[i] -= L[j][i] * x[j]
       x[i] /= L[i][i]
     }
-    return measurements.mapping.map((row) => active.reduce((sum, idx, j) => sum + row[idx] * x[j], 0))
+    return measurements.mapping.map((row) =>
+      active.reduce((sum, idx, j) => sum + row[idx] * x[j], 0),
+    )
   }
 }
 
@@ -119,6 +123,19 @@ export async function createTemplate(buffer: ArrayBuffer) {
     })
     return deltas
   }
+  let hinges: ReturnType<typeof creases> = []
+  function interpolate(points: V3[]) {
+    for (let i = 0; i < extra.length; i += 6) {
+      const a = points[extra[i]],
+        b = points[extra[i + 2]],
+        c = points[extra[i + 4]]
+      const x = extra[i + 1],
+        y = extra[i + 3],
+        z = extra[i + 5]
+      for (let j = 0; j < 3; j++)
+        points[n + i / 6][j] = (a[j] * x + b[j] * y + c[j] * z) / (x + y + z)
+    }
+  }
   const original = Object.keys(defaults) as Key[]
   const anchors: Key[] = ['height', 'head', 'chest', 'waist', 'hip', 'shoulder']
   async function fit(m: Inputs, centre?: { weights: number[]; values: Measures }) {
@@ -134,6 +151,32 @@ export async function createTemplate(buffer: ArrayBuffer) {
       })
     const offsets = differences(centre?.values)
     const surface: V3[] = Array.from({ length: total }, () => [0, 0, 0])
+    let height = 0,
+      lo = 0,
+      hi = 0,
+      stretch = 1
+    const coeff = new Int32Array(names.length)
+    async function forward() {
+      let deltas: Int32Array
+      try {
+        deltas = accelerated ? await accelerated(coeff) : blend(coeff)
+      } catch {
+        accelerated = undefined
+        deltas = blend(coeff)
+      }
+      lo = 0
+      hi = 0
+      for (let i = 0; i < n; i++) {
+        for (let j = 0; j < 3; j++) surface[i][j] = base[i * 3 + j] + deltas[3 * i + j] / 819100
+        if (surface[lo][1] > surface[i][1]) lo = i
+        if (surface[hi][1] < surface[i][1]) hi = i
+      }
+      const low = surface[lo][1],
+        high = surface[hi][1]
+      stretch = height / (high - low)
+      for (let i = 0; i < n; i++) surface[i][1] = ((surface[i][1] - low) * height) / (high - low)
+      interpolate(surface)
+    }
     let result: ReturnType<typeof measure> | undefined
     let residual = Infinity,
       weights: number[] = []
@@ -144,23 +187,9 @@ export async function createTemplate(buffer: ArrayBuffer) {
         centre && project
           ? project(offsets).map((d, i) => centre.weights[i] + d)
           : names.map((_, i) => offsets[i] ?? 0)
-      const height = m.height ?? measurements.reference[0] + weights[0]
-      const coeff = Int32Array.from(weights, (w) => Math.round(100 * Math.max(-60, Math.min(60, w))))
-      let deltas: Int32Array
-      try {
-        deltas = accelerated ? await accelerated(coeff) : blend(coeff)
-      } catch {
-        accelerated = undefined
-        deltas = blend(coeff)
-      }
-      let low = Infinity,
-        high = -Infinity
-      for (let i = 0; i < n; i++) {
-        for (let j = 0; j < 3; j++) surface[i][j] = base[i * 3 + j] + deltas[3 * i + j] / 819100
-        low = Math.min(low, surface[i][1])
-        high = Math.max(high, surface[i][1])
-      }
-      for (let i = 0; i < n; i++) surface[i][1] = ((surface[i][1] - low) * height) / (high - low)
+      height = m.height ?? measurements.reference[0] + weights[0]
+      coeff.set(weights.map((w) => Math.round(100 * Math.max(-60, Math.min(60, w)))))
+      await forward()
       result = measure(surface, height)
       const diff = differences(result.values)
       residual = Math.max(...diff.map(Math.abs))
@@ -168,14 +197,64 @@ export async function createTemplate(buffer: ArrayBuffer) {
       for (let k = 0; k < offsets.length; k++) offsets[k] += diff[k]
     }
     if (!result) throw Error('量体失败')
-    for (let i = 0; i < extra.length; i += 6) {
-      const a = surface[extra[i]],
-        b = surface[extra[i + 2]],
-        c = surface[extra[i + 4]]
-      const x = extra[i + 1],
-        y = extra[i + 3],
-        z = extra[i + 5]
-      for (let j = 0; j < 3; j++) surface[n + i / 6][j] = (a[j] * x + b[j] * y + c[j] * z) / (x + y + z)
+
+    // The modal derivative includes the same vertical normalization as
+    // forward(). Re-evaluate it after every quantized step, including any
+    // switch of the highest or lowest point. Addresses of UV splits are
+    // carried through by exactly the same barycentric interpolation.
+    if (hinges.length && narrowest(surface, hinges) < 0.25) {
+      const tapes = (p: V3[]) => {
+        const t = measure(p, height).values
+        return names.map((k) => 10 * t[k])
+      }
+      const target = tapes(surface)
+      const start = coeff.slice(),
+        observed = names.map((k) => m[k] !== undefined)
+      for (let iteration = 0; iteration < 8; iteration++) {
+        const derivatives = names.map((_, k) => {
+          const off = k * base.length,
+            d = new Float64Array(base.length)
+          const low = modes[off + 3 * lo + 1],
+            span = modes[off + 3 * hi + 1] - low
+          for (let j = 0; j < base.length; j += 3) {
+            d[j] = modes[off + j] / 8191
+            d[j + 1] =
+              (stretch * (modes[off + j + 1] - low - (span * surface[j / 3][1]) / height)) / 8191
+            d[j + 2] = modes[off + j + 2] / 8191
+          }
+          return d
+        })
+        const change = creaseStep(hinges, {
+          points: surface,
+          derivatives,
+          tapes,
+          observed,
+          target,
+          interpolate,
+        })
+        // Cap each tangent step before quantization. A large linearized
+        // correction through a closed hinge can overshoot the far side.
+        const fraction = Math.min(1, 1.5 / Math.max(...change.map(Math.abs)))
+        const next = change.map((v, i) => Math.round(v * 100 * fraction) + coeff[i])
+        if (
+          next.some(
+            (v, i) => !Number.isFinite(v) || Math.abs(v) > 6000 || Math.abs(v - start[i]) > 450,
+          )
+        )
+          break
+        if (next.every((v, i) => v === coeff[i])) break
+        coeff.set(next)
+        await forward()
+        result = measure(surface, height)
+        residual = Math.max(...differences(result.values).map(Math.abs))
+        const delta = tapes(surface).some((t, j) => observed[j] && Math.abs(t - target[j]) > 0.12)
+        if (narrowest(surface, hinges) > 0.28 && !delta) break
+      }
+      if (
+        narrowest(surface, hinges) < 0.2 ||
+        tapes(surface).some((t, j) => observed[j] && Math.abs(t - target[j]) > 0.25)
+      )
+        throw Error('这些尺寸会导致人体褶皱交叠，请复核量体数据')
     }
     const sums = new Float32Array(total * 3)
     for (let i = 0; i < length; i += 3) {
@@ -217,16 +296,19 @@ export async function createTemplate(buffer: ArrayBuffer) {
       residual,
       backend: accelerated ? 'WebGPU' : 'CPU',
     }
-    return { mesh, weights, values: result.values }
+    return { mesh, weights, values: result.values, surface }
   }
 
-  const centre = await fit(defaults)
+  const { surface, ...centre } = await fit(defaults)
+  hinges = creases(surface, faces)
   return async function makeSuit(m: Inputs): Promise<MeshData> {
     const error = invalid(m)
     if (error) throw Error(error)
     const count = names.filter((k) => m[k] !== undefined).length
     if (!count) return centre.mesh
     const legacy = count === original.length && original.every((k) => m[k] !== undefined)
-    return (await fit(m, legacy ? undefined : centre)).mesh
+    const { mesh } = await fit(m, legacy ? undefined : centre)
+    mesh.block = { positions: centre.mesh.positions, values: centre.mesh.values }
+    return mesh
   }
 }

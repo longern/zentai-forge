@@ -33,10 +33,11 @@ interface Props {
   editing?: boolean
   select?: (k?: Key) => void
   onPick: (k: Key) => void
-  guide?: { cut: Cut; point: Anchor; manual: boolean; edges?: number[] }
+  guide?: { cut: Cut; point: Anchor; manual: boolean; edges?: number[]; run?: { edges: number[] } }
   onSurfacePick?: (point: Anchor) => void
   simulation?: boolean
   field?: Field
+  trialPin?: number[]
   legend?: ComponentChildren
   children?: ComponentChildren
   expanded: boolean
@@ -72,6 +73,7 @@ export default function StudioView({
   guide,
   onSurfacePick,
   simulation,
+  trialPin,
   field,
   legend,
   children,
@@ -147,7 +149,8 @@ export default function StudioView({
               h,
         ),
       )
-      let bend = x + side * Math.min(Math.abs(tx - x) * 0.65, Math.max(20, Math.abs(y - endY) * 0.65))
+      let bend =
+        x + side * Math.min(Math.abs(tx - x) * 0.65, Math.max(20, Math.abs(y - endY) * 0.65))
       if (focus) {
         // A hand or shoulder can reach into the label column on a phone.
         // Route the leader above or below the limb in that case.
@@ -184,7 +187,10 @@ export default function StudioView({
         .setAttribute('d', 'M' + x + ' ' + y + ' L' + bend + ' ' + endY + ' L' + tx + ' ' + endY)
     })
     function startX(el: HTMLElement, side: number, endX: number) {
-      return Math.max(7, Math.min(w - 7 - el.offsetWidth, side === 1 ? endX - el.offsetWidth : endX))
+      return Math.max(
+        7,
+        Math.min(w - 7 - el.offsetWidth, side === 1 ? endX - el.offsetWidth : endX),
+      )
     }
   }
   useEffect(() => {
@@ -214,11 +220,25 @@ export default function StudioView({
   const cut = guide?.cut,
     point = guide?.point,
     panel = guide?.cut.piece[guide.point.face],
-    edges = guide?.edges
+    edges = guide?.edges,
+    run = guide?.run
   useEffect(() => {
     stage.current?.setGeometry(mesh, m.height, field, art, cut, panel, edges)
     setSample('')
   }, [mesh, field, art, cut, panel, edges])
+  useEffect(() => {
+    stage.current?.frameBoundary(mesh, run?.edges, field?.focus?.segments)
+  }, [mesh, run, field?.focus])
+  const priorSeam = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    const detail = field?.focus
+    if (detail) {
+      setSpin(false)
+      setView(0)
+      stage.current?.animate(detail.yaw, 1, detail.pitch)
+    } else if (priorSeam.current !== undefined) choose(0)
+    priorSeam.current = detail?.seam
+  }, [field?.focus?.seam])
   useEffect(() => {
     stage.current?.setMaterial(color, art)
   }, [color, art, cut])
@@ -236,7 +256,7 @@ export default function StudioView({
   }, [focus])
   const priorGuide = useRef(false)
   useEffect(() => {
-    stage.current?.setPin(point && onBody(mesh, point))
+    stage.current?.setPin(trialPin ?? (point && onBody(mesh, point)))
     if (point) {
       setSpin(false)
       setView(0)
@@ -248,7 +268,7 @@ export default function StudioView({
       priorGuide.current = false
       choose(0)
     }
-  }, [point, mesh])
+  }, [point, mesh, trialPin])
   function choose(i: number) {
     setSpin(false)
     setMenu(false)

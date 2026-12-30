@@ -48,7 +48,10 @@ export async function gpuBlend(
   })
   const group = gpu.createBindGroup({
     layout: pipe.getBindGroupLayout(0),
-    entries: [input, coefficients, output].map((buffer, binding) => ({ binding, resource: { buffer } })),
+    entries: [input, coefficients, output].map((buffer, binding) => ({
+      binding,
+      resource: { buffer },
+    })),
   })
   device = gpu
   return async (weights) => {
@@ -72,4 +75,14 @@ export async function gpuBlend(
       read.destroy()
     }
   }
+}
+
+// A dedicated trial worker has its own navigator and device. Do not
+// create another device when the page already owns one.
+export async function trialDevice() {
+  if (device) return device
+  const adapter = await globalThis.navigator?.gpu?.requestAdapter()
+  if (!adapter) return
+  device = await adapter.requestDevice()
+  return device
 }

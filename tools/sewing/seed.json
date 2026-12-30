@@ -1,0 +1,4 @@
+{
+  "balanced": { "full": true, "support": { "line": 180, "backing": 1.5, "separator": "margin" } },
+  "free": { "full": true, "support": { "line": 180, "backing": 0, "separator": "margin" } }
+}

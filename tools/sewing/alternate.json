@@ -1,0 +1,6 @@
+{
+  "balanced": {"full":true},
+  "free": {"support":{"line":180,"backing":0},"full":true},
+  "reference": {"mode":"reference","full":true},
+  "local": {"mode":"local","full":true}
+}

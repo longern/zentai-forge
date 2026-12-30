@@ -12,11 +12,11 @@ test('mapped torso paths stay on individual UV triangles and exclude gaps betwee
   const fit = await createTemplate(load('garment.bin').buffer)
   const base = await fit(defaults)
   const larger = await fit({ ...defaults, chest: 104 })
-  const file = new Blob([load('cuts/ZF-Atlas-5.zfcut')])
+  const file = new Blob([load('cuts/ZF-Atlas-6.zfcut')])
   const flat = printedSections(await decodeCut(file, base))
   assert.deepEqual(
     torso.map((k) => Math.round(flat[k]!.pixels)),
-    [557, 509, 526, 683, 652, 681],
+    [561, 511, 525, 677, 653, 685],
   )
   assert.deepEqual(flat.chest?.panels, ['E-L', 'E-R', 'M'])
   assert.deepEqual(flat.abdomen?.panels, ['M'])

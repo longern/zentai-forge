@@ -1,0 +1,13 @@
+{
+  "description": "Small regions inside unambiguous fields, traced by eye. Positions are in reference px. Absence on the front is a weak negative control only. L/R images are not independent readings.",
+  "mirrorAxisPx": 587,
+  "areas": [
+    {"key":"chest","part":"M","center":[587,506],"halfSize":[4,5],"name":"胸标","seen":true,"paired":false},
+    {"key":"upper","part":"A","center":[179,190],"halfSize":[5,8],"name":"肩部纵条","seen":true,"paired":true},
+    {"key":"shin","part":"M","center":[408,1092],"halfSize":[18,5],"name":"膝下色带","seen":true,"paired":true},
+    {"key":"instep","part":"M","center":[414,1367],"halfSize":[7,6],"name":"脚背浅块","seen":true,"paired":true},
+    {"key":"red","part":"E","center":[106,1162],"halfSize":[6,7],"name":"红色小块","seen":false,"paired":true},
+    {"key":"back","part":"E","center":[154,1171],"halfSize":[3,13],"name":"纵向浅条","seen":false,"paired":true},
+    {"key":"heel","part":"B","center":[367,389],"halfSize":[3,2],"name":"足片浅块","seen":null,"paired":true}
+  ]
+}

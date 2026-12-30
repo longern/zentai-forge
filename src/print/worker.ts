@@ -1,3 +1,4 @@
+import { guideFile } from './guides.ts'
 import { rimPixels, verifyFile } from './proof.ts'
 import { readGarment } from '../engine/glb.ts'
 import { materialSource, previewInk } from './ink.ts'
@@ -18,6 +19,12 @@ function progress(value: number) {
 }
 self.onmessage = async ({ data }: MessageEvent<Request>) => {
   try {
+    if ('guides' in data) {
+      send({
+        guides: await guideFile(data.guides, data.cm, data.inferred, progress),
+      })
+      return
+    }
     if ('input' in data) {
       const imported = data.model && readGarment(data.model.data, data.model.mesh)
       const source = imported?.paint

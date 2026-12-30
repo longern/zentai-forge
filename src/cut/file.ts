@@ -29,7 +29,10 @@ function validate(cut: Cut, mesh: MeshData) {
   check(Array.isArray(panels) && panels.length > 0 && panels.length <= 256)
   const keys = new Set<string>()
   for (const p of panels) {
-    check(p && id(p.id) && !keys.has(p.id) && text(p.title) && path(p.outline), '裁片标识或轮廓无效')
+    check(
+      p && id(p.id) && !keys.has(p.id) && text(p.title) && path(p.outline),
+      '裁片标识或轮廓无效',
+    )
     check(
       Array.isArray(p.at) &&
         p.at.length === 2 &&
@@ -40,6 +43,15 @@ function validate(cut: Cut, mesh: MeshData) {
         (p.detail === undefined || text(p.detail, 1024)) &&
         (p.clue === undefined || text(p.clue, 1024)),
     )
+    if (p.traces !== undefined) {
+      check(p.traces && typeof p.traces === 'object' && !Array.isArray(p.traces))
+      check(
+        Object.entries(p.traces).every(
+          ([k, d]) => ['visible', 'inferred', 'marks'].includes(k) && path(d),
+        ),
+        '参考细线无效',
+      )
+    }
     keys.add(p.id)
   }
   check(
@@ -48,7 +60,8 @@ function validate(cut: Cut, mesh: MeshData) {
       piece.length * 3 === body.length,
     '人体拓扑不兼容',
   )
-  for (let i = 0; i < body.length; i++) check(body[i] === mesh.weld[mesh.index[i]], '人体拓扑不兼容')
+  for (let i = 0; i < body.length; i++)
+    check(body[i] === mesh.weld[mesh.index[i]], '人体拓扑不兼容')
   check(
     uv.every((v) => v >= 0 && v <= 1),
     '版图坐标超出范围',
@@ -63,7 +76,8 @@ function validate(cut: Cut, mesh: MeshData) {
     used.add(piece[f])
     const i = f * 6
     check(
-      (uv[i + 2] - uv[i]) * (uv[i + 5] - uv[i + 1]) !== (uv[i + 4] - uv[i]) * (uv[i + 3] - uv[i + 1]),
+      (uv[i + 2] - uv[i]) * (uv[i + 5] - uv[i + 1]) !==
+        (uv[i + 4] - uv[i]) * (uv[i + 3] - uv[i + 1]),
       '版图包含退化的三角形',
     )
   }

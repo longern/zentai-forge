@@ -1,0 +1,458 @@
+{
+ "photoSize": [
+  900,
+  1200
+ ],
+ "sheetSize": [
+  1200,
+  1600
+ ],
+ "landmarks": [
+  {
+   "name": "胸标中心",
+   "paper": [
+    "M",
+    587,
+    503
+   ],
+   "photo": [
+    397,
+    267
+   ],
+   "region": "torso",
+   "primary": true
+  },
+  {
+   "name": "胸前折线尖",
+   "paper": [
+    "M",
+    587,
+    562
+   ],
+   "photo": [
+    396,
+    324
+   ],
+   "region": "torso",
+   "primary": true
+  },
+  {
+   "name": "肩部浅色区L",
+   "paper": [
+    "A-L",
+    177,
+    249
+   ],
+   "photo": [
+    244,
+    225
+   ],
+   "region": "armL",
+   "primary": true
+  },
+  {
+   "name": "肩部浅色区R",
+   "paper": [
+    "A-R",
+    997,
+    249
+   ],
+   "photo": [
+    550,
+    220
+   ],
+   "region": "armR",
+   "primary": true
+  },
+  {
+   "name": "前臂尖标L",
+   "paper": [
+    "A-L",
+    179,
+    352
+   ],
+   "photo": [
+    175,
+    300
+   ],
+   "region": "armL",
+   "primary": true
+  },
+  {
+   "name": "前臂尖标R",
+   "paper": [
+    "A-R",
+    995,
+    352
+   ],
+   "photo": [
+    622,
+    302
+   ],
+   "region": "armR",
+   "primary": true
+  },
+  {
+   "name": "前臂色带L",
+   "paper": [
+    "A-L",
+    178,
+    409
+   ],
+   "photo": [
+    146,
+    352
+   ],
+   "region": "armL",
+   "primary": true,
+   "crossBand": [
+    [
+     103,
+     412
+    ],
+    [
+     178,
+     409
+    ],
+    [
+     242,
+     406
+    ]
+   ]
+  },
+  {
+   "name": "前臂色带R",
+   "paper": [
+    "A-R",
+    996,
+    409
+   ],
+   "photo": [
+    656,
+    345
+   ],
+   "region": "armR",
+   "primary": true,
+   "crossBand": [
+    [
+     1071,
+     412
+    ],
+    [
+     996,
+     409
+    ],
+    [
+     932,
+     406
+    ]
+   ]
+  },
+  {
+   "name": "腕部浅色区L",
+   "paper": [
+    "A-L",
+    177,
+    510
+   ],
+   "photo": [
+    93,
+    429
+   ],
+   "region": "armL",
+   "primary": true,
+   "crossBand": [[124,510],[177,510],[230,510]]
+  },
+  {
+   "name": "腕部浅色区R",
+   "paper": [
+    "A-R",
+    997,
+    510
+   ],
+   "photo": [
+    711,
+    420
+   ],
+   "region": "armR",
+   "primary": true,
+   "crossBand": [[1050,510],[997,510],[944,510]]
+  },
+  {
+   "name": "中指端附近L",
+   "paper": [
+    "A-L",
+    176,
+    662
+   ],
+   "photo": [
+    25,
+    543
+   ],
+   "region": "armL",
+   "primary": false
+  },
+  {
+   "name": "中指端附近R",
+   "paper": [
+    "A-R",
+    998,
+    662
+   ],
+   "photo": [
+    784,
+    523
+   ],
+   "region": "armR",
+   "primary": false
+  },
+  {
+   "name": "胸侧黄线L",
+   "paper": [
+    "M",
+    480,
+    570
+   ],
+   "photo": [
+    285,
+    347
+   ],
+   "region": "torso",
+   "primary": true
+  },
+  {
+   "name": "胸侧黄线R",
+   "paper": [
+    "M",
+    694,
+    570
+   ],
+   "photo": [
+    528,
+    331
+   ],
+   "region": "torso",
+   "primary": true
+  },
+  {
+   "name": "腰侧黄线L",
+   "paper": [
+    "M",
+    497,
+    663
+   ],
+   "photo": [
+    306,
+    444
+   ],
+   "region": "torso",
+   "primary": false
+  },
+  {
+   "name": "腰侧黄线R",
+   "paper": [
+    "M",
+    677,
+    663
+   ],
+   "photo": [
+    515,
+    425
+   ],
+   "region": "torso",
+   "primary": false
+  },
+  {
+   "name": "大腿黄线L",
+   "paper": [
+    "M",
+    392,
+    972
+   ],
+   "photo": [
+    264,
+    752
+   ],
+   "region": "legL",
+   "primary": false
+  },
+  {
+   "name": "大腿黄线R",
+   "paper": [
+    "M",
+    782,
+    972
+   ],
+   "photo": [
+    608,
+    680
+   ],
+   "region": "legR",
+   "primary": false
+  },
+  {
+   "name": "膝下白标L",
+   "paper": [
+    "M",
+    464,
+    1012
+   ],
+   "photo": [
+    291,
+    809
+   ],
+   "region": "legL",
+   "primary": true
+  },
+  {
+   "name": "膝下白标R",
+   "paper": [
+    "M",
+    710,
+    1012
+   ],
+   "photo": [
+    587,
+    760
+   ],
+   "region": "legR",
+   "primary": true
+  },
+  {
+   "name": "小腿色带L",
+   "paper": [
+    "M",
+    408,
+    1082
+   ],
+   "photo": [
+    269,
+    868
+   ],
+   "region": "legL",
+   "primary": true,
+   "crossBand": [
+    [
+     314,
+     1085
+    ],
+    [
+     408,
+     1082
+    ],
+    [
+     500,
+     1086
+    ]
+   ]
+  },
+  {
+   "name": "小腿色带R",
+   "paper": [
+    "M",
+    766,
+    1082
+   ],
+   "photo": [
+    609,
+    819
+   ],
+   "region": "legR",
+   "primary": true,
+   "crossBand": [
+    [
+     860,
+     1085
+    ],
+    [
+     766,
+     1082
+    ],
+    [
+     674,
+     1086
+    ]
+   ]
+  },
+  {
+   "name": "脚背白块L",
+   "paper": [
+    "M",
+    416,
+    1365
+   ],
+   "photo": [
+    166,
+    1148
+   ],
+   "region": "legL",
+   "primary": true
+  },
+  {
+   "name": "脚背白块R",
+   "paper": [
+    "M",
+    758,
+    1365
+   ],
+   "photo": [
+    707,
+    1075
+   ],
+   "region": "legR",
+   "primary": true
+  }
+ ],
+ "segments": {
+  "torso": [
+   [
+    396,
+    171
+   ],
+   [
+    420,
+    625
+   ]
+  ],
+  "armL": [
+   [
+    281,
+    171
+   ],
+   [
+    17,
+    551
+   ]
+  ],
+  "armR": [
+   [
+    511,
+    171
+   ],
+   [
+    792,
+    517
+   ]
+  ],
+  "legL": [
+   [
+    335,
+    590
+   ],
+   [
+    145,
+    1210
+   ]
+  ],
+  "legR": [
+   [
+    515,
+    570
+   ],
+   [
+    736,
+    1116
+   ]
+  ]
+ }
+}

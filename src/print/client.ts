@@ -1,14 +1,23 @@
 import type { SurfaceBinding } from '../engine/surface.ts'
 import type { MeshData } from '../engine/mesh.ts'
 import { mannequinColor } from '../engine/atlas.ts'
-import { checkOutput, type Reply, type Request, type Job, type ModelInput } from './plan.ts'
+import {
+  checkOutput,
+  type Reply,
+  type Request,
+  type Size,
+  type Job,
+  type ModelInput,
+} from './plan.ts'
 
 type Result = Exclude<Reply, { progress: number } | { error: string }>
 export type Controls = { signal: AbortSignal; progress: (n: number) => void }
 function run(request: Request, controls?: Controls) {
   return new Promise<Result>((resolve, reject) => {
     controls?.signal.throwIfAborted()
-    const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
+    const worker = new Worker(new URL('./worker.ts', import.meta.url), {
+      type: 'module',
+    })
     const close = () => {
       worker.terminate()
       controls?.signal.removeEventListener('abort', cancel)
@@ -34,6 +43,17 @@ function run(request: Request, controls?: Controls) {
     const transfer = 'input' in request && request.model ? [request.model.data] : []
     worker.postMessage(request, transfer)
   })
+}
+
+export async function exportGuides(
+  guides: Size,
+  cm: number,
+  inferred: boolean,
+  controls: Controls,
+) {
+  const result = await run({ guides, cm, inferred }, controls)
+  if (!('guides' in result)) throw Error('未能生成细线图层。')
+  return result.guides
 }
 
 export async function prepare(input: Blob, pack = false, controls?: Controls, model?: ModelInput) {

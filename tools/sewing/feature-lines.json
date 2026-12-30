@@ -1,0 +1,28 @@
+{
+  "sheetPx": [1200,1600],
+  "photoPx": [900,1200],
+  "source": "Approximate hand readings of visible line centres. For post-solve checks only. No pixels or print artwork.",
+  "curves": [
+    {"key":"collar","name":"胸前折线","panel":"M","region":"torso",
+     "paper":[[497,464],[515,483],[533,529],[587,562],[641,529],[659,483],[677,464]],
+     "photo":[[293,224],[330,251],[341,294],[396,315],[455,291],[480,244],[506,228]]},
+    {"key":"chest","name":"胸标中轴","panel":"M","region":"torso",
+     "paper":[[587,463],[587,525]],"photo":[[394,216],[393,286]]},
+    {"key":"shoulder-L","name":"左肩纵条","panel":"A-L","region":"armL",
+     "paper":[[179,149],[179,230]],"photo":[[280,178],[243,225]]},
+    {"key":"shoulder-R","name":"右肩纵条","panel":"A-R","region":"armR",
+     "paper":[[995,149],[995,230]],"photo":[[516,179],[549,220]]},
+    {"key":"arm-L","name":"左前臂带","panel":"A-L","region":"armL",
+     "paper":[[100,411],[164,406],[241,405]],"photo":[[128,339],[146,352],[163,368]]},
+    {"key":"arm-R","name":"右前臂带","panel":"A-R","region":"armR",
+     "paper":[[1074,411],[1010,406],[933,405]],"photo":[[636,361],[656,345],[672,331]]},
+    {"key":"rib-L","name":"左胸侧折角","panel":"M","region":"torso",
+     "paper":[[446,557],[488,580],[494,619]],"photo":[[258,327],[295,347],[298,365]]},
+    {"key":"rib-R","name":"右胸侧折角","panel":"M","region":"torso",
+     "paper":[[728,557],[686,580],[680,619]],"photo":[[548,309],[510,334],[506,359]]},
+    {"key":"shin-L","name":"左小腿带","panel":"M","region":"legL",
+     "paper":[[319,1085],[409,1080],[508,1079]],"photo":[[246,859],[269,868],[295,867],[316,856]]},
+    {"key":"shin-R","name":"右小腿带","panel":"M","region":"legR",
+     "paper":[[855,1085],[765,1080],[666,1079]],"photo":[[564,824],[599,820],[623,809],[641,797]]}
+  ]
+}
