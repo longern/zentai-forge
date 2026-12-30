@@ -1,4 +1,5 @@
-import type { Reply, Request, Job, ModelInput } from './plan.ts'
+import { mannequinColor } from '../engine/atlas.ts'
+import { checkOutput, type Reply, type Request, type Job, type ModelInput } from './plan.ts'
 
 type Result = Exclude<Reply, { progress: number } | { error: string }>
 export type Controls = { signal: AbortSignal; progress: (n: number) => void }
@@ -43,11 +44,30 @@ export async function prepare(input: Blob, pack = false, controls?: Controls, mo
   const g = canvas.getContext('2d')!
   g.drawImage(preview, 0, 0)
   preview.close()
+  let surface: HTMLCanvasElement | undefined
+  if (source.model && !result.binding) {
+    surface = document.createElement('canvas')
+    surface.width = canvas.width
+    surface.height = canvas.height
+    const ctx = surface.getContext('2d')!
+    ctx.fillStyle = mannequinColor
+    ctx.fillRect(0, 0, surface.width, surface.height)
+    ctx.drawImage(canvas, 0, 0)
+  }
   const check = document.createElement('canvas').getContext('2d')!
   check.drawImage(canvas, 0, 0, 60, 80)
   const pixels = check.getImageData(0, 0, 60, 80).data
   const blank = pixels.every((v, i) => v === pixels[i % 4])
-  return { source, tiles, canvas, blank, coverage: result.coverage }
+  return {
+    source,
+    tiles,
+    canvas,
+    surface,
+    previewSize: result.previewSize,
+    blank,
+    coverage: result.coverage,
+    binding: result.binding,
+  }
 }
 
 type Picker = (options: {
@@ -57,6 +77,7 @@ type Picker = (options: {
 const picker = (globalThis as { showSaveFilePicker?: Picker }).showSaveFilePicker
 export const canSaveDirectly = !!picker && window.self === window.top
 export async function print(job: Job, controls: Controls, direct: boolean) {
+  checkOutput(job.source, job.size)
   const png = job.format === 'png'
   const name = png ? 'Zentai-atlas.png' : 'Zentai-panels.zip'
   const handle =

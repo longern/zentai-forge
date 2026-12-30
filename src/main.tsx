@@ -25,28 +25,11 @@ import StudioView, { type Unit } from './components/StudioView'
 import { loadMeasures, storageKey, type Key, type Inputs, keys } from './engine/measurements'
 import { createTemplate, type MeshData } from './engine/mesh'
 import { exportModel, hints, loadFile, exportGuide, type Design } from './engine/art'
-import { loadHusky } from './engine/husky'
 import './style.css'
 import './components/measurements.css'
 import './components/simulation.css'
 
 const mobileLayout = matchMedia('(max-width:800px)')
-function SampleDownloads({ artworkPath }: { artworkPath: string }) {
-  return (
-    <>
-      <a class="row-btn" href={artworkPath + 'seams.png'} download="Husky-seams.png">
-        <ScanLine />
-        主体缝线示意图
-        <Download />
-      </a>
-      <a class="row-btn" href={artworkPath + 'tail.png'} download="Husky-tail.png">
-        <Layers />
-        尾巴拼片图
-        <Download />
-      </a>
-    </>
-  )
-}
 function Details({ close }: { close: () => void }) {
   return (
     <div class="shade" onClick={close}>
@@ -92,14 +75,15 @@ function Details({ close }: { close: () => void }) {
         </p>
         <h2>4　导出印花</h2>
         <p>
-          选择原图、标准、高清或超高清，再输入整张版图的印刷宽度。PPI
-          表示每英寸的像素数。放大不会补回原图缺失的细节。支持直接存盘时，开启后可减少大文件导出时的内存占用。分区
-          ZIP 内的每张图与整图使用相同的印刷比例。
+          选择输出像素宽度，再输入整张版图的印刷宽度。PPI
+          表示每英寸的像素数。位图最多按原尺寸导出。纯材质色和顶点色由 WebGPU
+          按输出分辨率绘制。支持直接存盘时，开启后可减少大文件导出时的内存占用。分区 ZIP
+          内的每张图与整图使用相同的印刷比例。
         </p>
         <h2>哈士奇示例</h2>
         <p>
-          在「导入设计」轻点「试用哈士奇示例」，可旋转查看无头连体衣、背中拉链和卷尾。示例固定使用 175
-          cm 人形及配套的 11 片主体图稿，尾巴单独展开。量体、版型对照和弹力实验仍使用标准衣壳。
+          示例使用默认 175 cm 标准衣壳和顶点色，头部透明。和其他 GLB
+          一样，在本机校验并展开。示例原件重新导入时请使用默认尺寸。
         </p>
         <h2>弹力实验</h2>
         <p>
@@ -275,7 +259,12 @@ function App({
   }
   function showExample() {
     task(async (controls) => {
-      setArt(await loadHusky(undefined, controls))
+      const response = await fetch(import.meta.env.BASE_URL + 'examples/husky/Surface.glb', {
+        signal: controls.signal,
+      })
+      if (!response.ok) throw Error('示例下载失败。')
+      const file = new File([await response.blob()], 'Husky-Surface.glb', { type: 'model/gltf-binary' })
+      setArt(await loadFile(file, await makeSuit({}), controls))
       setPrompt(false)
       setSheet('medium')
     })
@@ -283,10 +272,6 @@ function App({
   useEffect(() => {
     if (openSample) showExample()
   }, [])
-  useEffect(() => {
-    const sample = art?.sample
-    return () => sample?.dispose()
-  }, [art])
   function openInput() {
     input.current?.click()
   }
@@ -444,8 +429,8 @@ function App({
                               <FileBox />
                               <b>{art.name}</b>
                               <span>
-                                {art.sample
-                                  ? '175 cm 固定示例'
+                                {art.source.model
+                                  ? '模型材质 · UV 直绘'
                                   : `${art.source.width} × ${art.source.height} px`}
                                 　·　轻点替换
                               </span>
@@ -467,7 +452,7 @@ function App({
                         {art?.blank && !art.coverage && (
                           <p class="hint">当前贴图是纯色。请确认 AI 工具是否已经写入设计。</p>
                         )}
-                        {art && !art.coverage && !art.sample && art.source.width > art.canvas.width && (
+                        {art && !art.original && art.source.width > art.canvas.width && (
                           <p class="hint">
                             3D 预览和预览 GLB 已缩小。展开版图会读取原图，请保留原始设计文件。
                           </p>
@@ -477,52 +462,44 @@ function App({
                             {error}
                           </p>
                         )}
-                        {art?.sample ? (
-                          <>
-                            <h2>示例文件</h2>
-                            <p>肤色人台仅用于预览。衣身展开为 11 片，尾巴另分 4 片。</p>
-                            <SampleDownloads artworkPath={art.sample.artworkPath} />
-                          </>
-                        ) : (
-                          <>
-                            <h2>交给自己的 AI 工具</h2>
-                            <p>
-                              推荐使用原 UV 的 3:4 高清 PNG。大图请用 8 位 RGB 或 RGBA 非交错格式，最高
-                              18000 × 24000 px。GLB 限 48 MiB，贴图与分区包限 512 MiB。
-                            </p>
-                            <button
-                              class="row-btn"
-                              onClick={async () => {
-                                try {
-                                  await navigator.clipboard.writeText(hints)
-                                  toast('已复制设计提示词')
-                                } catch {
-                                  setPrompt(!showPrompt)
-                                }
-                              }}
-                            >
-                              <Copy />
-                              复制设计提示词
-                              <ChevronRight />
-                            </button>
-                            {showPrompt && (
-                              <textarea
-                                readOnly
-                                onFocus={(e) => e.currentTarget.select()}
-                                value={hints}
-                              />
-                            )}
-                            <button
-                              class="row-btn"
-                              disabled={busy}
-                              onClick={() => task(() => exportGuide(mesh))}
-                            >
-                              <ScanLine />
-                              下载 UV 模板
-                              <Download />
-                            </button>
-                          </>
-                        )}
+                        <>
+                          <h2>交给自己的 AI 工具</h2>
+                          <p>
+                            推荐使用原 UV 的 3:4 高清 PNG。大图请用 8 位 RGB 或 RGBA 非交错格式，最高
+                            18000 × 24000 px。GLB 限 48 MiB，贴图与分区包限 512 MiB。
+                          </p>
+                          <button
+                            class="row-btn"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(hints)
+                                toast('已复制设计提示词')
+                              } catch {
+                                setPrompt(!showPrompt)
+                              }
+                            }}
+                          >
+                            <Copy />
+                            复制设计提示词
+                            <ChevronRight />
+                          </button>
+                          {showPrompt && (
+                            <textarea
+                              readOnly
+                              onFocus={(e) => e.currentTarget.select()}
+                              value={hints}
+                            />
+                          )}
+                          <button
+                            class="row-btn"
+                            disabled={busy}
+                            onClick={() => task(() => exportGuide(mesh))}
+                          >
+                            <ScanLine />
+                            下载 UV 模板
+                            <Download />
+                          </button>
+                        </>
                         {art && (
                           <button
                             class="row-btn"
@@ -530,9 +507,9 @@ function App({
                             onClick={() => task(() => exportModel(mesh, art))}
                           >
                             <Box />
-                            {art.coverage
+                            {art.original
                               ? '下载导入原件'
-                              : !art.sample && art.source.width > art.canvas.width
+                              : art.source.width > art.canvas.width
                                 ? '下载预览 GLB'
                                 : '下载设计 GLB'}
                             <Download />
@@ -605,9 +582,7 @@ function App({
                       back={() => go(1)}
                       task={task}
                       error={error}
-                    >
-                      {art.sample && <SampleDownloads artworkPath={art.sample.artworkPath} />}
-                    </PrintPanel>
+                    />
                   )}
                 </div>
               </aside>

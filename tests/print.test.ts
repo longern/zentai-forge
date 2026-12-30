@@ -5,8 +5,16 @@ import { zipSync, strToU8 } from 'fflate'
 import paths from '../src/engine/regions.json' with { type: 'json' }
 import { encode, decode, signature, type Bytes } from '../src/print/png.ts'
 import { inspect } from '../src/print/source.ts'
-import { plan, validateSize, manifest, checkPack, levels, type Job } from '../src/print/plan.ts'
-import { cpu } from '../src/print/resample.ts'
+import {
+  plan,
+  checkOutput,
+  validateSize,
+  manifest,
+  checkPack,
+  levels,
+  type Job,
+} from '../src/print/plan.ts'
+import { cpu, sampler } from '../src/print/resample.ts'
 
 async function collect(iter: AsyncIterable<Bytes>) {
   const data: Bytes[] = []
@@ -29,7 +37,6 @@ const job: Job = {
   source: { width: 300, height: 400, layers: [] },
   outlines: paths,
   cm: 150,
-  sample: false,
   format: 'zip',
 }
 
@@ -101,31 +108,60 @@ test('all five PNG filters decode correctly across split IDAT chunks', async () 
   assert.deepEqual([...rgb], Array(5).fill([10, 20, 30, 255, 40, 50, 60, 255]).flat())
 })
 
-test('interpolation is identical across crop edges and uses premultiplied alpha', () => {
-  const model = { ...job, source: { width: 2, height: 2, layers: [] }, size: { width: 8, height: 8 } }
-  const pixels = new Uint8Array([255, 0, 0, 255, 0, 255, 0, 0, 0, 0, 255, 255, 0, 255, 0, 0])
-  const run = (x: number, y: number, width: number, height: number) =>
+test('bitmap upscaling is rejected by planning, the worker and both sampling paths', async () => {
+  assert.equal(plan(job.source, 10, 150).available, false)
+  assert.throws(() => checkOutput(job.source, job.size), /放大/)
+  await assert.rejects(sampler(job), /放大/)
+  assert.throws(
+    () =>
+      cpu(job, {
+        pixels: new Uint8Array(),
+        first: 0,
+        rect: { ...job.size, x: 0, y: 0 },
+        mask: new Uint8Array(),
+      }),
+    /放大/,
+  )
+  const model = {
+    ...job.source,
+    model: { panels: new Uint8Array(), vertices: new Float32Array(), groups: [], textures: [] },
+  }
+  assert.equal(plan(model, 15, 150).available, true)
+  assert.throws(
+    () =>
+      checkOutput(
+        {
+          ...model,
+          model: {
+            ...model.model,
+            textures: [{ width: 300, height: 400, x: 0, y: 0, blob: new Blob() }],
+          },
+        },
+        job.size,
+      ),
+    /放大/,
+  )
+})
+test('area reduction preserves alpha and global pixel alignment across crops', () => {
+  const model = { ...job, source: { width: 3, height: 2, layers: [] }, size: { width: 2, height: 1 } }
+  const row = [255, 0, 0, 255, 0, 255, 0, 0, 0, 0, 255, 255]
+  const pixels = new Uint8Array([...row, ...row])
+  const run = (x: number, width: number) =>
     cpu(model, {
       pixels,
       first: 0,
-      rect: { x, y, width, height },
-      mask: new Uint8Array(width * height).fill(255),
+      rect: { x, y: 0, width, height: 1 },
+      mask: new Uint8Array(width).fill(255),
     })
-  const all = run(0, 0, 8, 8)
-  assert.equal(all[4 * 4 + 1], 0)
-  assert.equal(all[4 * 4], 255)
-  assert.deepEqual(
-    all.subarray(32 * 3, 32 * 4),
-    new Uint8Array([...run(0, 3, 3, 1), ...run(3, 3, 5, 1)]),
-  )
-  assert.deepEqual(all.subarray(32 * 4), run(0, 4, 8, 4))
+  assert.deepEqual([...run(0, 2)], [255, 0, 0, 170, 0, 0, 255, 170])
+  assert.deepEqual([...run(0, 2)], [...run(0, 1), ...run(1, 1)])
 })
 
 test('only a complete standard pack with the original pixel placements can be reopened', async () => {
   const info = manifest(job),
     panels = checkPack(info)
   assert.equal(Object.keys(panels).length, 11)
-  assert.throws(() => checkPack(manifest({ ...job, sample: true })))
+  assert.throws(() => checkPack({ ...info, profile: 'other-template' }))
   const files: Record<string, Uint8Array> = { 'layout.json': strToU8(JSON.stringify(info)) }
   for (const [key, r] of Object.entries(panels)) {
     const pixels = new Uint8Array(r.width * r.height * 4)

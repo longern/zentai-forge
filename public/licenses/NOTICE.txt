@@ -12,9 +12,6 @@ measurement projection and quantization. The generated GLB is a
 modified surface in a fitted shape. These modifications are not
 maintained or endorsed by Google.
 
-The Husky example in public/examples/husky is a further modification of
-the fitted shell. It has an open neckline, remapped fingertip UVs, a
-custom texture, a zipper proxy and a separate swept tail. Its garment
-layout has been adjusted to the open neckline and tapered ankles.
-The optional preview-only head in examples/husky/mannequin.bin is the
-complementary cut from the same GNM-derived 175 cm reference shell.
+The example Surface.glb uses the GNM-derived 175 cm shell, linear
+subdivision and vertex colours based on the S18 Live 1.0 colour scheme
+from longern/husky-hood. The head has transparent vertex colours.

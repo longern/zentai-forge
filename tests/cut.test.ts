@@ -18,7 +18,7 @@ import regions from '../src/engine/regions.json' with { type: 'json' }
 const data = (path: string) => new Blob([readFileSync(new URL('../public/' + path, import.meta.url))])
 const make = await createTemplate(await data('garment.bin').arrayBuffer())
 const mesh = await make({})
-const file = data('cuts/ZF-Atlas-3.zfcut')
+const file = data('cuts/ZF-Atlas-4.zfcut')
 const cut = await decodeCut(file, mesh)
 const sleeve = await decodeCut(data('cuts/ZF-Sleeve.zfcut'), mesh)
 function equalPoint(a: number[], b: number[], epsilon = 1e-6) {

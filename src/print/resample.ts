@@ -1,9 +1,12 @@
-import type { Job, Rect } from './plan.ts'
+import { fits, type Job, type Rect } from './plan.ts'
 import type { Bytes } from './png.ts'
 
 // Sampling always uses full-atlas coordinates. Never restart a filter at a
-// crop edge. Minification integrates source pixel areas; magnification uses
-// bilinear interpolation. Interpolate premultiplied colours to avoid halos.
+// crop edge. Only native pixels and area reduction are supported.
+function requireReduction(job: Pick<Job, 'source' | 'size'>) {
+  if (!fits({ width: job.source.width, height: job.source.height }, job.size))
+    throw Error('禁止放大位图。')
+}
 export const blockRows = 128
 export const inputRows = 192
 type Window = { pixels: Bytes; first: number; rect: Rect; mask: Bytes }
@@ -23,10 +26,8 @@ fn main(@builtin(global_invocation_id) id:vec3u){
  let size=vec2f(f32(c.sourceWidth),f32(c.sourceHeight));
  let ratio=size/vec2f(f32(c.width),f32(c.height));
  let p=vec2f(f32(id.x+c.x),f32(id.y+c.y));
- let halfSpan=max(vec2f(.5),ratio*.5);
- let mid=(p+.5)*ratio;
- let lo=max(vec2f(0.),mid-halfSpan);
- let hi=min(size,mid+halfSpan);
+ let lo=p*ratio;
+ let hi=min(size,(p+1.)*ratio);
  var sum=vec4f(0.);
  var weight=0.;
  for(var y=u32(lo.y);y<u32(ceil(hi.y));y++){
@@ -100,22 +101,22 @@ async function webgpu(job: Job): Promise<Sampler | undefined> {
   }
 }
 
-export function cpu(job: Job, { pixels, first, rect: r, mask }: Window): Bytes {
+export function cpu(
+  job: Pick<Job, 'source' | 'size'>,
+  { pixels, first, rect: r, mask }: Window,
+): Bytes {
+  requireReduction(job)
   const out = new Uint8Array(r.width * r.height * 4)
   const { width, height } = job.source,
     rx = width / job.size.width,
     ry = height / job.size.height
-  const dx = Math.max(0.5, rx / 2),
-    dy = Math.max(0.5, ry / 2)
   for (let j = 0, t = 0; j < r.height; j++) {
-    const cy = (j + r.y + 0.5) * ry,
-      y0 = Math.max(0, cy - dy),
-      y1 = Math.min(height, cy + dy)
+    const y0 = (j + r.y) * ry,
+      y1 = Math.min(height, (j + r.y + 1) * ry)
     for (let i = 0; i < r.width; i++, t++) {
       if (!mask[t]) continue
-      const cx = (i + r.x + 0.5) * rx,
-        x0 = Math.max(0, cx - dx),
-        x1 = Math.min(width, cx + dx)
+      const x0 = (i + r.x) * rx,
+        x1 = Math.min(width, (i + r.x + 1) * rx)
       let a = 0,
         red = 0,
         green = 0,
@@ -143,6 +144,7 @@ export function cpu(job: Job, { pixels, first, rect: r, mask }: Window): Bytes {
   return out
 }
 export async function sampler(job: Job): Promise<Sampler> {
+  requireReduction(job)
   return (
     (await webgpu(job).catch(() => undefined)) ?? {
       backend: 'CPU',

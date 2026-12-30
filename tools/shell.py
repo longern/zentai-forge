@@ -126,7 +126,7 @@ def garment(path, *, atlas=False):
 
 
 def register_hips(atlas, faces, surface, triangles):
-    """Sample the padded surface on the published ZF-Atlas-3 topology.
+    """Sample the padded surface on the original reference topology.
 
     Decimating the corrected volume directly changes vertex IDs and UV cuts
     globally. Only project the lateral hip bands affected by the filter, in

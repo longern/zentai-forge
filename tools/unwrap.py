@@ -1,4 +1,5 @@
-"""Unwrap the closed GNM-derived garment on the fixed 11-region atlas.
+"""Mark anatomical charts on the closed GNM-derived garment.
+These are registration guides for pack.py, not final print coordinates.
 Run after shell.py. The fit and template geometry are in centimetres.
 """
 

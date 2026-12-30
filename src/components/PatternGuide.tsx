@@ -31,7 +31,7 @@ export function useCutGuide(open: boolean, mesh: MeshData, toast: (message: stri
       let source: Blob
       if (file) source = file
       else {
-        const r = await fetch(import.meta.env.BASE_URL + 'cuts/ZF-Atlas-3.zfcut')
+        const r = await fetch(import.meta.env.BASE_URL + 'cuts/ZF-Atlas-4.zfcut')
         if (!r.ok) throw Error('无法加载标准剪裁')
         source = await r.blob()
       }

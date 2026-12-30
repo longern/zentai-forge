@@ -141,13 +141,19 @@ async function* rows(layer: Layer) {
 // each cell globally keeps transparency identical in a panel and the atlas.
 const pathsCache = new Map<string, Path2D>()
 const boundsCache = new Map<string, Rect>()
-export function mask(paths: string[], rect: Rect, size: { width: number; height: number }) {
+export function mask(
+  paths: string[],
+  rect: Rect,
+  size: { width: number; height: number },
+  owners?: Uint8Array,
+  ids?: number[],
+) {
   const tw = 1024,
     th = 128
   const canvas = new OffscreenCanvas(tw, th)
   const g = canvas.getContext('2d', { willReadFrequently: true })!
   const alpha = new Uint8Array(Math.ceil((rect.width * rect.height) / 4) * 4)
-  for (const path of paths) {
+  for (const [id, path] of paths.entries()) {
     const key = size.width + 'x' + size.height + path
     if (!boundsCache.has(key)) boundsCache.set(key, boxes(size, { piece: path }).piece)
     if (!pathsCache.has(path)) pathsCache.set(path, new Path2D(path))
@@ -170,7 +176,13 @@ export function mask(paths: string[], rect: Rect, size: { width: number; height:
         const p = g.getImageData(left - x, top - y, w, h).data
         for (let j = 0; j < h; j++) {
           let dest = (top - rect.y + j) * rect.width + left - rect.x
-          for (let i = 0; i < w; i++, dest++) alpha[dest] = Math.max(alpha[dest], p[(j * w + i) * 4 + 3])
+          for (let i = 0; i < w; i++, dest++) {
+            const a = p[(j * w + i) * 4 + 3]
+            if (a > alpha[dest]) {
+              alpha[dest] = a
+              if (owners) owners[dest] = ids?.[id] ?? id + 1
+            }
+          }
         }
       }
   }

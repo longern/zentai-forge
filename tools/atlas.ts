@@ -1,4 +1,4 @@
-// Normalized reference-space atlas. Each row is [y,left edge,right edge].
+// Registration seeds for pack.py, in reference coordinates. Each row is [y,left edge,right edge].
 // Coordinates are derived from the supplied silhouette, not physical millimetres.
 export type V2 = [number, number]
 export const width = 1200,

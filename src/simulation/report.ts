@@ -230,7 +230,7 @@ export function report(p: Pattern, run: Run, config: Conditions) {
     })
     .sort((a, b) => b.shortFraction - a.shortFraction)
   return {
-    template: 'ZF-Atlas-3',
+    template: 'ZF-Atlas-4',
     cut: run.cut,
     conditions: { ...config, reduction: run.reduction },
     steps: run.steps,

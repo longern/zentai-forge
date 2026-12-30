@@ -112,6 +112,7 @@ export function matchFaces(mesh: MeshData, input: Surface, index: Uint32Array) {
     pieces.push([])
   }
   const parentOf = new Uint32Array(index.length / 3)
+  const local = new Float32Array(index.length * 2)
   const coords = new Array<number>(6)
   for (let i = 0; i < index.length; i += 3) {
     const a = point(input, index[i]),
@@ -128,6 +129,7 @@ export function matchFaces(mesh: MeshData, input: Surface, index: Uint32Array) {
           if (face !== -1) throw Error(mismatch)
           face = f
           pieces[f].push(...coords)
+          local.set(coords, i * 2)
         }
       }
     if (face < 0) throw Error(mismatch)
@@ -140,5 +142,5 @@ export function matchFaces(mesh: MeshData, input: Surface, index: Uint32Array) {
     checkPartition(pieces[f])
     covered[f] = 1
   }
-  return { parentOf, covered }
+  return { parentOf, covered, local }
 }

@@ -1,4 +1,5 @@
 import type { MeshData } from '../engine/mesh.ts'
+import regions from '../engine/regions.json' with { type: 'json' }
 import { width, height } from '../engine/atlas.ts'
 
 // Chart labels from tools/unwrap.py. Multiple parameterization charts may
@@ -26,7 +27,13 @@ export type Cut = 'panels' | 'uniform' | 'zoned'
 // Trial design coefficients in the same order as parts. Dimensionless,
 // relative to the nominal linear reduction, not physiological targets.
 export const factors = [0.4, 0.35, 1, 0.95, 0.9, 0.9, 0.7, 0.5, 0.23, 1, 0.9, 0.85, 0.6, 0.52]
-export const settings = { reduction: 8, stiffness: 250, maxStretch: 50, pressureLimit: 1.5, gapLimit: 3 }
+export const settings = {
+  reduction: 8,
+  stiffness: 250,
+  maxStretch: 50,
+  pressureLimit: 1.5,
+  gapLimit: 3,
+}
 export type Conditions = typeof settings
 export type Join = { left: string; right: string; a: number; b: number; edges: number; links: number[] }
 export type Pattern = {
@@ -72,6 +79,16 @@ function charts(index: Uint16Array, count: number) {
   })
   if (seen.size !== 27) throw Error('印花模板的分区已变化，请更新缝边映射。')
   return result
+}
+// Stable panel assignment must survive primitive reordering and subdivision.
+export function facePanels(mesh: MeshData) {
+  const names = Object.keys(regions)
+  const keys = charts(mesh.index, mesh.weld.length)
+  return Uint8Array.from({ length: mesh.index.length / 3 }, (_, i) => {
+    const id = names.indexOf(panel(keys[mesh.index[3 * i]]))
+    if (id < 0) throw Error('未知裁片')
+    return id + 1
+  })
 }
 function zone(chart: number, x: number, y: number, mesh: MeshData) {
   const k = Math.abs(chart),
@@ -173,6 +190,8 @@ export function pattern(mesh: MeshData): Pattern {
     boundaries: number[] = []
   const stitchLength: number[] = [],
     shortEdgePx: number[] = []
+  const sameUV = (s: number, t: number) =>
+    uv[index[s] * 2] === uv[index[t] * 2] && uv[index[s] * 2 + 1] === uv[index[t] * 2 + 1]
   let internalCuts = 0
   const next = (i: number) => (i % 3 === 2 ? i - 2 : i + 1)
   const px = (i: number) => {
@@ -197,7 +216,7 @@ export function pattern(mesh: MeshData): Pattern {
     const p = island[Math.floor(i / 3)],
       q = island[Math.floor(prev / 3)]
     if (p === q) {
-      internalCuts++
+      if (!sameUV(prev, next(i)) || !sameUV(next(prev), i)) internalCuts++
       continue
     }
     const left = pieces[Math.min(p, q)].name,

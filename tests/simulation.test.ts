@@ -53,7 +53,7 @@ test('only cross-panel half-edges are counted as candidate stitches', () => {
   assert.equal(p.pieces.length, 11)
   assert.equal(p.joins.length, 15)
   assert.equal(p.boundaries.length / 2, 675)
-  assert.equal(p.internalCuts, 1420)
+  assert.equal(p.internalCuts, 586)
   assert.equal(
     p.joins.reduce((a, j) => a + j.edges, 0),
     675,
@@ -78,14 +78,16 @@ test('contact resolves, measured pressure scales with stiffness and raw UV stays
   const a = report(p, run, settings)
   const b = report(p, run, { ...settings, stiffness: 500 })
   assert.ok(run.gap.every((x) => Number.isFinite(x) && x >= 0))
-  assert.ok(run.pressure.every((v, i) => Number.isFinite(v) && v >= 0 && (v === 0 || run.gap[i] < 1e-6)))
+  assert.ok(
+    run.pressure.every((v, i) => Number.isFinite(v) && v >= 0 && (v === 0 || run.gap[i] < 1e-6)),
+  )
   assert.ok(a.residual99KPa < 0.005)
-  assert.equal(a.shortGroups, 10)
-  assert.equal(a.shortEdges, 459)
-  assert.ok(Math.abs(a.shortSeamFraction - 0.705) < 0.001)
+  assert.equal(a.shortGroups, 12)
+  assert.equal(a.shortEdges, 456)
+  assert.ok(Math.abs(a.shortSeamFraction - 0.725) < 0.001)
   const elastic = report(p, run, { ...settings, maxStretch: 100 })
   assert.ok(elastic.shortEdges < a.shortEdges && elastic.shortGroups < a.shortGroups)
-  assert.ok(a.overall.withinRawStretch > 0.54 && a.overall.withinRawStretch < 0.57)
+  assert.ok(a.overall.withinRawStretch > 0.7 && a.overall.withinRawStretch < 0.71)
   assert.ok(a.overall.near > 0.98 && a.overall.near < 1 && a.overall.loaded < a.overall.near)
   assert.equal(b.overall.p95KPa, a.overall.p95KPa * 2)
   assert.equal(b.overall.near, a.overall.near)

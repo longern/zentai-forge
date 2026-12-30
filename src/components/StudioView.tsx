@@ -216,9 +216,9 @@ export default function StudioView({
     panel = guide?.cut.piece[guide.point.face],
     edges = guide?.edges
   useEffect(() => {
-    stage.current?.setGeometry(mesh, m.height, field, art?.coverage, cut, panel, edges)
+    stage.current?.setGeometry(mesh, m.height, field, art, cut, panel, edges)
     setSample('')
-  }, [mesh, field, art?.coverage, cut, panel, edges])
+  }, [mesh, field, art, cut, panel, edges])
   useEffect(() => {
     stage.current?.setMaterial(color, art)
   }, [color, art, cut])
@@ -431,7 +431,7 @@ export default function StudioView({
           </div>
         )}
         <div class="glass modes">
-          {(art?.sample || art?.coverage) && (
+          {art?.coverage && (
             <button
               aria-label="显示人台"
               title="显示人台"

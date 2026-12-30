@@ -1,6 +1,7 @@
 import { Zip, ZipPassThrough, strToU8 } from 'fflate'
-import { manifest, type Job, type Rect } from './plan.ts'
+import { checkOutput, manifest, type Job, type Rect } from './plan.ts'
 import { encode, type Bytes } from './png.ts'
+import { inkPainter } from './ink.ts'
 import { bands, mask } from './source.ts'
 import { blockRows, inputRows, sampler } from './resample.ts'
 
@@ -9,7 +10,9 @@ export async function produce(
   write: (data: Bytes) => Promise<void>,
   progress: (n: number) => void,
 ) {
-  const render = await sampler(job)
+  checkOutput(job.source, job.size)
+  const ink = job.source.model ? await inkPainter(job.source, job.size, job.outlines) : undefined
+  const render = ink ?? (await sampler(job))
   const { source, size, outlines, format } = job
   const meta = manifest(job),
     panels = Object.entries(meta.regions)
@@ -18,13 +21,20 @@ export async function produce(
   let done = 0
 
   async function* renderCrop(box: Rect, key?: string) {
+    if ('crop' in render) {
+      for await (const { pixels } of render.crop(box, key)) {
+        yield pixels
+        done += pixels.length / 4
+        progress(done / total)
+      }
+      return
+    }
     const paths = key ? [outlines[key]] : Object.values(outlines)
     const scale = source.height / size.height,
       stride = 4 * source.width
     const step = Math.min(blockRows, Math.floor((inputRows - 4) / scale))
     const stream = bands(source, 128, key)
-    // Keep just the source rows intersecting this output band, including
-    // both neighbours when interpolating across a stripe boundary.
+    // Include all input pixels touched by the area filter.
     const queue: { pixels: Bytes; y: number; height: number }[] = []
     try {
       for (let y = box.y; y < box.y + box.height; y += step) {

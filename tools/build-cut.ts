@@ -91,7 +91,7 @@ const uv = Float32Array.from(
   (_, i) => mesh.uv[2 * mesh.index[i >> 1] + (i % 2)],
 )
 const cut: Cut = {
-  name: 'ZF-Atlas-3',
+  name: 'ZF-Atlas-4',
   width,
   height,
   panels,
@@ -151,7 +151,7 @@ for (const [label, { edge }] of joins)
   cut.points.push({ id: 'join.' + edge, label: label + ' 共边', ...edgePoint(edge) })
 const file = await encodeCut(cut, mesh)
 mkdirSync('public/cuts', { recursive: true })
-writeFileSync('public/cuts/ZF-Atlas-3.zfcut', file)
+writeFileSync('public/cuts/ZF-Atlas-4.zfcut', file)
 console.log(
   cut.name,
   panels.length,

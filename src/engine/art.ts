@@ -1,22 +1,23 @@
 import { prepare, type Controls } from '../print/client.ts'
-import { maxImage, type Tiles, type Source } from '../print/plan.ts'
+import { maxImage, type Tiles, type Size, type Source } from '../print/plan.ts'
 import { width, height } from './atlas.ts'
 import regions from './regions.json'
 import { maxFile, writeGLB } from './glb.ts'
-import { isHusky, loadHusky, type Example } from './husky.ts'
+import type { SurfaceBinding } from './surface.ts'
 import type { MeshData } from './mesh.ts'
 
 export const hints =
-  '请以我上传的 Zentai GLB 为基础，将参考图的服装设计绘制到原 UV 对应的基础色贴图。保持网格、尺寸、姿势、节点、UV 和顶点位置不变，不要重拓扑或添加配件。优先交付遵循原 UV 排布的 3:4 高清 PNG，使用 sRGB、8 位 RGB 或 RGBA、非交错格式。建议 12000 × 16000 像素，请保留真实细节，勿仅放大低清图。也可以交付带内嵌 PNG 基础色贴图的单网格、单材质、未压缩 GLB，或按我提供的 11 分区 ZIP 原样保留 layout.json、文件名和尺寸后分别上色。请勿把 UV 线框、水印或参考轮廓画入贴图。'
+  '请以我上传的 Zentai GLB 为基础，将参考图的服装设计绘制到原 UV 对应的基础色贴图。保持网格、尺寸、姿势、节点、UV 和顶点位置不变，不要重拓扑或添加配件。优先交付遵循原 UV 排布的 3:4 高清 PNG，使用 sRGB、8 位 RGB 或 RGBA、非交错格式。建议 12000 × 16000 像素，请保留真实细节，勿仅放大低清图。也可以交付带内嵌 PNG 基础色贴图的单网格、未压缩 GLB，也支持按三角面分配多种基础色材质或使用 COLOR_0 顶点色，或按我提供的 11 分区 ZIP 原样保留 layout.json、文件名和尺寸后分别上色。请勿把 UV 线框、水印或参考轮廓画入贴图。'
 export type Artwork = {
   canvas: HTMLCanvasElement
+  surface?: HTMLCanvasElement
   name: string
-  sample?: Example
   blank?: boolean
   coverage?: Uint8Array
+  binding?: SurfaceBinding
   original?: File
 }
-export type Design = Artwork & { source: Source; tiles: Tiles }
+export type Design = Artwork & { source: Source; tiles: Tiles; previewSize: Size }
 export function download(file: Blob, name: string) {
   const a = document.createElement('a'),
     url = URL.createObjectURL(file)
@@ -40,7 +41,6 @@ export function png(c: HTMLCanvasElement) {
 }
 export async function exportModel(mesh: MeshData, art?: Artwork) {
   if (art?.original) return download(art.original, art.original.name)
-  if (art?.sample) return download(art.sample.file, 'Husky.glb')
   const c = art?.canvas ?? canvas()
   if (!art) {
     const g = c.getContext('2d')!
@@ -64,16 +64,12 @@ export async function loadFile(file: File, mesh: MeshData, controls?: Controls):
     throw Error('请选择 GLB、PNG、JPEG、WebP 或标准分区 ZIP。')
   if (model) {
     const data = await file.arrayBuffer()
-    if (await isHusky(data)) return loadHusky(data, controls)
     const result = await prepare(file, false, controls, { data, mesh })
-    return { name: file.name, ...result, original: result.coverage ? file : undefined }
+    return { name: file.name, ...result, original: file }
   }
   return { name: file.name, ...(await prepare(file, pack, controls)) }
 }
 const outline = new Path2D(Object.values(regions).join(' '))
-export function layoutRegions(art: Artwork) {
-  return art.sample ? { ...regions, ...art.sample.outlines } : regions
-}
 export async function exportGuide(mesh: MeshData) {
   const c = canvas(2400, 3200),
     g = c.getContext('2d')!

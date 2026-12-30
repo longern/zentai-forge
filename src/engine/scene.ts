@@ -1,4 +1,5 @@
-import { mannequinColor } from './husky.ts'
+import { surfaceAttributes } from './surface.ts'
+import { mannequinColor } from './atlas.ts'
 import type { Field } from '../simulation/field'
 import { device } from './gpu'
 import {
@@ -118,7 +119,6 @@ export class Studio {
   }
   showMannequin(show: boolean) {
     this.mannequin.visible = show
-    if (this.design?.sample) this.design.sample.mannequin.visible = show
     this.refresh()
   }
   setPin(point?: number[]) {
@@ -153,7 +153,7 @@ export class Studio {
     data: MeshData,
     height: number,
     field?: Field,
-    coverage?: Uint8Array,
+    art?: Artwork,
     cut?: Cut,
     panel?: number,
     shared?: number[],
@@ -163,7 +163,8 @@ export class Studio {
     this.grid = new BufferGeometry()
     this.clearStitches()
     this.model.material = field ? this.thermal : this.surface
-    this.surface.vertexColors = !!cut
+    const coverage = art?.coverage
+    this.surface.vertexColors = !!cut || !!art?.binding
     let segments = field?.lines?.slice()
     if (cut) {
       // Use face colours in the cut's own partition. The design UV may have
@@ -200,6 +201,15 @@ export class Studio {
     } else if (field) {
       this.grid.setAttribute('position', new BufferAttribute(field.positions.slice(), 3))
       this.grid.setAttribute('color', new BufferAttribute(field.colors, 3))
+    } else if (art?.binding) {
+      const { positions, normals, colors } = surfaceAttributes(
+        data,
+        art.binding,
+        new Color(mannequinColor).toArray(),
+      )
+      this.grid.setAttribute('position', new BufferAttribute(positions, 3))
+      this.grid.setAttribute('normal', new BufferAttribute(normals, 3))
+      this.grid.setAttribute('color', new BufferAttribute(colors, 3))
     } else {
       this.grid.setAttribute('position', new BufferAttribute(data.positions.slice(), 3))
       this.grid.setAttribute('normal', new BufferAttribute(data.normals.slice(), 3))
@@ -240,18 +250,13 @@ export class Studio {
     this.refresh()
   }
   setMaterial(id: number, art?: Artwork) {
-    if (this.design?.sample !== art?.sample) {
-      if (this.design?.sample) this.pivot.remove(this.design.sample.scene)
-      if (art?.sample) this.pivot.add(art.sample.scene)
-      this.model.visible = !art?.sample
-    }
     if (this.design !== art || !art) {
       this.design = art
       this.surface.map?.dispose()
       this.surface.map = null
       this.surface.color.set(art || this.surface.vertexColors ? '#ffffff' : finishes[id].color)
-      if (art && !art.sample) {
-        const map = new CanvasTexture(art.canvas)
+      if (art && !art.binding) {
+        const map = new CanvasTexture(art.surface ?? art.canvas)
         map.flipY = false
         map.colorSpace = SRGBColorSpace
         map.anisotropy = 4
@@ -273,8 +278,8 @@ export class Studio {
     if (!this.active || this.disposed) return
     const { yaw, pitch, zoom } = this.state
     const margin = this.h < 435 ? 1.08 : 1.095
-    const height = this.design?.sample?.height ?? this.height
-    const width = this.design?.sample ? 1.57 : this.height * 0.91
+    const height = this.height
+    const width = this.height * 0.91
     this.span = Math.max(height * margin, (width * this.h) / this.w) / zoom
     if (this.pin.visible) this.pin.scale.setScalar(Math.min(0.027, (this.span * 6) / this.h))
     this.pivot.rotation.set(pitch, yaw, 0, 'XYZ')
@@ -307,7 +312,7 @@ export class Studio {
   }
   project(point: number[]) {
     const [x, y, z] = point
-    const v = new Vector3(x / 100, y / 100 - (this.design?.sample?.height ?? this.height) / 2, z / 100)
+    const v = new Vector3(x / 100, y / 100 - this.height / 2, z / 100)
       .applyMatrix4(this.pivot.matrixWorld)
       .project(this.camera)
     return [(v.x + 1) * this.w * 0.5, (1 - v.y) * this.h * 0.5, v.z]
@@ -353,7 +358,6 @@ export class Studio {
     cancelAnimationFrame(this.frame)
     this.grid.dispose()
     this.disposed = true
-    if (this.design?.sample) this.pivot.remove(this.design.sample.scene)
     this.surface.map?.dispose()
     this.surface.dispose()
     this.clearStitches()

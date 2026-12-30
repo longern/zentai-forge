@@ -52,9 +52,9 @@ test('all UV triangles are non-degenerate and oriented consistently', async () =
     assert.ok(det < 0, 'triangle ' + i / 3)
   }
 })
-test('standing fit preserves the published ZF-Atlas-3 UV, welds and face order', () => {
+test('standing fit preserves the published ZF-Atlas-4 UV, welds and face order', () => {
   const digest = createHash('sha256').update(mesh.uv).update(mesh.weld).update(mesh.index).digest('hex')
-  assert.equal(digest, '693a554da8637167b42981f12d694e56d6e3467ab54e7bc302ff97322b308104')
+  assert.equal(digest, '56980b233cedb0bbb69cd28e8d24d16f72008409995d71622ca56497f4a7430c')
 })
 
 test('default standing fit has a gentle lower-back curve and smooth lateral hips', () => {

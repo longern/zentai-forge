@@ -3,7 +3,7 @@ import { tileSize, levels, type Source, type Tiles } from './plan.ts'
 
 // Build only the high-resolution levels. The smallest level doubles as
 // the lightweight texture for the 3D view. Tiles stay local to this design.
-export async function pyramid(source: Source, progress: (n: number) => void) {
+export async function pyramid(source: Source, progress: (n: number) => void, preserveAlpha = false) {
   const depth = levels(source),
     factor = 2 ** depth,
     tiles: Tiles = {}
@@ -13,7 +13,7 @@ export async function pyramid(source: Source, progress: (n: number) => void) {
   )
   const base = preview.getContext('2d')!
   base.fillStyle = 'white'
-  base.fillRect(0, 0, preview.width, preview.height)
+  if (!preserveAlpha) base.fillRect(0, 0, preview.width, preview.height)
   const block = new OffscreenCanvas(tileSize, tileSize)
   const ctx = block.getContext('2d')!
   const pending = new Map<string, OffscreenCanvas>()

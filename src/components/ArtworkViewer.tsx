@@ -1,8 +1,9 @@
+import regions from '../engine/regions.json'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { Maximize2, Minimize2, Minus, Plus } from 'lucide-preact'
 import type OSD from 'openseadragon'
-import { layoutRegions, type Design } from '../engine/art'
-import { levels, tileSize } from '../print/plan'
+import type { Design } from '../engine/art'
+import { directInk, maxSize, levels, tileSize } from '../print/plan'
 
 export default function ArtworkViewer({
   art,
@@ -22,13 +23,40 @@ export default function ArtworkViewer({
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     let disposed = false
+    let worker: Worker | undefined
+    const pending = new Map<string, (b?: ImageBitmap) => void>()
+    let seq = 0
+    function detail(
+      rect: { x: number; y: number; width: number; height: number },
+      size: { width: number; height: number },
+    ) {
+      if (!worker) {
+        worker = new Worker(new URL('../print/detail.worker.ts', import.meta.url), { type: 'module' })
+        worker.onmessage = ({ data }) => {
+          pending.get(data.id)?.(data.bitmap)
+          pending.delete(data.id)
+        }
+        worker.onerror = () => {
+          for (const done of pending.values()) done()
+          pending.clear()
+        }
+        worker.postMessage({ source: art.source })
+      }
+      const id = String(seq++)
+      return new Promise<ImageBitmap>((resolve, reject) => {
+        pending.set(id, (img) => (img ? resolve(img) : reject(Error('瓦片生成失败'))))
+        worker!.postMessage({ id, rect, size })
+      })
+    }
     setFailed(false)
     import('openseadragon')
       .then(({ default: OS }) => {
         if (disposed) return
-        const { width, height } = art.source,
-          depth = levels(art.source)
-        const outline = new Path2D(Object.values(layoutRegions(art)).join(' '))
+        const native = directInk(art.source)
+        const size = native ? maxSize : art.previewSize
+        const { width, height } = size,
+          depth = levels(size)
+        const outline = new Path2D(Object.values(regions).join(' '))
         // OSD schedules visible tiles and owns the decoded cache. The keys
         // are local IDs only. No request is ever sent to a tile server.
         const source = new OS.TileSource({ width, height, tileSize, maxLevel: depth })
@@ -49,8 +77,16 @@ export default function ArtworkViewer({
             g.setTransform((width * scale) / 1200, 0, 0, (height * scale) / 1600, -left, -top)
             g.clip(outline)
             g.resetTransform()
-            if (level === 0) g.drawImage(art.canvas, -left, -top)
-            else {
+            if (level === 0)
+              g.drawImage(art.canvas, -left, -top, Math.ceil(width * scale), Math.ceil(height * scale))
+            else if (native) {
+              const tile = await detail(
+                { x: left, y: top, width: c.width, height: c.height },
+                { width: Math.ceil(width * scale), height: Math.ceil(height * scale) },
+              )
+              g.drawImage(tile, 0, 0)
+              tile.close()
+            } else {
               const tile = await createImageBitmap(art.tiles[[level, x, y].join('/')])
               g.drawImage(tile, 0, 0)
               tile.close()
@@ -115,13 +151,16 @@ export default function ArtworkViewer({
       })
     return () => {
       disposed = true
+      worker?.terminate()
+      for (const done of pending.values()) done()
+      pending.clear()
       view.current?.destroy()
       view.current = undefined
       redraw.current = undefined
     }
   }, [art])
   useEffect(() => {
-    if (lines) redraw.current?.()
+    redraw.current?.()
   }, [lines])
   function zoom(factor: number) {
     const v = view.current?.viewport
@@ -139,7 +178,10 @@ export default function ArtworkViewer({
             <Minus size={17} />
           </button>
           <button onClick={() => zoom(0)}>适应</button>
-          <button title="按原图像素显示" onClick={() => zoom(1)}>
+          <button
+            title={directInk(art.source) ? '按 18000 像素宽度检查' : '按预览像素显示'}
+            onClick={() => zoom(1)}
+          >
             1:1
           </button>
           <button aria-label="放大" onClick={() => zoom(2)}>

@@ -1,4 +1,5 @@
 import { readGarment } from '../engine/glb.ts'
+import { materialSource, previewInk } from './ink.ts'
 import { inspect } from './source.ts'
 import { pyramid } from './pyramid.ts'
 import { produce } from './export.ts'
@@ -18,9 +19,33 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
   try {
     if ('input' in data) {
       const imported = data.model && readGarment(data.model.data, data.model.mesh)
-      const source = await inspect(imported?.image ?? data.input, data.pack)
-      const { preview, tiles } = await pyramid(source, progress)
-      send({ source, preview, tiles, coverage: imported?.coverage }, [preview])
+      const source = imported?.paint
+        ? await materialSource(imported.paint)
+        : await inspect(imported?.image ?? data.input, data.pack)
+      const reduced = source.model ? await previewInk(source) : source
+      const { preview, tiles } = await pyramid(reduced, progress, Boolean(source.model))
+      const binding = imported?.binding
+      const transfer = new Set<Transferable>([preview])
+      for (const field of [
+        binding?.vertices,
+        binding?.local,
+        binding?.parentOf,
+        source.model?.vertices,
+        source.model?.panels,
+      ]) {
+        if (field?.buffer instanceof ArrayBuffer) transfer.add(field.buffer)
+      }
+      send(
+        {
+          source,
+          binding,
+          preview,
+          tiles,
+          previewSize: { width: reduced.width, height: reduced.height },
+          coverage: imported?.coverage,
+        },
+        [...transfer],
+      )
       return
     }
     stream = await data.handle?.createWritable()
