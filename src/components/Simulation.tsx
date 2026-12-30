@@ -124,6 +124,8 @@ export default function Simulation({ mesh, m, expanded, expand, close, grip, exp
   const [supported, setSupported] = useState<Trial>()
   const [contactOnly, setContactOnly] = useState(false)
   const [retest, setRetest] = useState<Trial>()
+  const [recorded, setRecorded] = useState(false)
+  const [live, setLive] = useState(false)
   const [retestAttempt, tryAgain] = useState(0)
   const [revising, setRevising] = useState(false)
   const [revision, setRevision] = useState<Revision>()
@@ -168,6 +170,7 @@ export default function Simulation({ mesh, m, expanded, expand, close, grip, exp
     setRun(undefined)
     const controller = new AbortController()
     setSupported(undefined)
+    setRecorded(false)
     setRetest(undefined)
     setRevising(false)
     setRevision(undefined)
@@ -176,20 +179,32 @@ export default function Simulation({ mesh, m, expanded, expand, close, grip, exp
     progress('载入试缝模板')
     const timer = window.setTimeout(() => {
       if (full) {
-        runTrial(p, fabric, sheetWidth, controller.signal, (label, n) => {
-          if (!stopped) progress(n ? label + ' · ' + n + ' 步' : label)
+        const start = async () => {
+          if (!live && fabric === 'CL02' && sheetWidth === 'balanced') {
+            const pair = await import('../simulation/sewn/snapshot')
+              .then(({ recordedTrials }) => recordedTrials(p, controller.signal))
+              .catch(() => undefined)
+            if (stopped) return
+            if (pair) {
+              setSupported(pair.supported)
+              setRetest(pair.contact)
+              setRecorded(true)
+              return
+            }
+          }
+          const value = await runTrial(p, fabric, sheetWidth, controller.signal, (label, n) => {
+            if (!stopped) progress(n ? label + ' · ' + n + ' 步' : label)
+          })
+          if (!stopped) setSupported(value)
+        }
+        start().catch((e) => {
+          if (!stopped)
+            setError(
+              e instanceof Error && /[一-龥]/.test(e.message)
+                ? e.message
+                : '整件试缝未能完成，请检查 WebGPU。',
+            )
         })
-          .then((value) => {
-            if (!stopped) setSupported(value)
-          })
-          .catch((e) => {
-            if (!stopped)
-              setError(
-                e instanceof Error && /[一-龥]/.test(e.message)
-                  ? e.message
-                  : '整件试缝未能完成，请检查 WebGPU。',
-              )
-          })
         return
       }
       experiment(p, config.reduction, cut)
@@ -210,7 +225,7 @@ export default function Simulation({ mesh, m, expanded, expand, close, grip, exp
       controller.abort()
       clearTimeout(timer)
     }
-  }, [p, cut, config.reduction, attempt, full, fabric, sheetWidth])
+  }, [p, cut, config.reduction, attempt, full, fabric, sheetWidth, live])
   useEffect(() => {
     if (!full || !supported || !contactOnly || retest) return
     const controller = new AbortController()
@@ -465,6 +480,12 @@ export default function Simulation({ mesh, m, expanded, expand, close, grip, exp
                       <option value="free">仅接触</option>
                     </select>
                   </label>
+                )}
+                {recorded && supported && (
+                  <div class="sew-width replay-row">
+                    <span>标准人台 · 已计算的试样</span>
+                    <button onClick={() => setLive(true)}>重新试缝</button>
+                  </div>
                 )}
                 {canRevise &&
                   (revision ? (

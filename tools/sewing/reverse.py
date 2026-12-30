@@ -25,7 +25,9 @@ def invert(trial, layout, photo_vertices, observations):
     names = trial["paper"]["panels"]
     panels = [names[i] for i in trial["paper"]["panelPerFace"]]
     segments, exterior = boundaries(
-        faces[front], photo_vertices, np.asarray(panels)[layout["parents"][front]]
+        faces[front],
+        photo_vertices,
+        np.asarray(panels)[np.asarray(layout["parents"])[front]],
     )
     edges = layout["b"]
     rim = photo_vertices[edges]
@@ -57,12 +59,16 @@ def invert(trial, layout, photo_vertices, observations):
         direction = point - rim
         distance = float(
             norm(
-                direction - np.clip((direction * tangent).sum(1) / size, 0, 1)[:, None] * tangent
+                direction
+                - np.clip((direction * tangent).sum(1) / size, 0, 1)[:, None] * tangent
             ).min()
         )
         # On an edge or an exact vertex preserve all incident material addresses.
         for a in matches[1:]:
-            require(norm(np.subtract(a["xyzMm"], matches[0]["xyzMm"])) < 1e-5, "layer overlap")
+            require(
+                norm(np.subtract(a["xyzMm"], matches[0]["xyzMm"])) < 1e-5,
+                "layer overlap",
+            )
         return matches, distance
 
     records = []
@@ -76,7 +82,9 @@ def invert(trial, layout, photo_vertices, observations):
         classes = sorted({a["panel"] for a in matches})
         margin, edge, bid = radius(point, segments)
         robust = bool(classes == [name] and margin > 5.0 + 1.0e-7)
-        require(not robust or count == len(results), "photo neighbourhood contradiction")
+        require(
+            not robust or count == len(results), "photo neighbourhood contradiction"
+        )
         # Forward-inverse consistency is a separate check. It verifies
         # transport on the visible side, not the accuracy of the photograph.
         if mark["visible"]:

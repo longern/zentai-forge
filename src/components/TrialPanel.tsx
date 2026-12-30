@@ -14,6 +14,12 @@ import { trialFile } from '../simulation/sewn/export'
 import { bandStatus, widthBounds } from '../simulation/sewn/criteria'
 import { pieceColor, seamName, panelNames } from '../simulation/sewn/labels'
 import { label } from '../simulation/sewn/fit'
+import { Allowance, CutSummary, useAllowance } from './Allowance'
+import type { CuttingPlan } from '../simulation/sewn/allowance'
+import { nearestEdge } from '../simulation/sewn/nearestEdge'
+import { allowanceBand, polyline } from '../print/cutting'
+import regions from '../engine/regions.json' with { type: 'json' }
+import { referenceSpacingPx } from '../simulation/sewn/sourceMargin'
 
 const pct = (x: number) => (x * 100).toFixed(1) + '%'
 const mm = (x: number) => x.toFixed(1)
@@ -34,7 +40,12 @@ type Props = {
 
 // Paired close-ups at the same physical scale. Read the actual station on
 // each lip so dart returns and nearby finger tips cannot swap at a corner.
-function Loupe({ result, selected, pin }: Pick<Props, 'result' | 'selected' | 'pin'>) {
+function Loupe({
+  result,
+  selected,
+  pin,
+  plan,
+}: Pick<Props, 'result' | 'selected' | 'pin'> & { plan?: CuttingPlan }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const { block, paper, report } = result
   const rims = useMemo(
@@ -66,13 +77,36 @@ function Loupe({ result, selected, pin }: Pick<Props, 'result' | 'selected' | 'p
       ctx.fillStyle = 'white'
       ctx.fill()
       ctx.save()
-      ctx.scale(3.2, 3.2)
+      const name = side ? seam.b : seam.a
+      const piece = plan?.pieces.find((p) => p.name === name)
+      const edge = piece && nearestEdge([x, y], piece.cut)
+      const scale = Math.min(3.2, 78 / Math.max(1, plan?.widthMm ?? 1))
+      ctx.scale(scale, scale)
       ctx.translate(-x, -y)
       ctx.lineJoin = ctx.lineCap = 'round'
+      if (piece && edge && plan) {
+        ctx.fillStyle = edge.distance > plan.widthMm + 1 ? '#ffecd2' : '#ccf1e9'
+        ctx.fill(allowanceBand(piece.net, piece.cut), 'evenodd')
+        ctx.strokeStyle = '#142f45'
+        ctx.lineWidth = 3.5 / scale
+        ctx.stroke(polyline(piece.cut))
+        ctx.strokeStyle = '#00846c'
+        ctx.beginPath()
+        ctx.moveTo(x, y)
+        ctx.lineTo(...edge.at)
+        ctx.stroke()
+      }
       ctx.strokeStyle = '#b8c4d0'
       ctx.lineWidth = 1.1
-      rims.forEach((arcs) => arcs.forEach((p) => ctx.stroke(p)))
-      ctx.lineWidth = 2.4
+      rims.forEach((arcs, i) =>
+        arcs.forEach((p, j) => {
+          const run = report.seams.runs[i]
+          if ((j ? run.b : run.a) === name) ctx.stroke(p)
+        }),
+      )
+      ctx.lineWidth = 5 / scale
+      ctx.lineCap = 'butt'
+      ctx.setLineDash([11 / scale, 5 / scale])
       ctx.strokeStyle = ink
       ctx.stroke(rims[selected][side])
       ctx.restore()
@@ -98,13 +132,20 @@ function Loupe({ result, selected, pin }: Pick<Props, 'result' | 'selected' | 'p
       ctx.stroke()
       ctx.font = 'bold 26px system-ui'
       ctx.lineWidth = 7
-      const name = side ? seam.b : seam.a
       ctx.strokeText(name, -160, -60)
       ctx.fillStyle = ink
       ctx.fillText(name, -160, -60)
+      if (edge && plan) {
+        ctx.textAlign = 'right'
+        ctx.font = '600 24px system-ui'
+        ctx.fillStyle = edge.distance > plan.widthMm + 1 ? '#ab5700' : '#007362'
+        const text = mm(edge.distance) + ' mm'
+        ctx.strokeText(text, 159, 82)
+        ctx.fillText(text, 159, 82)
+      }
       ctx.restore()
     })
-  }, [block, paper, selected, report, rims, pin])
+  }, [block, paper, selected, report, rims, pin, plan])
   return (
     <canvas
       class="sew-loupe"
@@ -121,9 +162,25 @@ function Map({
   selected,
   select,
   pin,
-}: Pick<Props, 'result' | 'selected' | 'select' | 'pin'>) {
+  plan,
+  original,
+}: Pick<Props, 'result' | 'selected' | 'select' | 'pin'> & {
+  plan?: CuttingPlan
+  original: boolean
+}) {
   const canvas = useRef<HTMLCanvasElement>(null)
-  const { block: b, paper, report } = result
+  const { block: b, report } = result
+  const paper = useMemo(() => {
+    if (!plan) return result.paper
+    const xy = result.paper.slice()
+    for (let i = 0; i < b.triangles.length; i++) {
+      const id = b.triangles[i] * 2
+      const [dx, dy] = plan.pieces[b.panel[Math.floor(i / 3)]].shift
+      xy[id] = result.paper[id] + dx
+      xy[id + 1] = result.paper[id + 1] + dy
+    }
+    return xy
+  }, [plan, b, result])
   const px = report.mmPerPixel
   useEffect(() => {
     const ctx = canvas.current?.getContext('2d')
@@ -143,10 +200,36 @@ function Map({
       ctx.fillStyle = pieceColor[id[0]] + '28'
       ctx.fill(shape)
     })
-    ctx.save()
-    ctx.globalAlpha = 0.55
-    drawGuides(ctx, guidePaths(), true, 3.2)
-    ctx.restore()
+    if (plan)
+      for (const piece of plan.pieces) {
+        ctx.save()
+        ctx.scale(1 / px, 1 / px)
+        ctx.translate(...piece.shift)
+        ctx.fillStyle = '#bceade'
+        ctx.fill(allowanceBand(piece.net, piece.cut), 'evenodd')
+        ctx.strokeStyle = '#142f45'
+        ctx.lineWidth = 2.1 * px
+        ctx.stroke(polyline(piece.cut))
+        ctx.fillStyle = '#e88826'
+        ctx.beginPath()
+        for (const { id } of piece.extra) {
+          const x = result.paper[2 * id],
+            y = result.paper[2 * id + 1]
+          ctx.moveTo(x + 2.6 * px, y)
+          ctx.arc(x, y, 2.6 * px, 0, 2 * Math.PI)
+        }
+        ctx.fill()
+        ctx.restore()
+      }
+    if (original) {
+      ctx.save()
+      ctx.globalAlpha = 0.7
+      ctx.strokeStyle = '#788291'
+      ctx.lineWidth = 2.8
+      ctx.stroke(new Path2D(Object.values(regions).join(' ')))
+      drawGuides(ctx, guidePaths(), true, 3.2)
+      ctx.restore()
+    }
     ctx.lineCap = ctx.lineJoin = 'round'
     const trace = (i: number, side: number, stroke: string, size: number) => {
       const q = b.seams[i].points
@@ -157,10 +240,12 @@ function Map({
       for (let j = 2 + side; j < q.length; j += 2) ctx.lineTo(...points(q[j]))
       ctx.stroke()
     }
-    report.seams.runs.forEach((run, i) => {
-      for (const side of [0, 1])
-        trace(i, side, selected === -1 ? pieceColor[(side ? run.b : run.a)[0]] : '#62748b', 4)
+    ctx.lineCap = 'butt'
+    ctx.setLineDash([7, 3])
+    report.seams.runs.forEach((_, i) => {
+      for (const side of [0, 1]) trace(i, side, selected === -1 ? '#0069c7' : '#62748b', 2.5)
     })
+    ctx.setLineDash([])
     faces.forEach((_, i) => {
       const key = b.panels[i],
         t = b.triangles
@@ -194,8 +279,8 @@ function Map({
     if (selected < 0) return
     for (const side of [0, 1]) {
       const color = side ? '#bd3c91' : '#007aff'
-      trace(selected, side, 'white', 21)
-      trace(selected, side, color, 12)
+      trace(selected, side, 'white', 7)
+      trace(selected, side, color, 5)
       const q = b.seams[selected].points
       ctx.fillStyle = color
       ctx.beginPath()
@@ -204,7 +289,7 @@ function Map({
       const [x, y] = points(q[q.length - 2 + side])
       ctx.fillRect(x - 11, y - 11, 22, 22)
     }
-  }, [result, selected])
+  }, [result, selected, plan, paper, original])
   function nearest(ev: MouseEvent) {
     const rect = canvas.current!.getBoundingClientRect()
     const x = ((ev.clientX - rect.left) / rect.width) * 1200 * px,
@@ -239,9 +324,18 @@ function Map({
         onClick={nearest}
         aria-label="净样与缝线，点选缝边可定位模型"
       />
-      {pin?.paper.map(([x, y], i) => (
-        <i key={i} style={{ left: x / (px * 12) + '%', top: y / (px * 16) + '%' }} />
-      ))}
+      {pin?.paper.map(([x, y], i) => {
+        const j = b.seams[selected].points[i] * 2
+        return (
+          <i
+            key={i}
+            style={{
+              left: (x + paper[j] - result.paper[j]) / (px * 12) + '%',
+              top: (y + paper[j + 1] - result.paper[j + 1]) / (px * 16) + '%',
+            }}
+          />
+        )
+      })}
     </div>
   )
 }
@@ -266,6 +360,10 @@ export default function TrialPanel({
     bad = r.failures
   const project = useMemo(() => mandrelProbe(p), [p])
   const [gaugesVisible, showGauges] = useState(false)
+  const [allowance, setAllowance] = useState(6)
+  const [original, showOriginal] = useState(false)
+  const spacing = original ? referenceSpacingPx() : undefined
+  const { plan, error: allowanceError } = useAllowance(result, allowance)
   const viewer = useRef<HTMLElement>(null)
   const seamTitle = useRef<HTMLHeadingElement>(null)
   const viewing = Boolean(frame)
@@ -297,9 +395,27 @@ export default function TrialPanel({
   }
   const save = () => {
     download(
-      new Blob([JSON.stringify(trialFile(p, result))], {
-        type: 'application/json',
-      }),
+      new Blob(
+        [
+          JSON.stringify({
+            ...trialFile(p, result),
+            ...(plan
+              ? {
+                  note: '数字试缝，缝份和排料另见 cutting。未标定印宽和人体压强，无出血与穿脱结构。',
+                  cutting: {
+                    ...plan,
+                    units: 'mm',
+                    placement:
+                      '每片 net 和 cut 均在原纸样坐标。排料和 PNG 使用两者加 shift 后的坐标。extra 是需复核分剪的净线点。',
+                  },
+                }
+              : {}),
+          }),
+        ],
+        {
+          type: 'application/json',
+        },
+      ),
       filename + '.json',
     )
   }
@@ -509,6 +625,7 @@ export default function TrialPanel({
           <ChevronRight size={19} />
         </button>
       </div>
+      <Allowance plan={plan} width={allowance} error={allowanceError} setWidth={setAllowance} />
       {seam ? (
         <div class="sew-detail">
           <div>
@@ -523,7 +640,8 @@ export default function TrialPanel({
           </p>
           {pin && (
             <label class="sew-probe">
-              <Loupe result={result} selected={selected} pin={pin} />
+              <Loupe result={result} selected={selected} pin={pin} plan={plan} />
+              {plan && <span class="edge-caption">放大图标注缝点到本片裁剪线的最短距离。</span>}
               <span>沿缝线 {mm(pin.at)} mm</span>
               <span>拉合时此处缝隙 {pin.gap.toFixed(2)} mm</span>
               <input
@@ -549,11 +667,29 @@ export default function TrialPanel({
       ) : (
         <p class="explain">点选图上的缝线，模型会放大对应部位。左右按纸样方向标记。</p>
       )}
-      <Map result={result} selected={selected} select={select} pin={pin} />
+      <Map
+        result={result}
+        selected={selected}
+        select={select}
+        pin={pin}
+        plan={plan}
+        original={original}
+      />
+      <button class="show-trace" aria-pressed={original} onClick={() => showOriginal(!original)}>
+        {original ? '隐藏原图细线' : '叠加原图细线'}
+      </button>
       <p class="caption">
-        {pin ? '两个橙点对应模型上的同一位置。' : '浅色细线为原图内线，橙色虚线为推断。'}
+        {pin && '两个橙点对应模型上的同一位置。'}
+        {spacing?.median != null && (
+          <>
+            原图灰色外缘和内线保留原坐标，橙色虚线为推断。可见内线到外缘的中位间距约{' '}
+            {mm(spacing.median)} 像素，按此图宽约 {mm(spacing.median * r.mmPerPixel)}{' '}
+            mm，可能含印花出血。
+          </>
+        )}
         缝点移动中位数 {r.change.median.toFixed(2)} mm，最大 {mm(r.change.max)} mm。
       </p>
+      {plan && <CutSummary key={filename + '-' + plan.widthMm} plan={plan} filename={filename} />}
       <h2>躯干截线 · mm</h2>
       <table>
         <thead>
@@ -876,13 +1012,13 @@ export default function TrialPanel({
         </table>
       </details>
       <p class="explain">
-        仅用于数字试缝。手掌、指缝、后跟等处的接法含推断。没有实测面料、缝份与出血，未应用到印花导出。
+        仅用于数字试缝。手掌、指缝、后跟等处的接法含推断。缝份用于外裁线，未参与受力模拟。面料和出血待实测，未应用到印花导出。
       </p>
       <button class="row-btn" onClick={saveModel}>
         <FileDown size={18} />
         下载试缝模型 GLB
       </button>
-      <button class="row-btn" onClick={save}>
+      <button class="row-btn" onClick={save} disabled={!plan && !allowanceError}>
         <FileDown size={18} />
         导出缝线、纸样与验收数据
       </button>

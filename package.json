@@ -12,6 +12,7 @@
     "check:torso": "node --experimental-strip-types tools/check-torso.ts"
   },
   "dependencies": {
+    "clipper-lib": "^6.4.2",
     "fflate": "^0.8.4",
     "lucide-preact": "^1.96.0",
     "openseadragon": "^6.1.1",
@@ -20,6 +21,7 @@
   },
   "devDependencies": {
     "@preact/preset-vite": "^2.10.6",
+    "@types/clipper-lib": "^6.4.0",
     "@types/node": "^26.6.12",
     "@types/three": "^0.188.0",
     "gltf-validator": "^2.0.0-dev.3.10",
