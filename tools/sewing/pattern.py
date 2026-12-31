@@ -253,14 +253,27 @@ def intervals(q, p, hood=True, waist=True, heel=True):
 
 """Discrete seam alternatives + continuous arc matching with noisy registration."""
 
+MAX_STANDARD_SHIFT = 2.25
+MARK_NOISE_PX = 1.25
 
-def proposals(
-    q, hand, observations, flags=(True, True, True), noise=1.25, ease=0.042, limit=0.15, weights=None
-):
+
+def mark_noise(tag, noise):
+    return noise * (1.5 if tag in ("side", "yoke") else 1.0)
+
+
+def starting_controls(q, hand, weights):
     spec = controls(q, hand)
     spec["ec"] = [spec["hd0"][0], 80]
     if weights:
         spec.update(weights)
+    return spec
+
+
+def proposals(
+    q, hand, observations, flags=(True, True, True), noise=MARK_NOISE_PX,
+    ease=0.042, limit=0.15, weights=None,
+):
+    spec = starting_controls(q, hand, weights)
     source = intervals(q, {k: v[0] for k, v in spec.items()}, *flags)
     signs = {tag: np.sign([b - a, d - c]) for tag, i, a, b, j, c, d, _ in source}
     tags = {e[0]: e for e in source}
@@ -273,7 +286,7 @@ def proposals(
         # Dangling marks are not relabelled onto a different candidate.
         if min(s - min(a, b), max(a, b) - s, t - min(c, d), max(c, d) - t) < 0:
             raise ValueError(("outside", key, s, t))
-        err = noise * (1.5 if key in ("side", "yoke") else 1.0)
+        err = mark_noise(key, noise)
         p1, p2 = "x" + str(no), "y" + str(no)
         spec[p1] = [s, err]
         spec[p2] = [t, err]
@@ -312,7 +325,7 @@ def proposals(
 
     b = obj(empty)
     A = np.stack([obj(v) - b for v in np.eye(len(keys))], 1)
-    sol = lsq_linear(A, -b, bounds=(-2.25, 2.25))
+    sol = lsq_linear(A, -b, bounds=(-MAX_STANDARD_SHIFT, MAX_STANDARD_SHIFT))
 
     def screen(x):
         a, b = lengths(x).T
@@ -322,7 +335,7 @@ def proposals(
     if screen(x).min() < -1e-7 and limit < 0.5:
         c = screen(empty)
         G = np.stack([screen(v) - c for v in np.eye(len(keys))], 1)
-        if (c + abs(G).sum(1) * 2.25 < -1e-6).any():
+        if (c + abs(G).sum(1) * MAX_STANDARD_SHIFT < -1e-6).any():
             return None
 
         def val(v):
@@ -333,7 +346,7 @@ def proposals(
             val,
             x,
             jac=True,
-            bounds=[(-2.25, 2.25)] * len(x),
+            bounds=[(-MAX_STANDARD_SHIFT, MAX_STANDARD_SHIFT)] * len(x),
             method="SLSQP",
             constraints=LinearConstraint(G, -c, np.inf),
             options={"ftol": 1e-10, "maxiter": 300},
@@ -701,6 +714,70 @@ def pinned_controls(q, h):
     return limits
 
 
+def corner_bound(lengths, shift, budget=0.15):
+    """Optimistic bound for two lengths ending at one proposed fixed corner.
+
+    Let the marks slide independently by the full reading allowance, even
+    if that would conflict with other marks. A failure rules out this
+    corner given these observations. A pass cannot prove the placement.
+    """
+    short, long = sorted(lengths)
+    if short <= 0 or shift < 0 or budget < 0:
+        raise ValueError("invalid mark interval")
+    return dict(
+        nominalPx=list(lengths),
+        rawFeed=long / short - 1,
+        minFeed=max(0.0, (long - shift) / (short + shift) - 1),
+        markShiftPx=shift,
+        minMarkShiftForBudgetPx=max(0.0, (long - (1 + budget) * short) / (2 + budget)),
+        minAdditionalShortArcPx=max(0.0, (long - shift) / (1 + budget) - short - shift),
+    )
+
+
+def check_marks(q, h, obs, flags, limits, plan):
+    """Hold out related marks together. Several bands can constrain
+    the same segment. Removing a single band can overstate accuracy.
+    Each ablation retains the selected topology and corner constraints.
+    """
+    blind = proposals(q, h, [], flags, weights=limits)
+    groups = {
+        key: proposals(q, h, [r for r in obs if r[1] != key], flags, weights=limits)
+        for key in sorted({r[1] for r in obs})
+    }
+    seams = {
+        key: proposals(q, h, [r for r in obs if r[0] != key], flags, weights=limits)
+        for key in sorted({r[0] for r in obs})
+    }
+    initial = {k: v[0] for k, v in starting_controls(q, h, limits).items()}
+    proposed = {k: (a, l, r, b, u, v) for k, a, l, r, b, u, v, _ in intervals(q, initial, *flags)}
+    rows = []
+    for entry in obs:
+        by_seam, by_group = seams[entry[0]], groups[entry[1]]
+        name, _, left, right = entry
+        a, l, r, b, u, v = proposed[name]
+        shift = mark_noise(name, MARK_NOISE_PX) * MAX_STANDARD_SHIFT
+        markers = np.array([q[a].pos(left), q[b].pos(right)])
+        fitted = next(c[3] for c in plan["links"] if c[0] == name)
+        corners = []
+        for end, pair in ((0, [l, u]), (-1, [r, v])):
+            record = corner_bound(abs(markers - pair), shift)
+            record["fittedEndpointFromMarkPx"] = abs(markers - fitted[end]).tolist()
+            corners.append(record)
+        rows.append(
+            dict(
+                group=entry[1],
+                seam=entry[0],
+                marks=entry[2:],
+                assignedPx=error(q, plan, entry),
+                heldOutPx=error(q, by_group, entry) if by_group else None,
+                heldOutSeamPx=error(q, by_seam, entry) if by_seam else None,
+                noMarksPx=error(q, blind, entry) if blind else None,
+                fixedEndpoints=corners,
+            )
+        )
+    return rows
+
+
 def solve_map(alternative=False):
     """Both topology alternatives use the same measured corners and marks."""
     q, h = contours()
@@ -710,24 +787,11 @@ def solve_map(alternative=False):
     valid = sorted([r for r in rows if r["feasible"]], key=lambda r: r["cost"])
     flags = valid[int(alternative)]["flags"]
     plan = proposals(q, h, obs, flags, weights=limits)
-    validation = []
-    for entry in obs:
-        other = [r for r in obs if r[1] != entry[1]]
-        hold = proposals(q, h, other, flags, weights=limits)
-        validation.append(
-            dict(
-                group=entry[1],
-                seam=entry[0],
-                marks=entry[2:],
-                assignedPx=error(q, plan, entry),
-                heldOutPx=error(q, hold, entry) if hold else None,
-            )
-        )
     report = dict(
         flagNames=["headDart", "waistDart", "heelFold"],
         options=rows,
         selected=flags,
-        checks=validation,
+        checks=check_marks(q, h, obs, flags, limits, plan),
     )
     Path("hypotheses.json").write_text(json.dumps(report, indent=2))
     # The previous surface used for registration seeds is remeshed once

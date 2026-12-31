@@ -25,6 +25,8 @@ export interface Field {
   // never the addresses on opposite sides of a seam.
   print?: { uv: Float32Array; normals: Float32Array }
   lines?: Float32Array
+  // Coordinates in the currently tested paper metric, before allowance.
+  locator?: { path: string; box: string; marks: [number, number][]; span: number }
   focus?: { segments: Float32Array; seam: number; yaw: number; pitch: number; paired?: boolean }
   sample: (face: number) => string
   maximum: number

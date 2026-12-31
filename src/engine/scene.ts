@@ -67,6 +67,7 @@ export class Studio {
     MeshStandardMaterial | MeshBasicMaterial | MeshStandardMaterial[] | MeshStandardNodeMaterial
   >(this.grid, this.surface)
   private stitches?: LineSegments<BufferGeometry, LineBasicMaterial> | LineSegments2
+  private stitchOutline?: LineSegments2
 
   private height = 1.75
   private design?: Artwork
@@ -120,6 +121,12 @@ export class Studio {
     this.refresh()
   }
   private clearStitches() {
+    if (this.stitchOutline) {
+      this.model.remove(this.stitchOutline)
+      // The two strokes share geometry. Dispose it with the foreground.
+      this.stitchOutline.material.dispose()
+      this.stitchOutline = undefined
+    }
     if (!this.stitches) return
     this.model.remove(this.stitches)
     this.stitches.geometry.dispose()
@@ -281,6 +288,16 @@ export class Studio {
           vertexColors: paired,
         }),
       )
+      if (field.locator) {
+        // Keep the indicator visible on the yellow band of the strain map.
+        this.stitchOutline = new LineSegments2(
+          geometry,
+          new Line2NodeMaterial({ color: 0x182948, linewidth: 6.5, depthWrite: false }),
+        )
+        this.stitchOutline.renderOrder = 1
+        this.stitches.renderOrder = 2
+        this.model.add(this.stitchOutline)
+      }
       this.model.add(this.stitches)
     } else if (segments) {
       const edges = new BufferGeometry()

@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 
 from accept import root, write, matrix, custom
+from fork_audit import profile
 from verify import near, require
 
 
@@ -846,6 +847,26 @@ def check_versions(work, block, other):
         "incomplete seam alternatives",
     )
     plausible = [s["flags"] for s in variants["options"] if not s["bounds"][-1]["excluded"]]
+    fork = {}
+    for name in ("fork", "fork-other"):
+        probe = read(work / (name + ".json"))
+        require(
+            probe["conditionalOnEndpointsAndOtherSeams"]
+            and not probe["originalStitchPositionsVerified"]
+            and not probe["productionReady"]
+            and probe["counts"]["tried"] == 120
+            and probe["maxFeed"] == 0.15
+            and probe["counts"]["distinctAnchors"] == len(probe["solutions"]) > 0
+            and probe["endpoints"]["diagnosticOnly"],
+            "incomplete fork alternatives",
+        )
+        fork[name] = probe["counts"]
+    profiles = {"base/" + k for k in ("reference", "balanced", "free")}
+    for key in custom:
+        revised = suite["paired"][key]["revised"]
+        for prefix in ("adjusted/", "adjusted/contact/") if revised else ("base/", "contact/"):
+            profiles.add(prefix + key)
+    examples = {k: profile(artifact(directory, k, "trial")) for k in sorted(profiles)}
     paths = read(work / "gltf.json")
     detailed = read(work / "mesh/gltf.json")
     expected_models = {"cases/" + k + ".glb" for k in expected}
@@ -952,6 +973,9 @@ def check_versions(work, block, other):
             classifiedFingers=structural["primary"]["classifiedTips"],
             candidateRolesConsistent=inference,
             plausibleWithFivePixelFreedom=plausible,
+            forkPairingsWithFixedEndpoints=fork,
+            registeredForkProfiles=examples,
+            originalForkPositionConfirmed=False,
         ),
         chordSensitivity=arcs,
         fixedTrackScaleSensitivity=scales["observedEnvelope"],

@@ -37,6 +37,8 @@ fi
 cd "$work"
 python3 "$src/lineage.py" "$main" "$other" lineage.json
 python3 "$src/ambiguity.py" alternate-source/polylines.json ambiguity.json
+python3 "$src/fork_audit.py" "$main" >fork.json
+python3 "$src/fork_audit.py" "$other" >fork-other.json
 python3 "$src/accept.py" cases --block "$main" "$@"
 python3 "$src/roles.py" alternate-source/polylines.json cases/base/reference.trial.json roles.json
 if [[ "${#replay[@]}" == 0 ]]; then

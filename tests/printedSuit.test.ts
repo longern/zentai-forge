@@ -13,6 +13,14 @@ import {
   sewnPrintGLB,
 } from '../src/print/sewn.ts'
 import { decode } from '../src/print/png.ts'
+import {
+  locateStretch,
+  paperLocator,
+  stitchLengths,
+  stretchDetail,
+  strainAngle,
+  tightestStep,
+} from '../src/print/stretch.ts'
 import info from '../public/examples/sewn/index.json' with { type: 'json' }
 
 const read = (path: string) =>
@@ -22,6 +30,130 @@ const get = (key: string) => read('examples/sewn/' + key + '.zfr')
 const raw = info.printed['150']
 const direct = decodeTrial(get(raw.supported), b, materialSupport.backing, 150)
 const graded = decodeTrial(get(info.supported), b, materialSupport.backing)
+
+test('the local length comparison follows both paper lips and the actual closed edge', () => {
+  const t = graded
+  let count = 0
+  for (const [seam, line] of b.seams.entries()) {
+    const q = line.points
+    let highest = -Infinity
+    for (let i = 0; i + 3 < q.length; i += 2) {
+      const cell = stitchLengths(t, { seam, step: i / 2 })
+      const distance = (a: number, c: number) =>
+        Math.hypot(t.paper[2 * a] - t.paper[2 * c], t.paper[2 * a + 1] - t.paper[2 * c + 1])
+      assert.equal(cell.x, distance(q[i], q[i + 2]))
+      assert.equal(cell.y, distance(q[i + 1], q[i + 3]))
+      const u = 4 * b.weld[q[i + 1]],
+        v = 4 * b.weld[q[i + 3]]
+      assert.ok(
+        Math.abs(
+          cell.worn - Math.hypot(...[0, 1, 2].map((j) => t.points[u + j] - t.points[v + j])),
+        ) < 1e-9,
+      )
+      highest = Math.max(highest, cell.worn / cell.x, cell.worn / cell.y)
+      count++
+    }
+    const row = stitchLengths(t, tightestStep(t, seam))
+    assert.equal(row.worn / Math.min(row.x, row.y), highest)
+    assert.throws(() => stitchLengths(t, { seam, step: row.count }), /没有这段/)
+  }
+  assert.equal(
+    count,
+    b.seams.reduce((n, q) => n + q.points.length / 2 - 1, 0),
+  )
+})
+
+test('peak identification requires a shared material edge and preserves the heat map', () => {
+  const original = sewnField(graded, 'stretch', false)
+  const edges = new Set<string>()
+  const pair = (x: number, y: number) => [Math.min(x, y), Math.max(x, y)].join('/')
+  for (const { points: q } of b.seams)
+    for (let i = 0; i + 2 < q.length; i++) edges.add(pair(q[i], q[i + 2]))
+  const strain = new Float32Array(b.faces)
+  const kinds = new Set<number>()
+  for (let f = 0; f < b.faces && kinds.size < 2; f++) {
+    const ids = b.triangles.subarray(3 * f, 3 * f + 3)
+    const n = ids.filter((v, j) => edges.has(pair(v, ids[(j + 1) % 3]))).length
+    if (n > 1 || kinds.has(n)) continue
+    kinds.add(n)
+    strain.fill(0)
+    strain[f] = 0.6
+    const t = { ...graded, strain }
+    const detail = stretchDetail(t, 'peak')
+    assert.equal(detail.peak!.face, f)
+    assert.equal(!!detail.row, n === 1)
+    const shown = locateStretch(t, original, detail)
+    assert.equal(shown.focus!.segments.length, 18)
+    assert.ok(Number.isFinite(shown.focus!.yaw + shown.focus!.pitch))
+    assert.equal(shown.colors, original.colors)
+    assert.equal(shown.positions, original.positions)
+    assert.equal(original.focus, undefined)
+    assert.equal(original.locator, undefined)
+    assert.equal(shown.locator!.marks.length, n + 1)
+    if (!n) {
+      assert.deepEqual(
+        shown.locator!.marks[0],
+        [0, 1].map(
+          (axis) => detail.peak!.ids.reduce((sum, i) => sum + t.paper[2 * i + axis], 0) / 3,
+        ),
+      )
+    }
+    if (detail.row) {
+      const next = stretchDetail(t, detail.row)
+      assert.equal(locateStretch(t, original, next).focus!.segments.length, 6)
+    }
+  }
+  assert.equal(kinds.size, 2)
+})
+
+test('the paper locator keeps both lips in the active grade, even near a shared tip', () => {
+  for (const t of [direct, graded, decodeTrial(get(info.contact), b, 0)]) {
+    const paper = t.paper.slice()
+    const points = t.points.slice()
+    for (const [seam, { points: q }] of b.seams.entries()) {
+      for (const step of [0, q.length / 2 - 2]) {
+        const map = paperLocator(t, stretchDetail(t, { seam, step }))
+        const [x, y, w, h] = map.box.split(' ').map(Number)
+        assert.equal(map.path.split('M').length - 1, b.panels.length)
+        assert.equal(map.marks.length, 2)
+        for (const [l, mark] of map.marks.entries()) {
+          const a = q[step * 2 + l],
+            b = q[step * 2 + 2 + l]
+          assert.deepEqual(
+            mark,
+            [0, 1].map((j) => (paper[2 * a + j] + paper[2 * b + j]) * 0.5),
+          )
+          assert.ok(mark[0] > x && mark[0] < x + w && mark[1] > y && mark[1] < y + h)
+        }
+      }
+    }
+    assert.deepEqual(t.paper, paper)
+    assert.deepEqual(t.points, points)
+  }
+})
+
+test('strain direction is measured in the relaxed material frame, not a camera projection', () => {
+  const ids = Array.from(b.triangles.slice(0, 3))
+  const paper = graded.paper.slice(),
+    points = graded.points.slice()
+  const t = { ...graded, paper, points }
+  const [a, c, e] = ids
+  paper.set([5, 4], 2 * a)
+  paper.set([8, 8], 2 * c)
+  paper.set([0.2, 7.6], 2 * e)
+  points.set([0, 0, 0], 4 * b.weld[a])
+  for (const [x, y, expected] of [
+    [1.5, 1, 0],
+    [1, 1.5, 90],
+    [1.2, 1.2, undefined],
+  ] as const) {
+    points.set([0, 0, 5 * x], 4 * b.weld[c])
+    points.set([6 * y, 0, 0], 4 * b.weld[e])
+    const angle = strainAngle(t, ids, a, c)
+    if (expected === undefined) assert.equal(angle, undefined)
+    else assert.ok(Math.abs(angle! - expected) < 1e-7)
+  }
+})
 
 test('exact-width paper stays at the requested scale, including failed trials', async () => {
   for (const [hash, backing] of [

@@ -22,6 +22,81 @@ import { onBody, type Anchor, type Cut } from '../cut/mapping'
 import { fields, type Key, type Measures, type Inputs } from '../engine/measurements'
 import type { Artwork } from '../engine/art'
 export type Unit = 'cm' | 'in'
+
+function PaperLocator({
+  locator: { path, box, span, marks },
+}: {
+  locator: NonNullable<Field['locator']>
+}) {
+  const [large, expand] = useState(false)
+  const radius = span * (large ? 0.043 : 0.056)
+  // Opposite banks of a dart can be closer than a single glyph.
+  // Leave the leader origins on the true material points.
+  const dx = marks.length === 2 ? marks[1][0] - marks[0][0] : 0
+  const dy = marks.length === 2 ? marks[1][1] - marks[0][1] : 0
+  const distance = Math.hypot(dx, dy)
+  const separate = large && marks.length === 2 && distance < radius * 2.4
+  const angle = Math.atan2(dy, dx)
+  return (
+    <button
+      class="paper-locator"
+      aria-label={large ? '缩小净样位置图' : '放大净样位置图'}
+      aria-expanded={large}
+      onClick={() => expand(!large)}
+    >
+      <svg viewBox={box} aria-hidden="true">
+        <path
+          d={path}
+          fill="#d0def3"
+          stroke="#708eb9"
+          stroke-width={span * (large ? 0.002 : 0.005)}
+        />
+        {marks.map(([a, b], i) => {
+          const offset = separate ? (i ? 1 : -1) * radius * 1.95 : 0
+          const x = a + Math.cos(angle) * offset
+          const y = b + Math.sin(angle) * offset
+          const ink = marks.length === 1 ? '#d52740' : i === 0 ? '#086dde' : '#9240be'
+          return (
+            <g key={i}>
+              {separate && (
+                <line
+                  x1={a}
+                  y1={b}
+                  x2={x}
+                  y2={y}
+                  stroke={ink}
+                  stroke-width={radius * 0.3}
+                  stroke-linecap="round"
+                />
+              )}
+              <circle
+                cx={x}
+                cy={y}
+                r={radius}
+                stroke="white"
+                stroke-width={radius * 0.25}
+                fill={ink}
+              />
+              {large && marks.length === 2 && (
+                <text
+                  x={x}
+                  y={y + radius * 0.48}
+                  font-size={radius * 1.32}
+                  font-weight="700"
+                  fill="white"
+                  text-anchor="middle"
+                >
+                  {i ? 'B' : 'A'}
+                </text>
+              )}
+            </g>
+          )
+        })}
+      </svg>
+      <span>{large ? '收起' : '净样'}</span>
+    </button>
+  )
+}
 export const amount = (v: number, unit: Unit) => Number((unit === 'cm' ? v : v / 2.54).toFixed(1))
 interface Props {
   m: Measures
@@ -362,7 +437,8 @@ export default function StudioView({
       </div>
       {children}
       <div ref={main} class="viewport">
-        <div class="floor">
+        {field?.locator && <PaperLocator locator={field.locator} />}
+        <div class="floor" hidden={!!field?.focus}>
           <div />
           <div />
         </div>

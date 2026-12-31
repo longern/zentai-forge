@@ -4,6 +4,8 @@ import { download, type Artwork } from '../engine/art'
 import type { MeshData } from '../engine/mesh'
 import type { Readback } from '../print/plan'
 import { checkPrintScale, sewnField, sewnPrintGLB, type PrintedLayer } from '../print/sewn'
+import { locateStretch, stretchDetail, tightestStep, type StretchTarget } from '../print/stretch'
+import StretchReview from './StretchReview'
 import { pattern } from '../simulation/pattern'
 import { type Field } from '../simulation/field'
 import { runRevision, runTrial } from '../simulation/sewn/client'
@@ -33,6 +35,7 @@ export default function PrintedSuit({ mesh, cm, active, image, show, reveal, bac
   const [free, release] = useState(false)
   const [layer, setLayer] = useState<PrintedLayer>('art')
   const [seam, select] = useState(-2)
+  const [target, locate] = useState<StretchTarget>()
   const [stage, seek] = useState(1)
   const [version, rerun] = useState(0)
   const [progress, setProgress] = useState('')
@@ -174,14 +177,25 @@ export default function PrintedSuit({ mesh, cm, active, image, show, reveal, bac
     if (!trial || layer !== 'art' || stage === 1) return
     return atClosure(trial, stage * (trial.waypoint ? 3 : 2))
   }, [trial, layer, stage])
+  const detail = useMemo(() => {
+    if (active && layer === 'stretch' && trial && target) return stretchDetail(trial, target)
+  }, [active, layer, trial, target])
+  function review(where?: StretchTarget) {
+    setLayer('stretch')
+    seek(1)
+    locate(where)
+    select(-2)
+    reveal()
+  }
   const preview = useMemo(() => {
     if (!active || !trial) return
     try {
-      return { field: sewnField(trial, layer, seam !== -2, seam, frame) }
+      const field = sewnField(trial, layer, seam !== -2, seam, frame)
+      return { field: detail ? locateStretch(trial, field, detail) : field }
     } catch (e) {
       return { error: e instanceof Error ? e.message : '无法匹配印花与缝片。' }
     }
-  }, [active, trial, layer, seam, frame])
+  }, [active, trial, layer, seam, frame, detail])
   useLayoutEffect(() => {
     if (!active) return
     show(preview?.field ? { ...image, field: preview.field } : undefined)
@@ -224,6 +238,21 @@ export default function PrintedSuit({ mesh, cm, active, image, show, reveal, bac
   const message = error || preview?.error
   const both = supported && contact && supported.report.digitalPass && contact.report.digitalPass
   const otherFailed = (free ? supported : contact)?.report.digitalPass === false
+  const actions = (
+    <footer class="actions">
+      <button
+        class="primary"
+        disabled={!r || !!message || saving || !!adjusting}
+        onClick={saveModel}
+      >
+        <Box />
+        {saving ? '正在打包模型…' : '下载带印花的试缝 GLB'}
+      </button>
+      <button class="reset" onClick={back}>
+        {!r && !message ? '取消试缝' : '返回平面版图'}
+      </button>
+    </footer>
+  )
   return (
     <>
       <div class="panel-scroll import print">
@@ -235,6 +264,7 @@ export default function PrintedSuit({ mesh, cm, active, image, show, reveal, bac
                 aria-pressed={layer === k}
                 onClick={() => {
                   setLayer(k)
+                  locate(undefined)
                   seek(1)
                   reveal()
                 }}
@@ -257,21 +287,27 @@ export default function PrintedSuit({ mesh, cm, active, image, show, reveal, bac
               class={'suit-state ' + (r.digitalPass && !otherFailed ? 'pass' : 'warn')}
               role="status"
             >
-              <b>
-                {!r.digitalPass
-                  ? '当前试缝未通过'
-                  : both
-                    ? '两种约束均通过'
-                    : otherFailed
-                      ? free
-                        ? '仅接触通过，弹性定位未通过'
-                        : '弹性定位通过，仅接触未通过'
-                      : '当前站姿通过'}
-              </b>
+              <div class="suit-status-title">
+                <b>
+                  {!r.digitalPass
+                    ? '当前试缝未通过'
+                    : both
+                      ? '两种约束均通过'
+                      : otherFailed
+                        ? free
+                          ? '仅接触通过，弹性定位未通过'
+                          : '弹性定位通过，仅接触未通过'
+                        : '当前站姿通过'}
+                </b>
+                <button aria-pressed={!!detail} onClick={() => review(detail ? undefined : 'peak')}>
+                  {detail ? '查看全身' : '定位峰值'}
+                </button>
+              </div>
               <span>拉合最大缝隙 {r.seams.gapMax.toFixed(2)} mm</span>
               <span>合缝峰值伸长 {(100 * r.closed.peak).toFixed(1)}%</span>
             </div>
           )}
+          {detail && !message && <StretchReview detail={detail} change={review} />}
           <div class="suit-options">
             <label>
               纸样
@@ -291,9 +327,15 @@ export default function PrintedSuit({ mesh, cm, active, image, show, reveal, bac
               缝线
               <select
                 aria-label="成衣缝线"
-                value={String(seam)}
+                value={String(detail?.row?.seam ?? seam)}
                 onChange={(e) => {
-                  select(+e.currentTarget.value)
+                  const next = +e.currentTarget.value
+                  if (layer === 'stretch' && next >= 0 && trial) {
+                    review(tightestStep(trial, next))
+                    return
+                  }
+                  locate(undefined)
+                  select(next)
                   reveal()
                 }}
               >
@@ -316,6 +358,11 @@ export default function PrintedSuit({ mesh, cm, active, image, show, reveal, bac
                   <span>{layer === 'stretch' ? '≥ 50%' : '≥ 3 kPa'}</span>
                 </p>
               ) : null}
+              {layer === 'stretch' && !detail && seam >= 0 && trial && (
+                <button class="row-btn" onClick={() => review(tightestStep(trial, seam))}>
+                  定位这条缝线伸长最大的一段
+                </button>
+              )}
               {r.digitalPass && layer === 'art' && (
                 <label class="suit-scrub">
                   <span>{frame?.label ?? '合缝'}</span>
@@ -430,20 +477,9 @@ export default function PrintedSuit({ mesh, cm, active, image, show, reveal, bac
             印花取自导出文件的缩略图。净线含推断，未计缝份厚度和穿脱结构。合身度与压强须打样确认。
           </p>
         </section>
+        {detail && actions}
       </div>
-      <footer class="actions">
-        <button
-          class="primary"
-          disabled={!r || !!message || saving || !!adjusting}
-          onClick={saveModel}
-        >
-          <Box />
-          {saving ? '正在打包模型…' : '下载带印花的试缝 GLB'}
-        </button>
-        <button class="reset" onClick={back}>
-          {!r && !message ? '取消试缝' : '返回平面版图'}
-        </button>
-      </footer>
+      {!detail && actions}
     </>
   )
 }
