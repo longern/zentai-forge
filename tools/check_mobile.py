@@ -2,11 +2,12 @@
 
 import argparse
 import json
+import struct
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageDraw
 from playwright.sync_api import sync_playwright
 
 site = "http://localhost:23741/"
@@ -34,7 +35,69 @@ def visible_body(page):
     assert area > 0.04, f"Body missing from {page.viewport_size}, visible area {area:.2%}"
 
 
-def check(page):
+def coloured_model(glb):
+    # Simulate a texture tool. Replace the standard model's embedded
+    # white PNG, preserving all mesh and UV bytes and their offsets.
+    length, kind = struct.unpack_from("<I4s", glb, 12)
+    assert kind == b"JSON"
+    doc = json.loads(glb[20 : 20 + length])
+    view = doc["bufferViews"][doc["images"][0]["bufferView"]]
+    binary = glb[28 + length :]
+    offset = view["byteOffset"]
+    assert 0 <= len(binary) - (offset + view["byteLength"]) < 4
+    texture = Image.new("RGB", (2400, 3200))
+    draw = ImageDraw.Draw(texture)
+    for row in range(8):
+        for column in range(6):
+            x, y = column * 400, row * 400
+            draw.rectangle((x, y, x + 399, y + 399), (32 * column + 40, 25 * row + 30, 160))
+    image = BytesIO()
+    texture.save(image, "PNG")
+    view["byteLength"] = image.tell()
+    binary = binary[:offset] + image.getvalue()
+    doc["buffers"][0]["byteLength"] = len(binary)
+    data = json.dumps(doc).encode()
+    data += b" " * (-len(data) % 4)
+    binary += b"\0" * (-len(binary) % 4)
+    header = struct.pack("<4sIII4s", b"glTF", 2, 28 + len(data) + len(binary), len(data), b"JSON")
+    return header + data + struct.pack("<I4s", len(binary), b"BIN\0") + binary
+
+
+def check_proof(page, model):
+    def button(label):
+        return page.get_by_role("button", name=label, exact=True)
+
+    def ready(label):
+        # Allow software WebGPU time for both cloth solves, including
+        # any automatic revisions. Fail immediately on a visible problem.
+        problem = page.locator(".fit-note.warn, .review [role=alert], .design-file [role=alert]")
+        button(label).or_(problem).first.wait_for(timeout=4_200_000)
+        assert not problem.count(), problem.first.inner_text()
+
+    page.locator("input[type=file]").set_input_files(
+        {"name": "Swatch.glb", "mimeType": "model/gltf-binary", "buffer": coloured_model(model)}
+    )
+    ready("检查缝合效果")
+    assert not button("确认并保存校样").count()
+    button("检查缝合效果").click()
+    page.get_by_label("查看部位").select_option("feet")
+    button("原设计").click()
+    ready("查看缝合后")
+    assert not button("确认并保存校样").count()
+    button("缝合后").click()
+    ready("确认并保存校样")
+    assert not button("保存缝线和裁剪线").count()
+    with page.expect_download() as save:
+        button("确认并保存校样").click()
+    with Image.open(save.value.path()) as proof:
+        assert proof.size == (2400, 3200)
+        assert len(proof.getchannel("R").getcolors()) > 4
+    button("保存缝线和裁剪线").wait_for()
+    button("保存试穿模型").wait_for()
+    print("GLB import, automatic layout, proof review and download passed", flush=True)
+
+
+def check(page, proof=False):
     # Serve only the local build. No live site, account or real user data.
     files = {"/" + p.relative_to(dist).as_posix(): p for p in dist.rglob("*") if p.is_file()}
     files["/"] = files["/index.html"]
@@ -77,8 +140,23 @@ def check(page):
     with save.value.path().open("rb") as model:
         assert model.read(4) == b"glTF"
     page.locator(".design-file").wait_for()
+    workers = []
+    if proof:
+        check_proof(page, save.value.path().read_bytes())
+        page.on("worker", lambda worker: workers.append(worker.url))
     page.reload()
     page.locator(".design-file").wait_for()
+    if proof:
+        page.wait_for_function(
+            """() => !document.querySelector('.design-action').innerText.includes('可以先上传')"""
+        )
+        # The 2-D seam allowance may be recalculated on a cache hit.
+        # A new 3-D solve or print job at this point is unexpected.
+        assert all(
+            Path(urlsplit(url).path).name.startswith("allowance.worker-") for url in workers
+        ), f"Expected the same checked blank to be reused, found {workers}"
+        assert not page.locator(".design-file [role=alert]").count()
+        assert page.get_by_role("button", name="选择设计文件").is_visible()
     saved = page.evaluate("JSON.parse(localStorage.getItem('zf-measures-v2'))")
     assert saved == dict(values, confirmed=True)
     click("返回身体尺寸")
@@ -91,6 +169,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", choices=["chromium", "webkit"], default="chromium")
     parser.add_argument("--executable", type=Path)
+    parser.add_argument("--proof", action="store_true", help="Also run the full WebGPU print flow")
     args = parser.parse_args()
     with sync_playwright() as playwright:
         engine = getattr(playwright, args.browser)
@@ -100,7 +179,7 @@ if __name__ == "__main__":
                 viewport={"width": 390, "height": 750}, is_mobile=True, has_touch=True
             )
             page.set_default_timeout(90000)
-            check(page)
+            check(page, args.proof)
             print(args.browser, browser.version, "mobile measurements and download passed")
         finally:
             browser.close()
