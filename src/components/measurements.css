@@ -81,8 +81,7 @@
   top: 0;
   z-index: 1;
 }
-.measure-row,
-.all-sizes {
+.measure-row {
   width: 100%;
   height: clamp(49px, 6.1dvh, 57px);
   justify-content: flex-start;
@@ -103,8 +102,7 @@
   color: #465165;
   stroke-width: 1.55;
 }
-.measure-row > svg:last-child,
-.all-sizes svg {
+.measure-row > svg:last-child {
   color: #aeb5c1;
   stroke-width: 2.3;
 }
@@ -136,11 +134,7 @@
 .measure-row:focus-visible {
   color: var(--blue);
 }
-.all-sizes {
-  color: var(--blue);
-  justify-content: space-between;
-  font-size: 15px;
-}
+
 .measure-list .actions {
   padding-top: 0;
   padding-bottom: 20px;
@@ -211,6 +205,7 @@
   font-variant-numeric: tabular-nums;
 }
 .measure-diagram {
+  container-type: size;
   position: relative;
   flex: 1 0 165px;
   max-height: 340px;
@@ -251,6 +246,11 @@
   opacity: 0.78;
   stroke-width: 1.8;
   stroke-dasharray: 4 5;
+}
+.markers .origin {
+  fill: #fff;
+  stroke: #417ddb;
+  stroke-width: 1.3;
 }
 /* The height ruler reaches the upper corner. Reserve the toolbar above it. */
 .viewport:has([data-marker='height']) {
@@ -316,7 +316,7 @@
 .unpin::before {
   content: '';
   position: absolute;
-  inset: -10px -10px -10px -3px;
+  inset: -11px -10px -11px -9px;
 }
 .measure-row[aria-current] {
   background: var(--pale);
@@ -329,10 +329,6 @@
 .measure-row[aria-current]::after {
   display: none;
 }
-.measure-diagram {
-  container-type: size;
-}
-.measure-reading,
 .see-body {
   position: absolute;
   display: flex;
@@ -342,37 +338,8 @@
   box-shadow:
     0 2px 9px #123e7021,
     0 0 0 0.5px #1d416511;
-  gap: 7px;
-  padding: 8px 12px;
   font-size: 14px;
   white-space: nowrap;
-  color: #273e59;
-}
-.measure-reading {
-  font-variant-numeric: tabular-nums;
-  pointer-events: none;
-  top: min(calc(50% + 44px), 100% - 47px);
-}
-.measure-reading strong {
-  color: #0067d9;
-  font-size: 16px;
-  font-weight: 620;
-}
-.measure-reading.vertical,
-.measure-reading.limb {
-  left: 12px;
-  flex-direction: column;
-  gap: 2px;
-  border-radius: 14px;
-}
-.measure-reading.vertical {
-  top: min(53%, 100% - 68px);
-}
-.measure-reading.limb {
-  top: auto;
-  bottom: 14px;
-}
-.see-body {
   top: 10px;
   right: 10px;
   color: #095fae;
@@ -380,7 +347,7 @@
   padding: 8px 11px;
   gap: 4px;
 }
-.measure-reading.vertical + .see-body {
+.see-body.vertical {
   left: 10px;
   right: auto;
 }
@@ -388,15 +355,6 @@
   stroke: #097aea;
 }
 @container (max-height: 152px) {
-  .measure-reading {
-    font-size: 12px;
-    padding: 4px 8px;
-    top: auto;
-    bottom: 5px;
-  }
-  .measure-reading strong {
-    font-size: 13px;
-  }
   .see-body {
     top: 5px;
     right: 5px;
@@ -425,6 +383,7 @@
   color: #444e5d;
 }
 .entry-block {
+  flex: none;
   margin: auto 0;
   text-align: center;
   padding-bottom: 8px;
@@ -484,15 +443,20 @@
   color: #0871df;
   font-size: 14px;
 }
-@media (max-width: 800px) {
+/* The model, its labels and the camera all have the same uninterrupted
+   stage. The sheet can cover the stage without changing the camera. */
+@media (max-width: 800px), (max-height: 550px) {
   .app.measuring {
-    --row: 50px;
-    --sheet: 100%;
+    --rows: 5;
+    --row: clamp(46px, (43dvh - 71px - var(--bottom, 0px) * 0.5) / var(--rows), 54px);
+    --sheet: calc(71px + var(--rows) * var(--row) + var(--bottom, 0px));
+    --peek: calc(80px + var(--bottom, 0px));
   }
   .measuring .panel {
-    --pad: 20px;
-    border: 0;
-    box-shadow:none;
+    --pad: clamp(16px, 5.25vw, 24px);
+  }
+  .measuring .panel-inner {
+    animation: none;
   }
   .grip:active:not(:disabled) {
     transform: none;
@@ -501,16 +465,21 @@
   .measuring .viewport {
     bottom: 64px;
   }
-  .measuring.editing .panel {
-    border-radius: 0;
+  .measuring:not(.expanded) .modes::before,
+  .measuring:not(.expanded) .modes .spin {
+    display: none;
   }
-  .measuring .measure-tabs button {
-    position: relative;
+  .measuring .markers .origin {
+    r: 2.6;
+    stroke-width: 1.4;
   }
-  .measuring .measure-tabs button::after {
-    content: '';
-    position: absolute;
-    inset: -7px 0;
+  .measuring .marker-value {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .measuring .markers .leader {
+    stroke: #8595afc9;
+    stroke-width: 1;
   }
   .measuring .tools .view {
     font-size: 13px;
@@ -571,28 +540,26 @@
     width: 22px;
     height: 22px;
   }
-  .measuring .floor > div:last-child {
-    display: none;
-  }
   .measuring .marker {
-    font-size: 12px;
+    font-size: 13px;
+    color: #616e80;
+    gap: 2px;
   }
   .measuring .marker strong {
-    font-size: 16px;
+    font-size: 19px;
+    font-weight: 600;
+    color: #222f43;
+    letter-spacing: -0.3px;
   }
   .measuring .marker small {
-    font-size: 12px;
+    font-size: 13px;
   }
   .measuring .marker.selected {
-    padding: 6px 9px;
+    padding: 5px 10px;
     gap: 6px;
   }
-  .measuring .panel-title {
-    height: 44px;
-  }
-  .measuring .panel-title h1 {
-    font-size: 21px;
-    letter-spacing: -0.5px;
+  .measuring .marker.selected strong {
+    color: #006fe8;
   }
   .unit-picker {
     position: relative;
@@ -622,17 +589,38 @@
     outline: 2px solid var(--blue);
     outline-offset: 1px;
   }
+  .measure-filters {
+    display: flex;
+    align-items: center;
+    margin: 0 var(--pad) 5px;
+    gap: 14px;
+    flex: none;
+  }
   .measure-tabs {
-    margin: 5px var(--pad) 6px;
+    flex: 1;
+    margin: 0;
     border-radius: 10px;
-    background: #ededf1;
+    background: #eeeef1;
+    padding: 2px;
   }
   .measure-tabs::before {
     border-radius: 8px;
+    inset: 2px auto 2px 2px;
+    width: calc((100% - 4px) / 3);
+    box-shadow:
+      0 2px 5px #1018281a,
+      0 0 0 0.5px #1624330b;
   }
   .measure-tabs button {
-    height: 28px;
+    height: 30px;
     font-size: 14px;
+    position: relative;
+    color: #35363b;
+  }
+  .measure-tabs button::after {
+    content: '';
+    position: absolute;
+    inset: -7px 0;
   }
   .measure-scroll {
     scrollbar-width: none;
@@ -642,22 +630,52 @@
   }
   .measure-row {
     height: var(--row);
-    font-size: 16px;
-    font-weight: 480;
+    font-size: 17px;
+    font-weight: 430;
+    gap: 12px;
   }
   .measure-row span {
     font-size: 17px;
+    font-weight: 480;
+    color: #222834;
+  }
+  .measure-row small {
+    width: auto;
+    font-size: 15px;
+    color: #727780;
+  }
+  .measure-row > svg:last-child {
+    width: 15px;
+    height: 15px;
+    stroke-width: 2.7;
+    color: #bfc1c7;
+    margin-left: -5px;
+  }
+  .measure-row::after {
+    height: 0.5px;
+    background: #3c3c432b;
+    right: calc(-1 * var(--pad));
+  }
+  .measure-row:last-child::after {
+    display: none;
   }
   .measure-row[aria-current] {
     background: #edf5ff;
     box-shadow:
-      -5px 0 #edf5ff,
-      5px 0 #edf5ff;
+      -6px 0 #edf5ff,
+      6px 0 #edf5ff;
+  }
+  .measure-row[aria-current] span {
+    color: #006fdf;
+  }
+  .measure-row:active:not(:disabled) {
+    transform: none;
+    background: #ededf2;
   }
   .estimate-key {
-    padding-top: 10px;
     font-size: 13px;
-    color: #727988;
+    color: #666d78;
+    padding-block: 12px 18px;
   }
   .measure-list .actions {
     padding: 10px var(--pad) 12px;
@@ -668,29 +686,130 @@
     border-radius: 17px;
     font-size: 16px;
   }
-  .measuring.editing .panel {
-    padding-top: calc(14px + env(safe-area-inset-top));
+  .measuring.editing:not(.expanded) {
+    background: #cbd0dc;
+  }
+  .measuring.editing:not(.expanded) .panel {
+    border-radius: 26px 26px 0 0;
+    padding-top: 8px;
+    transition: none;
+    animation: present-measure 0.31s cubic-bezier(0.16, 0.73, 0.24, 1);
+  }
+  .measure-editor {
+    animation: none;
   }
   .measure-editor header {
-    height: 48px;
-    margin-bottom: 8px;
+    height: 50px;
+    margin-bottom: 10px;
+  }
+  .measure-editor header button {
+    font-size: 17px;
+    height: 44px;
+  }
+  .measure-editor header h2 {
+    font-size: 17px;
+    letter-spacing: -0.2px;
+  }
+  .measure-editor .measure-diagram {
+    max-height: min(50dvh, 410px);
+  }
+  .measure-tip {
+    text-align: center;
+    text-wrap: pretty;
+    padding: 0 5px;
+    margin: 15px 0;
+  }
+  .measure-editor .entry {
+    padding: 0 8px;
+    background: none;
+    border-radius: 0;
+  }
+  .measure-editor .entry:focus-within {
+    box-shadow: none;
+  }
+  .measure-editor .entry button {
+    box-shadow: none;
+    background: #f0f3f8;
+  }
+  .measure-editor .entry label {
+    justify-content: center;
+    padding: 0 4px;
+    border-radius: 10px;
+    min-width: 0;
+  }
+  .measure-editor .entry label:focus-within {
+    box-shadow: 0 0 0 2px #84baff;
+  }
+  .measure-editor .entry input {
+    color: #101319;
+    font-size: clamp(30px, 9.2vw, 38px);
+    font-weight: 630;
+    min-width: 0;
+    letter-spacing: -0.6px;
+    height: 51px;
+    caret-color: var(--blue);
+  }
+  .measure-ruler {
+    position: relative;
+    height: 58px;
+    overflow: hidden;
+    margin: 7px -6px 0;
+    cursor: ew-resize;
+    touch-action: pan-y;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .measure-ruler > div {
+    position: absolute;
+    inset: 0;
+    mask-image: linear-gradient(90deg, transparent, black 13%, black 87%, transparent);
+  }
+  .measure-ruler i,
+  .measure-ruler::after {
+    position: absolute;
+    left: 50%;
+    top: 7px;
+    width: 1px;
+    margin-left: -0.5px;
+    height: 10px;
+    border-radius: 2px;
+    background: #c6c9cf;
+  }
+  .measure-ruler i.regular {
+    height: 15px;
+    background: #adb3be;
+  }
+  .measure-ruler i.major {
+    height: 21px;
+    background: #606773;
+  }
+  .measure-ruler span {
+    position: absolute;
+    top: 25px;
+    left: 50%;
+    transform: translateX(-50%);
+    color: #626875;
+    font-size: 13px;
+    font-style: normal;
+    font-variant-numeric: tabular-nums;
+  }
+  .measure-ruler::after {
+    content: '';
+    top: 2px;
+    width: 3px;
+    height: 27px;
+    margin-left: -1.5px;
+    background: var(--blue);
+  }
+  .measure-editor .automatic {
+    font-size: 15px;
   }
   .measure-editor footer {
     padding-block: 5px;
   }
-  .app.pulled[data-keyboard] {
+  .app.measuring[data-keyboard] {
     height: var(--visible-height);
     min-height: 0;
-  }
-  .pulled .panel:has(.measure-list) {
-    height: 100%;
-  }
-  .pulled:not(.expanded):has(.measure-list) .studio {
-    pointer-events: none;
-  }
-  .measuring.pulled:not(.expanded):not(:has([data-dragging])) .studio {
-    visibility: hidden;
-    transition: visibility 0s 0.4s;
   }
   .app[data-keyboard] .panel:has(.measure-list) {
     padding-bottom: 0;
@@ -699,6 +818,7 @@
   .app[data-keyboard] .measure-list .actions,
   .app[data-keyboard] .measure-editor .measure-tip,
   .app[data-keyboard] .measure-editor .estimate-note,
+  .app[data-keyboard] .measure-ruler,
   .app[data-keyboard] .panel:has(.measure-list) .grip {
     display: none;
   }
@@ -706,5 +826,78 @@
     flex: 1 1 110px;
     min-height: 0;
     margin-bottom: 10px;
+  }
+}
+
+@media (max-width: 549px), (max-width: 800px) and (min-height: 551px) {
+  .measuring.peek .panel {
+    height: var(--peek);
+  }
+  .measuring.peek:not(.expanded) .studio {
+    bottom: var(--peek);
+  }
+  .measuring.peek .panel:not([data-dragging]) :is(.measure-search, .measure-scroll) {
+    visibility: hidden;
+  }
+  .measuring .panel[data-dragging] {
+    min-height: var(--peek);
+    max-height: calc(100% - 6px);
+  }
+  .measuring.pulled .panel {
+    height: calc(100% - 6px);
+  }
+  .measuring.pulled:not(.expanded):not(:has([data-dragging])) .studio {
+    visibility: hidden;
+    transition: visibility 0s 0.4s;
+  }
+  .app.measuring.editing:not(.expanded) .panel {
+    height: calc(100% - 14px - env(safe-area-inset-top));
+  }
+  .app.measuring[data-keyboard] .panel {
+    height: calc(100% - env(safe-area-inset-top));
+    border-radius: 0;
+  }
+  .measuring[data-keyboard] .measure-filters {
+    display: none;
+  }
+  .measuring[data-keyboard] .measure-search {
+    margin-top: 6px;
+  }
+}
+@keyframes present-measure {
+  from {
+    transform: translateY(22%);
+    opacity: 0.5;
+  }
+}
+
+@media (max-height: 664px) {
+  .app.measuring {
+    --rows: 4;
+  }
+}
+@media (max-width: 549px) and (max-height: 559px) {
+  .app.measuring {
+    --rows: 3;
+    --top: calc(48px + env(safe-area-inset-top));
+  }
+}
+@media (max-width: 549px) and (max-height: 455px) {
+  .app.measuring {
+    --rows: 2;
+  }
+}
+@media (min-height: 880px) {
+  .app.measuring {
+    --rows: 6;
+  }
+}
+@media (max-width: 359px) {
+  .measuring .marker strong {
+    font-size: 16px;
+  }
+  .measuring .marker,
+  .measuring .marker small {
+    font-size: 12px;
   }
 }

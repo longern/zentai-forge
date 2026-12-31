@@ -23,11 +23,15 @@ import {
 } from '../engine/measurements'
 import type { MeshData } from '../engine/mesh'
 import { amount, type Unit } from './StudioView'
+import type { Detent } from './sheet'
 import MeasureIcon from './MeasureIcon'
+import MeasureRuler from './MeasureRuler'
 import MeasurementDiagram from './MeasurementDiagram'
 
 interface Props {
   mobile: boolean
+  sheet: Detent
+  setSheet: (value: Detent) => void
   reset: boolean
   setReset: (show: boolean) => void
   clear: () => Promise<boolean>
@@ -51,6 +55,8 @@ interface Props {
 
 function Editor({
   warning,
+  mobile,
+  setSheet,
   inputs,
   mesh,
   preview,
@@ -126,7 +132,10 @@ function Editor({
       if (message && !warning) return setError(message)
       if (!(await change(updated))) return setError('与其他尺寸不匹配，请检查测量位置和数值。')
     }
-    if (!next) pin(focus)
+    if (!next) {
+      pin(focus)
+      if (mobile) setSheet('medium')
+    }
     pick(next)
   }
   return (
@@ -141,18 +150,7 @@ function Editor({
         </button>
       </header>
       <div class="panel-scroll">
-        <MeasurementDiagram
-          name={focus}
-          mesh={mesh}
-          showBody={showBody}
-          reading={
-            !value.trim()
-              ? '≈ ' + estimate + ' ' + unit
-              : inRange
-                ? amount(cm, unit) + ' ' + unit
-                : '—'
-          }
-        />
+        <MeasurementDiagram name={focus} mesh={mesh} showBody={showBody} />
         <p class="measure-tip">{tip}</p>
         <div class="entry-block">
           <div class="entry">
@@ -163,6 +161,9 @@ function Editor({
               <input
                 ref={input}
                 id={'measure-' + focus}
+                style={{
+                  width: Math.min(7, Math.max(2, (value || '≈ ' + estimate).length) + 0.35) + 'ch',
+                }}
                 aria-label={name}
                 inputMode="decimal"
                 autoComplete="off"
@@ -185,6 +186,18 @@ function Editor({
               <Plus />
             </button>
           </div>
+          {mobile && (
+            <MeasureRuler
+              key={focus}
+              name={name}
+              value={inRange ? numeric : estimate}
+              min={amount(min, unit)}
+              max={amount(max, unit)}
+              step={step}
+              unit={unit}
+              edit={edit}
+            />
+          )}
           {error && (
             <p role="alert" class="error">
               {error}
@@ -287,6 +300,7 @@ export function Inspector(props: Props) {
     pick(named ?? filled[0])
   }
   function select(t: number) {
+    if (props.sheet === 'peek') props.setSheet('medium')
     setTab(t)
     searchFor('')
     if (list.current) list.current.scrollTop = 0
@@ -294,24 +308,9 @@ export function Inspector(props: Props) {
   return (
     <>
       <div class="measure-list" hidden={!!focus}>
-        <header class="panel-title">
-          <h1>身体尺寸</h1>
-          {mobile ? (
-            <>
-              <label class="unit-picker">
-                {unit}
-                <ChevronDown size={14} />
-                <select
-                  aria-label="尺寸单位"
-                  value={unit}
-                  onChange={(e) => setUnit(e.currentTarget.value as Unit)}
-                >
-                  <option value="cm">厘米 (cm)</option>
-                  <option value="in">英寸 (in)</option>
-                </select>
-              </label>
-            </>
-          ) : (
+        {!mobile && (
+          <header class="panel-title">
+            <h1>身体尺寸</h1>
             <div class="units" aria-label="单位">
               {(['cm', 'in'] as const).map((u) => (
                 <button key={u} aria-pressed={unit === u} onClick={() => setUnit(u)}>
@@ -319,14 +318,30 @@ export function Inspector(props: Props) {
                 </button>
               ))}
             </div>
+          </header>
+        )}
+        <div class="measure-filters">
+          <div class="measure-tabs" role="group" aria-label="尺寸筛选" style={{ '--tab': tab }}>
+            {['常用', '全部 ' + keys.length, '已填 ' + filled.length].map((label, i) => (
+              <button key={i} aria-pressed={tab === i} onClick={() => select(i)}>
+                {label}
+              </button>
+            ))}
+          </div>
+          {mobile && (
+            <label class="unit-picker">
+              {unit}
+              <ChevronDown size={14} />
+              <select
+                aria-label="尺寸单位"
+                value={unit}
+                onChange={(e) => setUnit(e.currentTarget.value as Unit)}
+              >
+                <option value="cm">厘米 (cm)</option>
+                <option value="in">英寸 (in)</option>
+              </select>
+            </label>
           )}
-        </header>
-        <div class="measure-tabs" role="group" aria-label="尺寸筛选" style={{ '--tab': tab }}>
-          {['常用', '全部 ' + keys.length, '已填 ' + filled.length].map((label, i) => (
-            <button key={i} aria-pressed={tab === i} onClick={() => select(i)}>
-              {label}
-            </button>
-          ))}
         </div>
         {tab === 1 && (
           <div class="measure-search">
@@ -334,8 +349,18 @@ export function Inspector(props: Props) {
             <input
               type="search"
               aria-label="搜索尺寸"
+              enterKeyHint="search"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur()
+                if (e.key === 'Escape') {
+                  e.stopPropagation()
+                  searchFor('')
+                  e.currentTarget.blur()
+                }
+              }}
               placeholder="搜索尺寸或部位"
               value={search}
+              onFocus={() => mobile && props.setSheet('full')}
               onInput={(e) => {
                 const text = e.currentTarget.value
                 searchFor(text)
@@ -401,36 +426,36 @@ export function Inspector(props: Props) {
             </div>
           )}
 
-          {tab === 0 && (
-            <button class="all-sizes" onClick={() => select(1)}>
-              查看全部 {keys.length} 项<ChevronRight size={16} />
-            </button>
+          {mobile && !props.warning && order.length > 0 && (
+            <p class="estimate-key">≈ 表示自动估算。尺寸只保存在本机。</p>
           )}
         </div>
-        <footer class="actions">
-          {props.warning ? (
-            <p class="estimate-key draft-notice" role="alert">
-              参考人台 · {props.warning}
-            </p>
-          ) : mobile ? (
-            <p class="estimate-key">≈ 自动估算　·　尺寸只保存在本机</p>
-          ) : (
-            <div class="measure-notes">
-              <span>≈ 表示自动估算</span>
-              {filled.length > 0 && <button onClick={() => setReset(true)}>清空尺寸和版型</button>}
-            </div>
-          )}
-          {props.warning ? (
-            <button class="primary" onClick={checkDraft} disabled={busy || fitting}>
-              核对已填尺寸
-            </button>
-          ) : (
-            <button class="primary" onClick={download} disabled={busy || fitting}>
-              {!props.confirmed && <Download size={20} />}
-              {busy ? '正在生成模型…' : props.confirmed ? '继续上传设计' : '确认并下载标准 GLB'}
-            </button>
-          )}
-        </footer>
+        {(!mobile || props.warning) && (
+          <footer class="actions">
+            {props.warning ? (
+              <p class="estimate-key draft-notice" role="alert">
+                参考人台 · {props.warning}
+              </p>
+            ) : (
+              <div class="measure-notes">
+                <span>≈ 表示自动估算</span>
+                {filled.length > 0 && (
+                  <button onClick={() => setReset(true)}>清空尺寸和版型</button>
+                )}
+              </div>
+            )}
+            {props.warning ? (
+              <button class="primary" onClick={checkDraft} disabled={busy || fitting}>
+                核对已填尺寸
+              </button>
+            ) : (
+              <button class="primary" onClick={download} disabled={busy || fitting}>
+                {!props.confirmed && <Download size={20} />}
+                {busy ? '正在生成模型…' : props.confirmed ? '继续上传设计' : '确认并下载标准 GLB'}
+              </button>
+            )}
+          </footer>
+        )}
       </div>
       {focus && <Editor {...props} focus={focus} order={order.includes(focus) ? order : common} />}
       {reset && (

@@ -34,7 +34,7 @@ import './components/simulation.css'
 import './components/flow.css'
 import './components/compact.css'
 
-const mobileLayout = matchMedia('(max-width:800px)')
+const mobileLayout = matchMedia('(max-width: 800px), (max-height: 550px)')
 const entry = new URLSearchParams(location.search).get('view')
 
 function Details({ close }: { close: () => void }) {
@@ -57,7 +57,7 @@ function Details({ close }: { close: () => void }) {
         <p>填入测过的尺寸即可。带「≈」的数值由模型估算。点一项看量法，拖动人台可旋转，双击复位。</p>
         <p>
           确认时会下载标准
-          GLB，并在本机准备版型。再次打开可以继续上传。要删除保存的记录，从尺寸页右上角选择「清空尺寸和版型」。
+          GLB，并在本机准备版型。再次打开可以继续上传。要删除保存的记录，在尺寸页的「更多」里选择「清空尺寸和版型」。
         </p>
         <h2>给模型上色</h2>
         <p>
@@ -105,7 +105,7 @@ function App({
   )
   const [example, setExample] = useState<MeshData>()
   const [focus, setFocus] = useState<Key>(),
-    [pinned, setPinned] = useState<Key | null>()
+    [selected, setPinned] = useState<Key>()
   const [mobile, setMobile] = useState(mobileLayout.matches)
   const [reset, setReset] = useState(false)
   useEffect(() => {
@@ -113,7 +113,6 @@ function App({
     mobileLayout.addEventListener('change', resize)
     return () => mobileLayout.removeEventListener('change', resize)
   }, [])
-  const selected = pinned === undefined && mobile ? 'chest' : (pinned ?? undefined)
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [notice, setNotice] = useState('')
@@ -365,7 +364,7 @@ function App({
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   })
-  const grip = <SheetGrip value={sheet} change={setSheet} canPeek={false} />
+  const grip = <SheetGrip value={sheet} change={setSheet} canPeek={measuring && !warning} />
   const cuts = useCutGuide(guide, wearer, toast)
   const sheetArt = !lab && !guide && page === 'pattern' ? transfer.sheet : undefined
   const drape = review ? proofArt?.field : undefined
@@ -379,6 +378,7 @@ function App({
           ' ' +
           (expanded ? 'expanded ' : '') +
           (sheet === 'full' || focus ? 'pulled ' : '') +
+          (measuring && sheet === 'peek' && !focus ? 'peek ' : '') +
           (measuring ? 'measuring ' : '') +
           (focus ? 'editing ' : '') +
           (guide ? 'show-guide' : lab ? 'show-guide sim-open' : '')
@@ -391,6 +391,8 @@ function App({
           lab={lab}
           guide={guide}
           busy={busy || fitting}
+          confirmed={confirmed}
+          download={measuring && !warning ? downloadStandard : undefined}
           back={previousPage}
           toggleLab={() => tools('simulation')}
           toggleGuide={() => tools('pattern')}
@@ -431,15 +433,14 @@ function App({
                   field={drape}
                   detailView={review ? proofArt?.zoom : undefined}
                   simulation={!!drape}
-                  portrait={measuring && mobile && !expanded && !focus}
-                  simple={!measuring && !guide}
+                  simple={!guide && (!measuring || mobile)}
                   onDisplay={review ? onDisplay : undefined}
                   guide={guide ? cuts.active : undefined}
                   onSurfacePick={(point) => cuts.select(point, true)}
                   unit={unit}
                   focus={measuring ? (focus ?? selected) : undefined}
                   editing={!!focus}
-                  select={(k) => setPinned(k ?? null)}
+                  select={setPinned}
                   inputs={measuring ? (live?.inputs ?? (warning ? undefined : inputs)) : undefined}
                   onPick={setFocus}
                   expanded={expanded}
@@ -454,7 +455,7 @@ function App({
                 />
               )}
               <aside key={measuring ? 'measure' : 'project'} class="panel">
-                {!measuring && grip}
+                {!focus && grip}
                 <div key={guide ? 'guide' : page} class="panel-inner">
                   {guide ? (
                     <PatternGuide cuts={cuts} mesh={wearer} toast={toast} close={() => tools()} />
@@ -463,6 +464,8 @@ function App({
                       mesh={viewMesh}
                       warning={warning}
                       mobile={mobile}
+                      sheet={sheet}
+                      setSheet={setSheet}
                       reset={reset}
                       setReset={setReset}
                       clear={clear}

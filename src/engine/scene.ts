@@ -5,6 +5,7 @@ import { surfaceAttributes } from './surface.ts'
 import { mannequinColor } from './atlas.ts'
 import type { Field } from '../simulation/field'
 import { device } from './gpu'
+import { bodyBounds, bodySpan, detailBounds } from './framing.ts'
 import {
   BufferAttribute,
   BufferGeometry,
@@ -37,7 +38,7 @@ import type { MeshData } from './mesh.ts'
 import { nextCorner, uncovered, type Cut } from '../cut/mapping.ts'
 import { type Artwork } from './art.ts'
 export const finishes = [
-  { name: '深海蓝', color: '#205ccd' },
+  { name: '深海蓝', color: '#3f69b4' },
   { name: '石墨黑', color: '#373b44' },
   { name: '珍珠白', color: '#eff0f5' },
   { name: '雾紫', color: '#a196ea' },
@@ -76,11 +77,16 @@ export class Studio {
   private h = 1
   private started = 0
   private span = 1
-  private detail?: { line: number[][]; span: number; isolate?: boolean }
+  private bounds = bodyBounds([], this.height)
+  private detail?: {
+    line: number[][]
+    span: number
+    isolate?: boolean
+    bounds?: ReturnType<typeof detailBounds>
+  }
   private request = 0
   onChange?: () => void
   onDisplay?: (view?: Artwork) => void
-  portrait = false
   state: CameraState = { yaw: initialYaw, pitch: 0.045, zoom: 1, spin: false }
   constructor(el: HTMLCanvasElement, fail: () => void) {
     // The viewer draws on demand. On WebKit the WebGL fallback can lose
@@ -198,6 +204,7 @@ export class Studio {
     shared?: number[],
   ) {
     this.height = height / 100
+    this.bounds = bodyBounds(data.positions, this.height)
     const sameChart =
       !!field?.print && !cut && this.grid.getAttribute('uv')?.array === field.print.uv
     if (!sameChart) {
@@ -387,22 +394,19 @@ export class Studio {
     span = 12,
   ) {
     if (focus?.length) {
-      this.detail = {
-        line: Array.from({ length: focus.length / 3 }, (_, i) => [
-          focus[3 * i] * 100,
-          focus[3 * i + 1] * 100,
-          focus[3 * i + 2] * 100,
-        ]),
-        span,
-        isolate,
-      }
+      const line = Array.from({ length: focus.length / 3 }, (_, i) => [
+        focus[3 * i] * 100,
+        focus[3 * i + 1] * 100,
+        focus[3 * i + 2] * 100,
+      ])
+      this.detail = { line, bounds: detailBounds(line), span, isolate }
     } else if (!edges) this.detail = undefined
     else {
       const line = edges.map((corner) => {
         const start = 3 * mesh.index[corner]
         return Array.from(mesh.positions.subarray(start, start + 3), (m) => m * 100)
       })
-      this.detail = { line, span: 32 }
+      this.detail = line.length ? { line, bounds: detailBounds(line), span: 32 } : undefined
     }
     this.refresh()
   }
@@ -416,56 +420,50 @@ export class Studio {
   private render() {
     if (!this.active || this.disposed) return
     const { yaw, pitch, zoom } = this.state
-    const margin = this.h < 435 ? 1.08 : 1.095
     const height = this.height
-    const width = this.height * 0.91
-    this.span = Math.max(height * margin, (width * this.h) / this.w) / zoom
+    this.span = bodySpan(this.bounds, this.w, this.h, zoom)
     this.pivot.rotation.set(pitch, yaw, 0, 'XYZ')
     this.camera.near = 0.1
     this.camera.far = 20
     let cx = 0,
       cy = 0
-    // In the narrow measurement column, fit the actual rotated silhouette
-    // rather than reserving the spread arm span at every angle. The model,
-    // projected measuring tape and hit testing share this same camera.
-    if (this.portrait && !this.detail) {
-      const pos = this.grid.getAttribute('position')?.array
-      if (pos?.length) {
-        const c = Math.cos(yaw),
-          s = Math.sin(yaw)
-        let left = Infinity,
-          right = -Infinity
-        for (let i = 0; i < pos.length; i += 3) {
-          const px = pos[i] * c + pos[i + 2] * s
-          left = Math.min(left, px)
-          right = Math.max(right, px)
-        }
-        cx = (left + right) / 2
-        this.span =
-          Math.max(height * 1.1, ((right - left + height * 0.048) * this.h) / this.w) / zoom
-      }
-    }
     if (this.detail) {
-      const points = this.detail.line.map(([x, y, z]) =>
-        new Vector3(x / 100, y / 100 - height / 2, z / 100).applyEuler(this.pivot.rotation),
-      )
-      // A close-up of the soles should not also show the torso behind
-      // them. Derive the two clip planes from the framed material points.
-      if (this.detail.isolate) {
-        const depths = points.map((p) => this.camera.position.z - p.z)
-        this.camera.near = Math.max(0.1, Math.min(...depths) - 0.055)
-        this.camera.far = Math.max(...depths) + 0.055
+      const { line, span, bounds, isolate } = this.detail
+      const rotate = ([x, y, z]: number[]) =>
+        new Vector3(x / 100, y / 100 - height / 2, z / 100).applyEuler(this.pivot.rotation)
+      if (bounds) {
+        const center = rotate(bounds.center)
+        cx = center.x
+        cy = center.y
+        this.span =
+          Math.max(span, bounds.diameter * 1.22 * Math.max(1, this.h / this.w)) / (100 * zoom)
+        // Keep the torso out of a sole close-up without changing its scale.
+        if (isolate) {
+          let near = Infinity,
+            far = -Infinity
+          for (const point of line) {
+            const depth = this.camera.position.z - rotate(point).z
+            near = Math.min(near, depth)
+            far = Math.max(far, depth)
+          }
+          this.camera.near = Math.max(0.1, near - 0.055)
+          this.camera.far = far + 0.055
+        }
+      } else {
+        // Only the fixed, non-interactive measurement illustration can use
+        // the projected width. This keeps long dimensions legible.
+        const points = line.map(rotate)
+        const xs = points.map((p) => p.x),
+          ys = points.map((p) => p.y)
+        cx = (Math.min(...xs) + Math.max(...xs)) / 2
+        cy = (Math.min(...ys) + Math.max(...ys)) / 2
+        this.span =
+          Math.max(
+            span / 100,
+            (Math.max(...ys) - Math.min(...ys)) * 1.32,
+            ((Math.max(...xs) - Math.min(...xs)) * 1.55 * this.h) / this.w,
+          ) / zoom
       }
-      const xs = points.map((p) => p.x),
-        ys = points.map((p) => p.y)
-      cx = (Math.min(...xs) + Math.max(...xs)) / 2
-      cy = (Math.min(...ys) + Math.max(...ys)) / 2
-      this.span =
-        Math.max(
-          this.detail.span / 100,
-          (Math.max(...ys) - Math.min(...ys)) * 1.32,
-          ((Math.max(...xs) - Math.min(...xs)) * 1.55 * this.h) / this.w,
-        ) / zoom
     }
     if (this.pin.visible) this.pin.scale.setScalar(Math.min(0.027, (this.span * 6) / this.h))
     const a = (this.span * this.w) / this.h / 2

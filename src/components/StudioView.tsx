@@ -8,7 +8,7 @@ import {
   Expand,
   Minimize2,
   Rotate3D,
-  Tags,
+  Ruler,
   RotateCcw,
   Pause,
   PersonStanding,
@@ -106,7 +106,6 @@ interface Props {
   unit: Unit
   focus?: Key
   editing?: boolean
-  portrait?: boolean
   simple?: boolean
   onDisplay?: (view?: Artwork) => void
   select?: (k?: Key) => void
@@ -145,7 +144,6 @@ export default function StudioView({
   unit,
   focus,
   editing,
-  portrait = false,
   simple = false,
   onDisplay,
   select,
@@ -172,41 +170,34 @@ export default function StudioView({
     [menu, setMenu] = useState(false),
     [failed, setFailed] = useState(false)
   const gesture = useRef(new Map<number, [number, number]>())
-  const details = useRef({ m, mesh, focus, portrait })
-  details.current = { m, mesh, focus, portrait }
+  const details = useRef({ m, mesh, focus, compact: simple && !expanded })
+  details.current = { m, mesh, focus, compact: simple && !expanded }
   const marked = focus ? [focus] : tags
   function align() {
     const s = stage.current,
       host = main.current
     if (!s || !host) return
-    const { mesh, m, focus, portrait } = details.current
+    const { mesh, m, focus, compact } = details.current
     const w = host.clientWidth,
       h = host.clientHeight
-    const facing = Math.cos(s.state.yaw)
     const hide =
-      h < 120 ||
-      (!focus && (gesture.current.size > 0 || s.state.spin || s.state.zoom > 1.2 || facing < 0.54))
+      h < 160 ||
+      w < 200 ||
+      (!focus && (s.state.spin || s.state.zoom > 1.2 || Math.abs(s.state.pitch) > 0.5))
     host.classList.toggle('turning', hide)
     host.classList.add('ready')
     const h1 = s.project([0, 0, 0])[1],
       h2 = s.project([0, m.height, 0])[1]
     host.style.setProperty('--feet', h1 + 'px')
     host.style.setProperty('--floor-width', (h1 - h2) * 0.62 + 'px')
-    if (hide) return
-    if (portrait && focus) {
-      const tape = host.querySelector<SVGGElement>('[data-guide="' + focus + '"] .tape')
-      if (tape)
-        drawTape(
-          tape,
-          projectTape(
-            focus,
-            mesh.guides[focus].map((p) => s.project(p)),
-            w,
-            h,
-          ),
-        )
-      return
-    }
+    if (hide || !host.querySelector('.markers')) return
+    // Keep labels in the clear space above and below the hands. They stay
+    // on the same side of the screen as the tape follows a full turn.
+    const body = h1 - h2
+    const top = compact ? 29 : 72
+    const bottom = h - (compact ? 79 : 27)
+    const low = Math.min(bottom, h2 + body * 0.666)
+    const high = Math.max(top, h2 + body * 0.16)
     host.querySelectorAll<HTMLElement>('[data-marker]').forEach((el) => {
       const k = el.dataset.marker as Key
       const line = mesh.guides[k]
@@ -221,33 +212,14 @@ export default function StudioView({
       drawTape(group.querySelector<SVGGElement>('.tape')!, shape)
       const side = focus ? (shape.right[0] < w / 2 - 15 ? -1 : 1) : Number(el.dataset.side)
       const [x, y] = side === 1 ? shape.right : shape.left
-      const endX = w * 0.5 + side * Math.min(w * 0.46, Math.max(h * 0.443, focus ? 180 : 155))
+      const gutter = Math.max(10, Math.min(24, w * 0.05))
+      const endX =
+        w * 0.5 + side * Math.min(w / 2 - gutter, Math.max(body * 0.54, focus ? 185 : 162))
       let end = startX(el, side, endX)
       let tx = side === 1 ? end - 6 : end + el.offsetWidth + 6
-      // On short phone screens give each side two separate label slots,
-      // keeping the first row clear of the view and full-screen controls.
-      const lowerSlot = k === 'hip' || k === 'waist'
-      let endY = Math.max(
-        h < 480 ? (lowerSlot ? Math.min(h - 18, 115) : 65) : 26,
-        Math.min(
-          h - 26,
-          y +
-            (k === 'head'
-              ? -0.026
-              : k === 'chest'
-                ? -0.03
-                : k === 'hip'
-                  ? 0.104
-                  : k === 'waist'
-                    ? h < 480 || w / h < 1.27
-                      ? 0.209
-                      : 0.012
-                    : 0.008) *
-              h,
-        ),
-      )
+      let endY = k === 'hip' || k === 'waist' ? low : high
       let bend =
-        x + side * Math.min(Math.abs(tx - x) * 0.65, Math.max(20, Math.abs(y - endY) * 0.65))
+        x + side * Math.min(Math.abs(tx - x) * 0.6, Math.max(12, Math.abs(y - endY) * 0.72))
       if (focus) {
         // A hand or shoulder can reach into the label column on a phone.
         // Route the leader above or below the limb in that case.
@@ -276,9 +248,16 @@ export default function StudioView({
           bend = tight ? x : x + side * 18
           if (tight) tx = Math.max(end + 10, Math.min(end + el.offsetWidth - 10, x))
         }
-        endY = Math.max(75, Math.min(h - el.offsetHeight / 2 - 6, endY))
+        if (compact) {
+          // Leave the bottom corners free for the ruler and expand buttons.
+          if (!vertical && y < low) endY = y < h2 + body * 0.32 ? high : low
+          endY = Math.min(bottom, Math.max(top, endY))
+        } else endY = Math.max(75, Math.min(h - el.offsetHeight / 2 - 6, endY))
       }
       el.style.transform = 'translate(' + end + 'px,' + (endY - el.offsetHeight / 2) + 'px)'
+      const dot = group.querySelector('.origin')!
+      dot.setAttribute('cx', String(x))
+      dot.setAttribute('cy', String(y))
       group
         .querySelector('.leader')!
         .setAttribute('d', 'M' + x + ' ' + y + ' L' + bend + ' ' + endY + ' L' + tx + ' ' + endY)
@@ -299,8 +278,6 @@ export default function StudioView({
       return
     }
     stage.current = s
-    s.portrait = portrait
-    if (portrait) s.state.yaw = -1.15
     if (!art && !simulation) s.state.pitch = overviewPitch
     s.onChange = align
     const host = main.current!
@@ -363,22 +340,13 @@ export default function StudioView({
   }, [showBody, art])
   useEffect(() => {
     stage.current?.refresh()
-  }, [labels, focus, unit, art, editing, expanded])
+  }, [labels, focus, unit, art, editing, expanded, simple])
   const priorMeasurement = useRef(false)
-  const wasPortrait = useRef(portrait)
   useEffect(() => {
     if (focus) setLabels(true)
-    const s = stage.current
-    if (s) s.portrait = portrait
-    if (
-      focus ||
-      wasPortrait.current !== portrait ||
-      (priorMeasurement.current && !art && !simulation)
-    )
-      choose(0)
-    wasPortrait.current = portrait
+    if (focus || (priorMeasurement.current && !art && !simulation)) choose(0)
     priorMeasurement.current = !!focus
-  }, [focus, portrait])
+  }, [focus])
   const priorGuide = useRef(false)
   useEffect(() => {
     stage.current?.setPin(trialPin ?? (point && onBody(mesh, point)))
@@ -400,16 +368,13 @@ export default function StudioView({
     setView(i)
     if (focus) {
       const { yaw, pitch } = measureView(focus, mesh)
-      stage.current?.animate(
-        i === 0 ? (portrait ? (focus === 'foot' ? -Math.PI / 2 : -1.15) : yaw) : views[i][1],
-        1,
-        portrait ? 0.085 : pitch,
-      )
+      stage.current?.animate(i === 0 ? yaw : views[i][1], 1, pitch)
     } else {
       stage.current?.animate(views[i][1], 1, !art && !simulation && i === 0 ? overviewPitch : 0.045)
     }
   }
   const [sample, setSample] = useState('')
+  const horizontal = useRef<boolean | undefined>(undefined)
   const touch = useRef<[number, number] | null>(null)
   function end(e: PointerEvent) {
     if (
@@ -433,6 +398,7 @@ export default function StudioView({
     stage.current?.refresh()
   }
   function begin(e: PointerEvent) {
+    horizontal.current = undefined
     touch.current = gesture.current.size === 0 ? [e.clientX, e.clientY] : null
     setSample('')
     canvas.current!.setPointerCapture(e.pointerId)
@@ -450,11 +416,20 @@ export default function StudioView({
     const next: [number, number] = [e.clientX, e.clientY]
     if (g.size === 1) {
       s.state.yaw += (next[0] - p[0]) * 0.011
-      const maxPitch = closeUp ? Math.PI / 2 : 0.75
-      s.state.pitch = Math.max(
-        -maxPitch,
-        Math.min(maxPitch, s.state.pitch + (next[1] - p[1]) * 0.006),
-      )
+      // Keep near-horizontal swipes level. A slow vertical/diagonal drag
+      // still tilts the view, including immediately after a pinch.
+      if (horizontal.current === undefined && touch.current) {
+        const dx = Math.abs(next[0] - touch.current[0])
+        const dy = Math.abs(next[1] - touch.current[1])
+        if (Math.max(dx, dy) > 5) horizontal.current = dx > dy * 2
+      }
+      if (horizontal.current === false || !touch.current) {
+        const maxPitch = closeUp ? Math.PI / 2 : 0.75
+        s.state.pitch = Math.max(
+          -maxPitch,
+          Math.min(maxPitch, s.state.pitch + (next[1] - p[1]) * 0.006),
+        )
+      }
     } else {
       const other = Array.from(g.entries()).find(([id]) => id !== e.pointerId)![1]
       const d = (v: number[]) => Math.max(1, Math.hypot(v[0] - other[0], v[1] - other[1]))
@@ -466,7 +441,7 @@ export default function StudioView({
   return (
     <section class="studio" aria-label="模型预览">
       <div class="tools">
-        {((!portrait && !simple) || expanded) && (
+        {(!simple || expanded) && (
           <button class="glass view" aria-expanded={menu} onClick={() => setMenu(!menu)}>
             <Box size={18} />
             {views[view][0]}
@@ -481,7 +456,7 @@ export default function StudioView({
         >
           {expanded ? <Minimize2 /> : <Expand />}
         </button>
-        {menu && !portrait && (
+        {menu && (!simple || expanded) && (
           <>
             <div class="dismiss" onClick={() => setMenu(false)} />
             <div class="menu glass">
@@ -533,117 +508,102 @@ export default function StudioView({
                 <g key={k} data-guide={k}>
                   <path class="leader" />
                   <MeasurementTape />
+                  <circle class="origin" r="2.6" />
                 </g>
               ))}
             </svg>
-            {!portrait &&
-              marked.map((k, i) => (
-                <div
-                  class={'marker ' + (focus ? 'selected' : '')}
-                  key={k}
-                  data-side={i % 2 ? -1 : 1}
-                  data-marker={k}
+            {marked.map((k, i) => (
+              <div
+                class={'marker ' + (focus ? 'selected' : '')}
+                key={k}
+                data-side={i % 2 ? -1 : 1}
+                data-marker={k}
+              >
+                <button
+                  class="marker-value"
+                  onClick={() => {
+                    if (expanded) {
+                      if (editing) expand()
+                      else select?.(focus ? undefined : k)
+                    } else onPick(k)
+                  }}
                 >
-                  <button
-                    class="marker-value"
-                    onClick={() => {
-                      if (expanded) {
-                        if (editing) expand()
-                        else select?.(focus ? undefined : k)
-                      } else onPick(k)
-                    }}
-                  >
-                    <span>{fields[k][0]}</span>
-                    <strong>
-                      {inputs && inputs[k] === undefined && '≈ '}
-                      {amount(inputs?.[k] ?? m[k], unit)} <small>{unit}</small>
-                    </strong>
+                  <span>{fields[k][0]}</span>
+                  <strong>
+                    {inputs && inputs[k] === undefined && '≈ '}
+                    {amount(inputs?.[k] ?? m[k], unit)} <small>{unit}</small>
+                  </strong>
+                </button>
+                {focus && !editing && (
+                  <button class="unpin" aria-label="显示常用标注" onClick={() => select?.()}>
+                    <X size={14} />
                   </button>
-                  {focus && !editing && (
-                    <button class="unpin" aria-label="显示常用标注" onClick={() => select?.()}>
-                      <X size={14} />
-                    </button>
-                  )}
-                </div>
-              ))}
+                )}
+              </div>
+            ))}
           </div>
         )}
       </div>
-      {portrait && focus && inputs && (
-        <button
-          class="measurement-focus"
-          onClick={() => onPick(focus)}
-          aria-label={'填写' + fields[focus][0]}
-        >
-          <span>{fields[focus][0]}</span>
-          <strong>
-            {inputs[focus] === undefined ? '≈ ' : ''}
-            {amount(inputs[focus] ?? m[focus], unit)}
-            <small> {unit}</small>
-          </strong>
-        </button>
-      )}
-      {!portrait && (
-        <div class="bottom-tools">
-          {legend}
-          {!simulation && !art && !guide && (!simple || expanded) && (
-            <div class="glass palette">
-              {finishes.map((f, i) => (
-                <button
-                  key={i}
-                  aria-label={f.name}
-                  title={f.name}
-                  aria-pressed={color === i}
-                  onClick={() => setColor(i)}
-                >
-                  <i style={{ backgroundColor: f.color }} />
-                </button>
-              ))}
-            </div>
-          )}
-          <div class="glass modes">
-            {art?.coverage && (
+      <div class="bottom-tools">
+        {legend}
+        {!simulation && !art && !guide && (!simple || expanded) && (
+          <div class="glass palette">
+            {finishes.map((f, i) => (
               <button
-                aria-label="显示人台"
-                title="显示人台"
-                aria-pressed={showBody}
-                onClick={() => setShowBody(!showBody)}
+                key={i}
+                aria-label={f.name}
+                title={f.name}
+                aria-pressed={color === i}
+                onClick={() => setColor(i)}
               >
-                <PersonStanding />
+                <i style={{ backgroundColor: f.color }} />
               </button>
-            )}
-            {inputs && !simulation && !art && !guide && (
-              <button
-                aria-label="尺寸标注"
-                title="尺寸标注"
-                aria-pressed={labels}
-                onClick={() => setLabels(!labels)}
-              >
-                <Tags />
-              </button>
-            )}
-            <button
-              aria-label={spin ? '暂停旋转' : '自动旋转'}
-              title={spin ? '暂停旋转' : '自动旋转'}
-              aria-pressed={spin}
-              onClick={() => {
-                const s = stage.current
-                if (!s) return
-                s.stop()
-                s.state.spin = !spin
-                s.refresh()
-                setSpin(!spin)
-                setView(0)
-              }}
-            >
-              {spin ? <Pause /> : <Rotate3D />}
-            </button>
-            <button title="复位视角" aria-label="复位视角" onClick={() => choose(0)}>
-              <RotateCcw />
-            </button>
+            ))}
           </div>
+        )}
+        <div class="glass modes">
+          {art?.coverage && (
+            <button
+              aria-label="显示人台"
+              title="显示人台"
+              aria-pressed={showBody}
+              onClick={() => setShowBody(!showBody)}
+            >
+              <PersonStanding />
+            </button>
+          )}
+          {inputs && !simulation && !art && !guide && (
+            <button
+              aria-label="尺寸标注"
+              title="尺寸标注"
+              aria-pressed={labels}
+              onClick={() => setLabels(!labels)}
+            >
+              <Ruler />
+            </button>
+          )}
+          <button
+            class="spin"
+            aria-label={spin ? '暂停旋转' : '自动旋转'}
+            title={spin ? '暂停旋转' : '自动旋转'}
+            aria-pressed={spin}
+            onClick={() => {
+              const s = stage.current
+              if (!s) return
+              s.stop()
+              s.state.spin = !spin
+              s.refresh()
+              setSpin(!spin)
+              setView(0)
+            }}
+          >
+            {spin ? <Pause /> : <Rotate3D />}
+          </button>
+          <button title="复位视角" aria-label="复位视角" onClick={() => choose(0)}>
+            <RotateCcw />
+          </button>
         </div>
-      )}
+      </div>
     </section>
   )
 }

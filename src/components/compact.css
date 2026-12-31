@@ -26,21 +26,6 @@
     border: none;
     z-index: 8;
   }
-  .app:not(.show-guide) .flow-header .brand {
-    grid-column: 2;
-    font-size: 17px;
-    gap: 7px;
-  }
-  .app:not(.show-guide) .flow-header .brand img {
-    width: 24px;
-    height: 24px;
-    border-radius: 7px;
-  }
-  .app:not(.show-guide) .flow-header .more {
-    width: 36px;
-    height: 36px;
-    background: white;
-  }
   .app:not(.show-guide, .expanded, .editing) .studio {
     position: relative;
     inset: auto;
@@ -85,55 +70,27 @@
   .app:not(.show-guide) .panel .primary {
     height: 44px;
     font-size: 16px;
-    border-radius: 14px;
+    border-radius: 22px;
   }
-  .app:not(.show-guide, .expanded) .studio > .tools {
+  .app:not(.show-guide, .expanded) .studio.flat > .tools {
     inset: 0 0 auto;
   }
   .app:not(.show-guide, .expanded) .studio.flat .layout-view {
     margin: 42px auto 0;
   }
+  .app.measuring.pulled:not(.expanded, .editing) .studio {
+    visibility: visible;
+    pointer-events: auto;
+  }
   .app.measuring:not(.expanded, .editing) .viewport {
-    inset: 0 0 48px;
+    inset: 0;
   }
-  .app.measuring:not(.editing) .measure-list .actions {
-    padding-top: 0;
-    height: auto;
-  }
-  .app.measuring .panel-title {
-    height: 43px;
-    padding: 0 var(--pad);
-  }
-  .app.measuring .panel-title h1 {
-    font-size: 20px;
-    letter-spacing: -0.3px;
-  }
-  .app.measuring .measure-tabs {
-    margin: 0 var(--pad) 6px;
-  }
-  .app.measuring .measure-tabs button {
-    height: 28px;
-    font-size: 14px;
-  }
-  .app.measuring .measure-notes,
-  .app.measuring .estimate-key {
-    height: 27px;
-    line-height: 27px;
+  .app.measuring .measure-filters {
+    margin: 4px var(--pad);
   }
   .app.measuring .measure-search {
     margin: 0 var(--pad) 4px;
     height: 36px;
-  }
-  .app.measuring .measure-scroll {
-    margin: 0;
-    box-shadow: none;
-    border-radius: 0;
-    padding: 0 var(--pad);
-    flex: 1;
-  }
-  .app.measuring .measure-scroll section {
-    padding-inline: 0;
-    border-radius: 0;
   }
   .app.measuring .measure-row {
     height: 44px;
@@ -142,29 +99,6 @@
   .app.measuring .measure-scroll section h2 {
     font-size: 12px;
     padding: 3px 0;
-  }
-  .app.measuring .measure-scroll.frequent {
-    padding: 0 var(--pad);
-  }
-  .app.measuring .measure-scroll .all-sizes {
-    padding: 0;
-  }
-  .app.measuring .measurement-focus {
-    bottom: 0;
-    height: 44px;
-    gap: 6px;
-    flex-direction: row;
-  }
-  .app.measuring .measurement-focus strong {
-    font-size: 17px;
-  }
-  .app.measuring .measure-row[aria-current] {
-    border-radius: 10px;
-    padding-inline: 7px;
-    box-shadow: none;
-  }
-  .app.measuring .frequent section {
-    overflow: visible;
   }
   .app.measuring.editing:not(.expanded) .flow-header,
   .app.measuring.editing:not(.expanded) .studio {
@@ -208,15 +142,19 @@
     padding: 0;
   }
   .app.editing .entry {
-    padding: 5px;
-    border-radius: 18px;
+    padding: 0 5px;
   }
   .app.editing .entry input {
-    width: 90px;
+    height: 44px;
     font-size: 25px;
   }
-  .app.editing .estimate-note {
-    line-height: 28px;
+  .app.editing .estimate-note,
+  .app.editing .automatic {
+    line-height: 33px;
+  }
+  .app.editing .measure-ruler {
+    margin-top: 2px;
+    height: 51px;
   }
   /* Landscape keyboards can leave less than 150 px above the keys.
      Keep the input, Done, and the search results in the visual viewport. */
@@ -227,7 +165,7 @@
     padding-block: 0;
   }
   .app.measuring[data-keyboard]
-    :is(.flow-header, .measure-list .actions, .panel-title, .measure-tabs),
+    :is(.flow-header, .measure-list .actions, .panel-title, .measure-filters),
   .app.editing[data-keyboard]
     .measure-editor
     :is(footer, .measure-tip, .estimate-note, .automatic) {
@@ -251,12 +189,6 @@
 }
 
 @media (max-width: 549px), (max-width: 800px) and (min-height: 551px) {
-  .app.measuring[data-keyboard]:not(.editing):has(.measure-search) {
-    --head-size: 54px;
-    --body-action: 0px;
-    --bottom: 0px;
-  }
-  .app.measuring[data-keyboard]:not(.editing):has(.measure-search) :is(.panel-title, .measure-tabs),
   .app.measuring.editing[data-keyboard] .automatic {
     display: none;
   }

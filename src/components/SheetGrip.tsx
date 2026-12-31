@@ -1,4 +1,4 @@
-import { useRef } from 'preact/hooks'
+import { useEffect, useRef } from 'preact/hooks'
 import { settleSheet, type Detent } from './sheet'
 
 interface Props {
@@ -7,41 +7,119 @@ interface Props {
   canPeek: boolean
 }
 
+function dragSheet(panel: HTMLElement, start: number, time: number) {
+  const initial = panel.getBoundingClientRect().height
+  let last = start,
+    velocity = 0,
+    moved = false
+  return {
+    move(y: number, now: number) {
+      const travel = start - y
+      if (!moved && Math.abs(travel) < 6) return
+      if (now > time) velocity = (last - y) / (now - time)
+      last = y
+      time = now
+      moved = true
+      panel.setAttribute('data-dragging', '')
+      panel.style.height = initial + travel + 'px'
+    },
+    finish() {
+      panel.removeAttribute('data-dragging')
+      panel.style.removeProperty('height')
+    },
+    destination(now: number, current: Detent, peek: boolean) {
+      if (!moved) return
+      return settleSheet(
+        current,
+        start - last,
+        now - time < 90 ? velocity : 0,
+        panel.parentElement!.clientHeight,
+        peek,
+      )
+    },
+  }
+}
+
 export default function SheetGrip({ value, change, canPeek }: Props) {
-  const drag = useRef<
-    | {
-        panel: HTMLElement
-        pointer: number
-        start: number
-        initial: number
-        y: number
-        time: number
-        velocity: number
-        moved: boolean
-      }
-    | undefined
-  >(undefined)
+  const grip = useRef<HTMLButtonElement>(null)
+  const drag = useRef<{ pointer: number; sheet: ReturnType<typeof dragSheet> } | undefined>(
+    undefined,
+  )
   const skipClick = useRef(false)
+
   function stop(e: PointerEvent) {
     const d = drag.current
     if (!d || d.pointer !== e.pointerId) return
     drag.current = undefined
-    d.panel.removeAttribute('data-dragging')
-    d.panel.style.removeProperty('height')
-    if (e.type !== 'pointerup' || !d.moved) return
-    skipClick.current = true
-    change(
-      settleSheet(
-        value,
-        d.start - e.clientY,
-        e.timeStamp - d.time < 90 ? d.velocity : 0,
-        d.panel.parentElement!.clientHeight,
-        canPeek,
-      ),
-    )
+    d.sheet.finish()
+    if (e.type !== 'pointerup') return
+    const next = d.sheet.destination(e.timeStamp, value, canPeek)
+    if (next) {
+      skipClick.current = true
+      change(next)
+    }
   }
+
+  // On phones a swipe can start on the measurements, not just the grabber.
+  // Keep the browser's native scrolling and momentum when the sheet is fully
+  // open or the list has scrolled. Never take over search, picking units,
+  // multi-touch, or an ordinary tap on a row.
+  useEffect(() => {
+    if (!canPeek) return
+    const handle = grip.current!
+    const panel = handle.closest<HTMLElement>('.panel')!
+    let candidate: { y: number; x: number; time: number } | undefined
+    let active: ReturnType<typeof dragSheet> | undefined
+    function cancel() {
+      active?.finish()
+      active = candidate = undefined
+    }
+    function start(e: TouchEvent) {
+      cancel()
+      if (e.touches.length !== 1 || !handle.offsetHeight || panel.closest('[data-keyboard]')) return
+      const target = e.target as Element
+      if (!target.closest('.measure-scroll, .measure-tabs')) return
+      const list = target.closest('.measure-scroll')
+      if (list && list.scrollTop > 1 && value === 'full') return
+      candidate = { y: e.touches[0].clientY, x: e.touches[0].clientX, time: e.timeStamp }
+    }
+    function move(e: TouchEvent) {
+      if (!candidate || !e.cancelable || e.touches.length !== 1) return cancel()
+      const { clientX: x, clientY: y } = e.touches[0]
+      if (!active) {
+        const travel = candidate.y - y
+        if (Math.abs(travel) < 6) return
+        if (Math.abs(travel) < Math.abs(candidate.x - x)) return cancel()
+        if (value === 'full' && travel > 0) return cancel()
+        const list = (e.target as Element).closest('.measure-scroll')
+        if (list && list.scrollTop > 1 && travel < 0) return cancel()
+        active = dragSheet(panel, candidate.y, candidate.time)
+      }
+      e.preventDefault()
+      active.move(y, e.timeStamp)
+    }
+    function end(e: TouchEvent) {
+      const next = active?.destination(e.timeStamp, value, canPeek)
+      cancel()
+      if (next) change(next)
+    }
+    panel.addEventListener('touchstart', start, { passive: true })
+    panel.addEventListener('touchmove', move, { passive: false })
+    panel.addEventListener('touchend', end)
+    panel.addEventListener('touchcancel', cancel)
+    return () => {
+      cancel()
+      panel.removeEventListener('touchstart', start)
+      panel.removeEventListener('touchmove', move)
+      panel.removeEventListener('touchend', end)
+      panel.removeEventListener('touchcancel', cancel)
+    }
+  }, [value, canPeek, change])
+  useEffect(() => () => drag.current?.sheet.finish(), [])
+
   return (
     <button
+      ref={grip}
       class="grip"
       aria-label={value === 'full' ? '收起面板' : value === 'peek' ? '展开身体尺寸' : '展开面板'}
       aria-expanded={value === 'full'}
@@ -49,32 +127,12 @@ export default function SheetGrip({ value, change, canPeek }: Props) {
         if (!e.isPrimary || e.button !== 0) return
         const panel = e.currentTarget.closest<HTMLElement>('.panel')!
         skipClick.current = false
-        drag.current = {
-          panel,
-          pointer: e.pointerId,
-          start: e.clientY,
-          initial: panel.getBoundingClientRect().height,
-          y: e.clientY,
-          time: e.timeStamp,
-          velocity: 0,
-          moved: false,
-        }
+        drag.current = { pointer: e.pointerId, sheet: dragSheet(panel, e.clientY, e.timeStamp) }
         e.currentTarget.setPointerCapture(e.pointerId)
       }}
       onPointerMove={(e) => {
         const d = drag.current
-        if (!d || d.pointer !== e.pointerId) return
-        const travel = d.start - e.clientY
-        if (!d.moved && Math.abs(travel) < 6) return
-        d.moved = true
-        const elapsed = e.timeStamp - d.time
-        if (elapsed > 0) {
-          d.velocity = (d.y - e.clientY) / elapsed
-          d.y = e.clientY
-          d.time = e.timeStamp
-        }
-        d.panel.setAttribute('data-dragging', '')
-        d.panel.style.height = d.initial + travel + 'px'
+        if (d?.pointer === e.pointerId) d.sheet.move(e.clientY, e.timeStamp)
       }}
       onPointerUp={stop}
       onPointerCancel={stop}

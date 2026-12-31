@@ -19,6 +19,8 @@ interface Props {
   lab: boolean
   guide: boolean
   busy: boolean
+  confirmed: boolean
+  download?: () => void
   back: () => void
   toggleLab: () => void
   toggleGuide: () => void
@@ -35,6 +37,8 @@ export default function AppHeader({
   lab,
   guide,
   busy,
+  confirmed,
+  download,
   back,
   toggleLab,
   toggleGuide,
@@ -82,17 +86,19 @@ export default function AppHeader({
       }}
     >
       {root ? (
-        <div class="brand">
-          <img width="32" height="32" src="/forge.svg" alt="" />
-          Zentai Forge
-        </div>
+        !mobile && (
+          <div class="brand">
+            <img width="32" height="32" src="/forge.svg" alt="" />
+            Zentai Forge
+          </div>
+        )
       ) : (
         <button class="flow-back" onClick={back} aria-label={'返回' + label}>
           <ChevronLeft size={26} strokeWidth={2.5} />
           <span>{label}</span>
         </button>
       )}
-      {!root && (
+      {(!root || mobile) && (
         <h1 class="flow-title" key={title}>
           {title}
         </h1>
@@ -100,6 +106,17 @@ export default function AppHeader({
       <button class="more" aria-expanded={open} aria-label="更多" onClick={() => menu(!open)}>
         <Ellipsis size={22} />
       </button>
+      {mobile && root && download && (
+        <button
+          class="next-model"
+          disabled={busy}
+          aria-busy={busy}
+          aria-label={confirmed ? '继续上传设计' : '确认并下载标准 GLB'}
+          onClick={download}
+        >
+          {confirmed ? '上传设计' : '下载模型'}
+        </button>
+      )}
       {open && (
         <>
           <div class="dismiss" onClick={() => menu(false)} />

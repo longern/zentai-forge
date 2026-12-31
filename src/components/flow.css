@@ -51,7 +51,7 @@
   overflow: hidden;
   animation: pop 0.22s var(--spring);
   transform-origin: 92% 0;
-  background: #fffffff5;
+  background: #fffffffc;
   box-shadow:
     0 6px 26px #202b431c,
     0 1px 6px #17213510;
@@ -265,6 +265,146 @@
 .fitting .readings[open] > summary {
   font-weight: 590;
 }
+/* Keep the model and controls in the same places when moving from
+   measurements to upload and review. The 2-D atlas keeps its own tools. */
+@media (max-width: 800px), (max-height: 550px) {
+  .app:not(.show-guide) {
+    background: radial-gradient(ellipse at 52% 31%, #fbfcff 0%, #edf1f8 50%, #e4e8f0 87%);
+  }
+  .app:not(.show-guide) .panel {
+    border: none;
+    border-radius: 30px 30px 0 0;
+    padding-top: 22px;
+    box-shadow:
+      0 -3px 24px #26406e0b,
+      0 -0.5px 0 #23365508;
+  }
+  .app:not(.show-guide) .grip {
+    left: 0;
+    width: 100%;
+    height: 24px;
+    z-index: 2;
+    cursor: grab;
+  }
+  .app:not(.show-guide) .grip i {
+    background: #c6c6c8;
+    width: 36px;
+  }
+  .app:not(.show-guide) .actions .primary {
+    border-radius: 26px;
+    height: 48px;
+    font-size: 17px;
+    background: #007aff;
+  }
+  .app:not(.show-guide, .expanded) .viewport {
+    inset: 0 0 7px;
+  }
+  .app:not(.show-guide, .expanded) .studio:not(.flat) > .tools {
+    inset: auto 16px 16px auto;
+  }
+  .app:not(.show-guide, .expanded) .studio:not(.flat) .tools .circle {
+    width: 44px;
+    height: 44px;
+  }
+  .app:not(.show-guide, .expanded) .studio:not(.flat) .circle svg {
+    width: 19px;
+  }
+  .app:not(.show-guide, .expanded) .studio:not(.flat) .bottom-tools {
+    left: 16px;
+    right: auto;
+    bottom: 16px;
+    height: 44px;
+    transform: none;
+    padding: 0;
+  }
+  .app:not(.show-guide, .expanded) .modes {
+    padding: 0;
+    height: 44px;
+    gap: 0;
+  }
+  .app:not(.show-guide, .expanded) .modes button {
+    width: 44px;
+    height: 44px;
+  }
+  .app:not(.show-guide, .expanded) .modes svg {
+    width: 19px;
+  }
+  .app:not(.show-guide) .floor {
+    border: 0;
+    background: radial-gradient(ellipse, #1a3c7233 0%, transparent 68%);
+    height: calc(var(--floor-width) * 0.117);
+  }
+  .app:not(.show-guide) .floor > div {
+    display: none;
+  }
+}
+/* Use one inline navigation bar on a phone, including landscape. */
+.mobile-header {
+  --button-size: 40px;
+  grid-template-rows: 1fr;
+  background: transparent;
+  border: none;
+}
+.mobile-header > :is(.more, .flow-back, .flow-title, .next-model) {
+  grid-row: 1;
+}
+.mobile-header .flow-title {
+  font-size: 17px;
+  font-weight: 620;
+  letter-spacing: -0.35px;
+}
+.mobile-header :is(.more, .flow-back) {
+  width: var(--button-size);
+  height: var(--button-size);
+  margin: 0;
+  position: relative;
+  border-radius: 50%;
+  background: #ffffffd9;
+  border: 0.5px solid #fff;
+  color: #14171c;
+  box-shadow:
+    0 2px 9px #2637500b,
+    0 1px 2px #26375006;
+}
+.mobile-header .flow-back span {
+  display: none;
+}
+.mobile-header .flow-back svg {
+  width: 23px;
+  margin-left: -2px;
+}
+.measuring .mobile-header .more {
+  grid-column: 1;
+  justify-self: start;
+}
+.measuring .mobile-header .app-menu {
+  left: var(--outer);
+  right: auto;
+  transform-origin: 8% 0;
+}
+.next-model {
+  position: relative;
+  grid-column: 3;
+  justify-self: end;
+  background: #007aff;
+  color: white;
+  font-weight: 600;
+  height: 38px;
+  font-size: 15px;
+  border-radius: 30px;
+  padding: 0 15px;
+  letter-spacing: -0.3px;
+  white-space: nowrap;
+  box-shadow:
+    inset 0 1px 1px #ffffff40,
+    0 2px 5px #0067ed12;
+}
+.next-model::after,
+.mobile-header .flow-back::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
 @media (max-width: 800px) {
   .app .flow-header {
     display: grid;
@@ -274,31 +414,6 @@
   .app.editing .flow-header,
   .app.expanded .flow-header {
     display: none;
-  }
-  .flow-header .brand {
-    grid-column: 2;
-    font-size: 18px;
-    gap: 7px;
-    letter-spacing: -0.5px;
-    white-space: nowrap;
-  }
-  .flow-header .brand img {
-    width: 25px;
-    height: 25px;
-    border-radius: 7px;
-  }
-  .flow-header .more {
-    background: #ffffffc9;
-    width: 36px;
-    height: 36px;
-    box-shadow: 0 2px 8px #1d294708;
-  }
-  .flow-title {
-    font-size: 17px;
-    font-weight: 630;
-  }
-  .flow-back {
-    font-size: 16px;
   }
   .app:not(.measuring, .show-guide) {
     --sheet: calc(268px + var(--bottom));
@@ -407,285 +522,14 @@
   .app:not(.expanded, .show-guide).flow-pattern:has(.print-caution) {
     --sheet: calc(318px + var(--bottom));
   }
-  /* Keep list and title in one accessible column. Only the list scrolls.
-    A separate 3D canvas sits alongside, outside the scrolling container. */
-  .app.measuring {
-    --row: clamp(46px, 6.6dvh, 61px);
-    --measure-left: 46%;
-    --head-size: 110px;
-    --body-action: 96px;
-    min-height: 0;
-  }
-  .app.measuring:not(.editing) {
-    background: linear-gradient(#f2f3f8, #eff1f7);
-  }
-  .measuring:not(.editing) .measure-list .actions {
-    margin-top: auto;
-  }
-  .measuring:not(.editing, .expanded) .panel {
-    padding: 0 0 var(--bottom);
-    background: none;
-    border-radius: 0;
-    --pad: 16px;
-    pointer-events: none;
-    overflow: visible;
-  }
-  .measuring:not(.editing) .panel-inner {
-    animation: none;
-  }
-  .measuring:not(.editing) .measure-list > * {
-    pointer-events: auto;
-  }
-  .measuring:not(.editing) .panel-title {
-    height: 58px;
-    padding: 0 19px;
-  }
-  .measuring:not(.editing) .panel-title h1 {
-    font-weight: 700;
-    font-size: 29px;
-    letter-spacing: -0.9px;
-  }
-  .measuring .unit-picker {
-    font-size: 16px;
-  }
-  .measuring .measure-tabs {
-    margin: 0 var(--pad) 15px;
-    background: #e3e5ed;
-    border-radius: 11px;
-  }
-  .measuring .measure-tabs button {
-    height: 31px;
-    font-size: 14px;
-  }
-  .measuring .measure-scroll {
-    width: auto;
-    margin: 0 12px 0 var(--measure-left);
-    padding: 0 12px;
-    background: white;
-    border-radius: 19px;
-    box-shadow: 0 1px 4px #24294005;
-    flex: 1 1 auto;
-  }
-  .measuring .measure-scroll:has(section) {
-    flex: 0 1 auto;
-  }
-  .measuring .measure-scroll.frequent {
-    background: none;
-    box-shadow: none;
-    position: relative;
-    isolation: isolate;
-    padding-inline: 0;
-  }
-  .measuring .frequent section {
-    padding-inline: 12px;
-    border-radius: 19px;
-    background: white;
-    overflow: hidden;
-  }
-  .measuring .frequent section .measure-row:last-child::after {
-    display: none;
-  }
-  .measuring .all-sizes {
-    padding: 0 12px;
-    flex: none;
-    min-height: 44px;
-    height: var(--row);
-    font-size: 14px;
-    color: #006bd8;
-  }
-  .measuring .measure-scroll section h2 {
-    font-size: 13px;
-    letter-spacing: 0;
-    font-weight: 520;
-    padding: 10px 0 5px;
-    top: -1px;
-    background: #fff;
-    z-index: 2;
-  }
-  .measuring .measure-row {
-    height: var(--row);
-    font-size: 15px;
-    gap: 4px;
-    position: relative;
-    padding-inline: 1px;
-    white-space: nowrap;
-  }
-  .measuring .measure-scroll .measure-row span {
-    white-space: nowrap;
-  }
-  .measuring .measure-row > svg:first-child,
-  .measuring .measure-row small {
-    display: none;
-  }
-  .measuring .measure-row > svg:last-child {
-    width: 14px;
-    height: 14px;
-    stroke-width: 2.45;
-  }
-  .measuring .measure-row span {
-    font-size: 16px;
-    letter-spacing: -0.24px;
-  }
-  .measuring .measure-row .estimated {
-    font-size: 15px;
-    color: #69717f;
-  }
-  .measuring .measure-row::after {
-    left: 0;
-    right: -12px;
-    height: 0.5px;
-    background: #dfe1e7;
-  }
-  .measuring .measure-row[aria-current] {
-    color: #006bd8;
-    box-shadow:
-      12px 0 #e6f1ff,
-      -12px 0 #e6f1ff;
-    background: #e6f1ff;
-    font-weight: 590;
-  }
-  .measuring .measure-row[aria-current] span {
-    color: #006bd8;
-  }
-  .measuring .measure-row[aria-current]::after,
-  .measuring .measure-row:has(+ [aria-current])::after {
-    visibility: hidden;
-  }
-  .measuring .measure-empty h2 {
-    font-size: 14px;
-  }
-  .measuring .measure-empty button {
-    font-size: 14px;
-  }
-  .measuring:not(.expanded, .editing) .studio {
-    position: absolute;
-    inset: var(--head-size) auto calc(var(--body-action) + var(--bottom)) 0;
-    width: var(--measure-left);
-    overflow: hidden;
-  }
-  .measuring:not(.expanded, .editing) .studio > .tools {
-    position: absolute;
-    top: 1px;
-    left: 10px;
-    right: auto;
-    z-index: 3;
-  }
-  .measuring:not(.expanded, .editing) .viewport {
-    inset: 34px 0 72px;
-  }
-  .measuring:not(.expanded, .editing) .floor {
-    max-width: 90%;
-    height: 13px;
-  }
-  .measuring:not(.expanded, .editing) .floor > div {
-    display: none;
-  }
-  .measurement-focus {
-    position: absolute;
-    inset: auto 0 3px;
-    flex-direction: column;
-    gap: 2px;
-    height: 61px;
-    font-size: 14px;
-    color: #59657a;
-    letter-spacing: 0;
-  }
-  .measurement-focus strong {
-    font-size: 20px;
-    color: #006bd8;
-    font-variant-numeric: tabular-nums;
-  }
-  .measurement-focus small {
-    font-size: 14px;
-    font-weight: 500;
-  }
-  .measuring .measure-list .actions {
-    height: var(--body-action);
-    border: 0;
-    background: none;
-    padding: 0 16px 12px;
-  }
-  .measuring .estimate-key {
-    text-align: center;
-    height: 36px;
-    line-height: 36px;
-    padding: 0;
-    font-size: 13px;
-    color: #6d7280;
-  }
-  .measuring .measure-search {
-    margin: 0 var(--pad) 11px;
-    background: #e4e7ef;
-    flex: none;
-  }
-  .measuring:has(.measure-search) {
-    --head-size: 162px;
-  }
-  .app.measuring[data-keyboard] {
-    height: var(--visible-height);
-  }
-  .measuring.editing:not([data-keyboard], .expanded) {
-    background: #cbd0dc;
-  }
-  .measuring.editing:not([data-keyboard], .expanded) .panel {
-    height: calc(100% - 18px - env(safe-area-inset-top));
-    border-radius: 24px 24px 0 0;
-    padding-top: 8px;
-    animation: present-measure 0.31s cubic-bezier(0.16, 0.73, 0.24, 1);
-  }
-  .measuring.app:not(.editing) .panel:has(.shade) {
-    pointer-events: auto;
-  }
-  .measuring:not(.editing) .shade {
-    pointer-events: auto;
-  }
-  .measuring .app-menu {
-    pointer-events: auto;
-  }
   .toast {
     white-space: normal;
   }
 }
-@keyframes present-measure {
-  from {
-    transform: translateY(25%);
-    opacity: 0.6;
-  }
-  to {
-    transform: translateY(0);
-    opacity: 1;
-  }
-}
 @media (max-width: 375px) {
-  .flow-back span {
+  .next-model {
     font-size: 14px;
-  }
-  .measuring:not(.editing) .panel-title h1 {
-    font-size: 26px;
-  }
-  .app.measuring {
-    --measure-left: 44%;
-  }
-  .measuring .measure-scroll {
-    margin-right: 9px;
-    padding: 0 10px;
-  }
-  .measuring .frequent section {
-    padding-inline: 10px;
-  }
-  .measuring .measure-row {
-    font-size: 14px;
-    gap: 2px;
-  }
-  .measuring .measure-row span,
-  .measuring .measure-row .estimated {
-    font-size: 14px;
-  }
-  .measuring .measure-row > svg:last-child {
-    width: 12px;
-  }
-  .measuring .measure-row::after {
-    right: -10px;
+    padding-inline: 12px;
   }
   .app:not(.measuring, .show-guide) .panel {
     --pad: 16px;
@@ -695,41 +539,6 @@
   }
   .fitting .fit-assets .fit-action span {
     display: none;
-  }
-  .measuring .measure-row[aria-current] {
-    box-shadow:
-      10px 0 #e6f1ff,
-      -10px 0 #e6f1ff;
-  }
-}
-@media (max-height: 690px) and (max-width: 800px) {
-  .app.measuring {
-    --row: 45px;
-    --head-size: 100px;
-    --body-action: 88px;
-  }
-  .measuring:not(.editing) .panel-title {
-    height: 48px;
-  }
-  .measuring:has(.measure-search) {
-    --head-size: 152px;
-  }
-  .measuring .estimate-key {
-    height: 31px;
-    line-height: 31px;
-  }
-  .measuring .measure-list .actions {
-    padding-bottom: 8px;
-  }
-  .measuring:not(.expanded, .editing) .viewport {
-    top: 30px;
-    bottom: 56px;
-  }
-  .measurement-focus {
-    height: 48px;
-  }
-  .measurement-focus strong {
-    font-size: 17px;
   }
 }
 @media (min-width: 801px) {

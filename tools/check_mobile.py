@@ -35,6 +35,42 @@ def visible_body(page):
     assert area > 0.04, f"Body missing from {page.viewport_size}, visible area {area:.2%}"
 
 
+def check_turntable(page):
+    # Check rendered pixels as well as the projected height. Merely removing
+    # rotation, or freezing the measuring tape, must fail this regression.
+    stage = page.locator(".viewport")
+    canvas = stage.locator("canvas[data-renderer]")
+    box = canvas.bounding_box()
+    assert box["width"] >= page.viewport_size["width"] * 0.95
+    assert box["y"] + box["height"] <= page.locator(".panel").bounding_box()["y"] + 1
+    x, y = box["x"] + box["width"] / 2 - 72, box["y"] + box["height"] * 0.5
+    heights, widths, projected = [], [], []
+    for i in range(5):
+        if i:
+            page.mouse.move(x, y)
+            page.mouse.down()
+            page.mouse.move(x + 143, y + 4, steps=4)
+            page.mouse.up()
+        page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        projected.append(
+            stage.evaluate("e => parseFloat(e.style.getPropertyValue('--floor-width'))")
+        )
+        image = Image.open(BytesIO(stage.screenshot())).convert("RGB")
+        hidden = stage.screenshot(style=".viewport canvas { opacity: 0 !important }")
+        diff = ImageChops.difference(image, Image.open(BytesIO(hidden)).convert("RGB"))
+        bounds = diff.convert("L").point(lambda n: 255 if n > 48 else 0).getbbox()
+        assert bounds, f"Missing body after {i} turns"
+        left, top, right, bottom = bounds
+        assert 0 < left < right < image.width and 0 < top < bottom < image.height, bounds
+        heights.append(bottom - top)
+        widths.append(right - left)
+    assert max(widths) > 2 * min(widths), f"Model did not rotate: {widths}"
+    # A tilted view can show slightly more of the heels at different angles.
+    assert max(heights) - min(heights) < 0.035 * max(heights), heights
+    assert max(projected) - min(projected) < 0.05, projected
+    print("Full rotation, rendered body heights", heights, "widths", widths, flush=True)
+
+
 def coloured_model(glb):
     # Simulate a texture tool. Replace the standard model's embedded
     # white PNG, preserving all mesh and UV bytes and their offsets.
@@ -125,9 +161,22 @@ def check(page, proof=False):
 
     page.goto(site)
     page.locator(".viewport.ready").wait_for()
+    check_turntable(page)
+    click("展开面板")
+    click("收起面板")
+    page.locator(".grip").press("ArrowDown")
+    click("展开身体尺寸")
     click("已填 4")
     assert page.locator(".measure-row").count() == len(values)
     click("腰围，已填写81 cm")
+    visible_body(page)
+    ruler = page.get_by_role("slider", name="滑动调整腰围")
+    ruler.press("ArrowRight")
+    assert page.locator(".entry input").input_value() == "81.5"
+    assert page.evaluate("JSON.parse(localStorage.getItem('zf-measures-v2'))") == values
+    click("取消")
+    click("腰围，已填写81 cm")
+    assert page.locator(".entry input").input_value() == "81"
     visible_body(page)
     click("下一项")
     assert page.locator(".measure-editor h2").inner_text() == "臀围"

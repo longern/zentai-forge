@@ -53,12 +53,10 @@ function view(key: Key) {
 export default function MeasurementDiagram({
   name,
   mesh,
-  reading,
   showBody,
 }: {
   name: Key
   mesh: MeshData
-  reading: string
   showBody: () => void
 }) {
   const svg = useRef<SVGSVGElement>(null)
@@ -109,11 +107,7 @@ export default function MeasurementDiagram({
     }
   }, [name, mesh])
   const label = fields[name][0]
-  const placement = ['height', 'waistHeight', 'kneeHeight', 'inseam'].includes(name)
-    ? 'vertical'
-    : ['arm', 'upperArm', 'hand'].includes(name)
-      ? 'limb'
-      : 'across'
+  const vertical = ['height', 'waistHeight', 'kneeHeight', 'inseam'].includes(name)
   return (
     <div class="measure-diagram">
       <canvas ref={canvas} />
@@ -131,12 +125,8 @@ export default function MeasurementDiagram({
           <MeasurementTape />
         </svg>
       )}
-      <div class={'measure-reading ' + placement}>
-        {label}
-        <strong>{reading}</strong>
-      </div>
       <button
-        class="see-body"
+        class={'see-body' + (vertical ? ' vertical' : '')}
         onClick={showBody}
         aria-label="在全身模型上查看"
         title="在全身模型上查看"
