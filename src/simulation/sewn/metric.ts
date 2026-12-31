@@ -5,6 +5,9 @@ import { checkedLayout } from './placement.ts'
 import { rimSpacing } from './spacing.ts'
 import { length } from './assemble.ts'
 
+// Material length in mm for strain relief and its inverse sheet solve.
+export const reliefMm = 38
+
 export type PointList = Vector3[]
 export const numbers = (n: number) => new Float64Array(n)
 
@@ -303,7 +306,7 @@ export function relieve(
   const p = base.slice(),
     t = b.triangles
   const repel = rimSpacing(b, originalPaper, base)
-  const { g: original, solve } = sheetSystem(b, p, loads.length ? 38 : 18, 0)
+  const { g: original, solve } = sheetSystem(b, p, loads.length ? reliefMm : 18, 0)
   // Project every relief step back onto the measured circumferences. The
   // inverse Laplacian spreads a correction over both sides of the section.
   const directions = rings.map((r) => {

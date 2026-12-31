@@ -1,4 +1,5 @@
 import { Vector3 } from 'three'
+import { tensileLaw } from './tension.ts'
 import type { Fit } from './fit.ts'
 import type { Phase } from './relax.ts'
 import type { Block } from './template.ts'
@@ -63,12 +64,7 @@ export function normalLoad(b: Block, fit: Fit, closed: Phase, p: Pattern) {
     v = new Vector3(),
     du = new Vector3(),
     dv = new Vector3()
-  const pos = new Vector3(),
-    neg = new Vector3(),
-    right = new Vector3(),
-    up = new Vector3()
-  const fibre = (a: Vector3, k: number) => k * Math.max(0, 1 - 1 / Math.max(a.length(), 1e-6))
-  const bias = 0.08 * Math.min(kx, ky)
+  const membrane = tensileLaw(kx, ky)
   surface.faces.forEach((t, f) => {
     const j = f * 8,
       A = cells[j + 3]
@@ -80,24 +76,7 @@ export function normalLoad(b: Block, fit: Fit, closed: Phase, p: Pattern) {
     v.copy(du)
       .multiplyScalar(cells[j + 5])
       .addScaledVector(dv, cells[j + 7])
-    pos.addVectors(u, v).multiplyScalar(Math.SQRT1_2)
-    neg.subVectors(u, v).multiplyScalar(Math.SQRT1_2)
-    pos.multiplyScalar(Math.SQRT1_2 * fibre(pos, bias))
-    neg.multiplyScalar(Math.SQRT1_2 * fibre(neg, bias))
-    const shear = ((25 * ky) / 290) * u.dot(v)
-    right
-      .copy(u)
-      .multiplyScalar(fibre(u, kx))
-      .add(pos)
-      .add(neg)
-      .addScaledVector(v, shear)
-      .multiplyScalar(A)
-    up.copy(v)
-      .multiplyScalar(fibre(v, ky))
-      .add(pos)
-      .sub(neg)
-      .addScaledVector(u, shear)
-      .multiplyScalar(A)
+    const { right, up } = membrane(u, v, A)
     const share = t.getArea() / 3
     const a = b.sewn[3 * f]
     area[a] += share

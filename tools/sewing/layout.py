@@ -18,6 +18,7 @@ import numpy as np
 import scipy.ndimage as ndi
 import scipy.sparse as sp
 import scipy.sparse.linalg as sla
+from scipy.optimize import minimize
 from optimize import minim, norm
 from forearm import frame
 from photo import reference_points, root
@@ -374,6 +375,73 @@ def _constraint_rows(ids, gradient, size):
     ).tocsr()
 
 
+def release_crossings(seed, t, sign, guide, loop, floor):
+    """Give both sides of a tight turn room to separate.
+
+    A projection using only violated rows can alternate between a flipped
+    wedge and a crossing. Include the two-ring neighbourhood and move its
+    interior vertices as well. The penalty uses the *actual* oriented area
+    and is zero on the feasible side. This changes only the planar pose.
+    """
+    x = seed.copy()
+    pairs = set()
+    for stage in range(8):
+        jac = determinant(x[t]) * sign
+        if not np.isfinite(jac).all():
+            return None
+        crossed = hits(x[loop])
+        if jac.min() > 0.005 and not len(crossed) and not simple_boundary(x[loop]):
+            return x, dict(
+                neighbourhoodSolves=stage,
+                floor=floor,
+                minJ=float(jac.min()),
+                maxShiftMm=float(norm(x - seed).max()),
+                intersections=0,
+                reversed=0,
+            )
+        pairs.update(map(tuple, crossed))
+        if not pairs:
+            return None
+        u, v, normal, margin = separator(guide[loop], loop, pairs)
+        margin = np.clip(margin, 0.065, 0.12)
+        affected = jac < floor
+        moving = np.zeros(len(x), bool)
+        moving[u] = moving[v] = True
+        for _ in range(2):
+            affected |= moving[t].any(1)
+            moving[t[affected]] = True
+        # Include every triangle adjacent to a moving point, even where
+        # the opposite edge is held fixed.
+        affected |= moving[t].any(1)
+        tri, weight = t[affected], sign[affected]
+        grad = np.zeros_like(x)
+
+        def energy(coords):
+            x[moving] = coords.reshape(-1, 2)
+            q = x[tri]
+            area = np.minimum(determinant(q) * weight - floor, 0)
+            gap = np.minimum(((x[u] - x[v]) * normal).sum(1) - margin, 0)
+            grad.fill(0)
+            derivative = (np.roll(q, -1, 1) - np.roll(q, 1, 1))[:, :, [1, 0]] * [1.0, -1.0]
+            np.add.at(grad, tri, derivative * (area * weight)[:, None, None])
+            np.add.at(grad, u, gap[:, None] * normal)
+            np.add.at(grad, v, -gap[:, None] * normal)
+            delta = x[moving] - seed[moving]
+            value = 0.5 * (area @ area + gap @ gap + anchor * np.sum(delta * delta))
+            return value, (grad[moving] + anchor * delta).ravel()
+
+        for anchor in (0.003, 0.0001, 1.0e-6):
+            result = minimize(
+                energy,
+                x[moving].ravel(),
+                method="L-BFGS-B",
+                jac=True,
+                options=dict(maxiter=80, gtol=1.0e-10, ftol=1.0e-14),
+            )
+            x[moving] = result.x.reshape(-1, 2)
+    return None
+
+
 def unfold(seed, t, side, area, guide, loop, floor, steps=60):
     """Find an admissible starting point for the injectivity barrier.
 
@@ -416,7 +484,7 @@ def unfold(seed, t, side, area, guide, loop, floor, steps=60):
             rows = _constraint_rows(np.c_[u, v][active], np.stack([n, -n], 1)[active], len(x))
             C = sp.vstack((C, rows), format="csr")
         if not len(target):
-            return None
+            break
         scale = np.sqrt(C.multiply(C).sum(1).A1)
         normalize = sp.diags(1 / np.maximum(1.0e-9, scale))
         B = normalize @ C
@@ -424,7 +492,7 @@ def unfold(seed, t, side, area, guide, loop, floor, steps=60):
         mu = sla.spsolve(B @ B.T + 0.01 * sp.eye(len(target)), normalize @ target)
         dx = (B.T @ mu).reshape(-1, 2)
         x += dx * min(1.0, 0.7 / max(0.0001, norm(dx).max()))
-    return None
+    return release_crossings(seed, t, sign, guide, loop, floor)
 
 
 def run(

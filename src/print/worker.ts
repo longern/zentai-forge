@@ -1,10 +1,14 @@
+import { reviewTexture } from './transfer/preview.ts'
+import { loadBlock } from '../simulation/sewn/template.ts'
+import { solvedCharts } from './transfer/template.ts'
+import { project } from './transfer/project.ts'
 import { guideFile } from './guides.ts'
 import { rimPixels, verifyFile } from './proof.ts'
 import { readGarment } from '../engine/glb.ts'
 import { materialSource, previewInk } from './ink.ts'
 import { mannequinColor } from '../engine/atlas.ts'
 import { inspect, mask } from './source.ts'
-import { pyramid } from './pyramid.ts'
+import { pyramid, pyramidSink } from './pyramid.ts'
 import { produce } from './export.ts'
 import type { Request, Reply } from './plan.ts'
 import type { Bytes } from './png.ts'
@@ -21,7 +25,7 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
   try {
     if ('guides' in data) {
       send({
-        guides: await guideFile(data.guides, data.cm, data.inferred, progress),
+        guides: await guideFile(data.guides, data.cm, data.inferred, progress, data.lines),
       })
       return
     }
@@ -31,13 +35,21 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
         ? await materialSource(imported.paint)
         : await inspect(imported?.image ?? data.input, data.pack)
       const reduced = source.model ? await previewInk(source) : source
-      const { preview, tiles } = await pyramid(reduced, progress, Boolean(source.model))
+      const { preview, tiles, onlyCoverage } = await pyramid(
+        reduced,
+        progress,
+        Boolean(source.model),
+      )
+      if (onlyCoverage) source.alpha = 'uv-coverage'
       const binding = imported?.binding
       const transfer = new Set<Transferable>([preview])
       for (const field of [
         binding?.vertices,
         binding?.local,
         binding?.parentOf,
+        source.model?.surface?.vertices,
+        source.model?.surface?.local,
+        source.model?.surface?.parentOf,
         source.model?.vertices,
         source.model?.panels,
       ]) {
@@ -68,34 +80,45 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
       size = 0
       parts.push(blob)
     }
+    const { job, mesh, binding } = data
+    const block = await loadBlock(new AbortController().signal)
+    progress(0.01)
+    const charts = data.placement ?? (await solvedCharts(mesh, block, job.blank, progress))
+    progress(0.07)
+    const projection = project(
+      mesh,
+      block,
+      job.blank,
+      job.source,
+      binding,
+      charts.body,
+      charts.cloth,
+      job.cm,
+    )
+    const base = 0.09
+    progress(base)
     const backend = await produce(
-      data.job,
+      job,
       async (bytes) => {
         queue.push(bytes)
         size += bytes.byteLength
         if (size >= 1024 * 1024) flush()
       },
-      (v) => progress(0.64 * v),
+      (v) => progress(base + (0.64 - base) * v),
+      projection.model,
     )
     flush()
     const type = data.job.format === 'png' ? 'image/png' : 'application/zip'
     const file = new Blob(parts, { type })
-    const { job, mesh, binding } = data
     // Build the orbit preview from decoded output bands. Bound GPU texture
     // dimensions without using this reduced image for a single comparison.
-    const factor = 2 ** Math.max(0, Math.ceil(Math.log2(job.size.height / 4096)))
-    const preview = new OffscreenCanvas(
-      Math.ceil(job.size.width / factor),
-      Math.ceil(job.size.height / factor),
-    )
-    const ctx = preview.getContext('2d')!
-    ctx.imageSmoothingQuality = 'high'
-    const strip = new OffscreenCanvas(Math.min(2048, job.size.width), 128)
-    const g = strip.getContext('2d')!
+    const preview = reviewTexture(job.size)
     const background = job.source.model ? mannequinColor : '#ffffff'
     const skin = [1, 3, 5].map((i) => parseInt(background.slice(i, i + 2), 16))
-    const rim = Uint32Array.from(rimPixels(mesh, job.size)).sort()
+    const net = { uv: job.blank.net, index: block.triangles }
+    const rim = Uint32Array.from(rimPixels(net, job.size)).sort()
     let cursor = 0
+    const sheet = pyramidSink(job.size, true)
     const proof = await verifyFile(
       file,
       job.format === 'zip',
@@ -104,7 +127,8 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
       mesh,
       binding,
       (v) => progress(0.64 + 0.36 * v),
-      (y, h, pixels) => {
+      async (y, h, pixels) => {
+        await sheet.add(y, h, pixels)
         // A blank part of a cut is mannequin, but outside the cut has no
         // surface at all. Weight the preview by the independent path mask.
         // verifyFile has already gathered the unmodified sample bytes.
@@ -129,25 +153,17 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
           }
           pixels[i * 4 + 3] = coverage
         }
-        const line = new ImageData(new Uint8ClampedArray(pixels.buffer), job.size.width, h)
-        for (let x = 0; x < job.size.width; x += strip.width) {
-          const w = Math.min(job.size.width - x, strip.width)
-          g.putImageData(line, -x, 0, x, 0, w, h)
-          ctx.drawImage(strip, 0, 0, w, h, x / factor, y / factor, w / factor, h / factor)
-        }
+        preview.add(y, h, pixels)
       },
+      { projection, outlines: job.outlines },
     )
     if (cursor !== rim.length) throw Error('未能完整检查回贴边界。')
-    const { width, height } = preview
-    const rgba = new Uint8Array(ctx.getImageData(0, 0, width, height).data.buffer)
-    // Mipmaps must average coverage and the corresponding colour mass.
-    for (let i = 0; i < rgba.length; i += 4) {
-      const a = rgba[i + 3]
-      if (a === 255) continue
-      for (let c = 0; c < 3; c++) rgba[i + c] = Math.round((rgba[i + c] * a) / 255)
-    }
-    const readback = { width, height, rgba }
-    send({ backend, readback, proof, file: proof.ok ? file : undefined }, [
+    const readback = preview.finish()
+    const { rgba } = readback
+    const flat = sheet.finish()
+    const placement = data.placement ? undefined : charts
+    send({ backend, readback, proof, placement, file: proof.ok ? file : undefined, sheet: flat }, [
+      flat.preview,
       rgba.buffer,
       proof.distortion.buffer as ArrayBuffer,
       proof.errors.buffer as ArrayBuffer,

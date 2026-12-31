@@ -2,7 +2,8 @@ import { Vector3 } from 'three'
 import type { Block } from './template.ts'
 import { fabrics, type Fabric } from '../stitch.ts'
 import { length } from './assemble.ts'
-import { numbers, sheetSystem, type PointList } from './metric.ts'
+import { numbers, reliefMm, sheetSystem, type PointList } from './metric.ts'
+import { seamRecovery, stretchLoss } from './relief.ts'
 
 // Paper design derivative only. The WebGPU forward solve never sees this
 // tangent approximation, a desired pressure or a limit on principal stretch.
@@ -81,11 +82,11 @@ function sensitivity(
   normals: PointList,
   shift: PointList,
   mass: Float64Array,
+  rhs: Float64Array,
 ) {
   const t = b.sewn,
     n = mass.length
-  const rhs = numbers(n * 3),
-    diag = numbers(n * 3),
+  const diag = numbers(n * 3),
     support = numbers(n * 9)
   const block = numbers(b.faces * 36)
   for (let i = 0; i < n; i++) {
@@ -93,9 +94,9 @@ function sensitivity(
       dir = normals[i].toArray()
     const active = v.dot(normals[i]) < 0.2 ? 60 : 0
     const scale = mass[i] * Math.max(0, 1 - 9 / Math.max(1e-5, v.length()))
-    v.clone()
-      .multiplyScalar(scale)
-      .toArray(rhs, 3 * i)
+    rhs[3 * i] += v.x * scale
+    rhs[3 * i + 1] += v.y * scale
+    rhs[3 * i + 2] += v.z * scale
     for (let j = 0; j < 3; j++)
       for (let k = 0; k < 3; k++) {
         const c = mass[i] * (active * dir[j] * dir[k] + (j === k ? 0.01 : 0))
@@ -208,6 +209,10 @@ export function paperCorrection(
     G = F.slice(),
     h = numbers(6)
   const transport = numbers(paper.length)
+  // Both paths matter: changing the sheet changes F directly, and also
+  // changes the equilibrium. The latter contributes to the adjoint RHS.
+  const gradient = numbers(3 * b.sewnNodes)
+  const penalties: Array<ReturnType<typeof stretchLoss>> = []
   for (let f = 0, k = 0; f < b.faces; f++, k += 5) {
     const a = t[3 * f],
       d = t[3 * f + 1],
@@ -223,6 +228,19 @@ export function paperCorrection(
     x.toArray(h)
     y.toArray(h, 3)
     F.set(h, 6 * f)
+    const penalty = stretchLoss(h, reliefMm)
+    penalties.push(penalty)
+    if (penalty) {
+      const P = penalty.derivative
+      for (let j = 0; j < 2; j++) {
+        const index = t[3 * f + j + 1]
+        for (let q = 0; q < 3; q++) {
+          const value = g[k + 4] * (P[q] * g[k + 2 * j] + P[3 + q] * g[k + 2 * j + 1])
+          gradient[3 * index + q] += value
+          gradient[3 * a + q] -= value
+        }
+      }
+    }
     const mat = tangent(h, n, fabric)
     traction.set(mat.P, 6 * f)
     H.set(mat.H, 36 * f)
@@ -244,12 +262,15 @@ export function paperCorrection(
       transport[i + 1] -= gain * (xx * w - xy * u)
     }
   }
-  sensitivity(b, g, H, G, normals, shift, mass)
+  sensitivity(b, g, H, G, normals, shift, mass, gradient)
   const rhs = numbers(paper.length),
     stress = numbers(4)
   for (let f = 0, k = 0; f < b.faces; f++, k += 5) {
     const i = 6 * f
-    let trace = 0
+    const penalty = penalties[f]
+    // Minus the area derivative of the direct loss. The derivative
+    // through the inverse chart basis is accumulated below.
+    let trace = -(penalty?.value ?? 0)
     for (let a = 0; a < 6; a++) {
       let hg = 0
       for (let c = 0; c < 6; c++) hg += H[6 * (i + a) + c] * G[i + c]
@@ -265,6 +286,7 @@ export function paperCorrection(
           const u = i + 3 * a + j,
             v = i + 3 * c + j
           val -= traction[u] * G[v] + h[3 * a + j] * F[v]
+          if (penalty) val += penalty.derivative[3 * a + j] * F[v]
         }
         stress[2 * a + c] = val * g[k + 4]
       }
@@ -284,7 +306,8 @@ export function paperCorrection(
   let max = 0
   for (let i = 0; i < paper.length; i += 2) max = Math.max(max, Math.hypot(delta[i], delta[i + 1]))
   const gain = 4 / ((1 + 0.45 * iteration) * Math.max(1e-6, max))
-  return Float64Array.from(delta, (v, i) => v * gain + 0.31 * tangentStep[i])
+  const relief = seamRecovery(b, paper, settled, undefined, reference)
+  return Float64Array.from(delta, (v, i) => v * gain + 0.31 * tangentStep[i] + 2.7 * relief[i])
 }
 
 // A shared tip is the fixed end of a same-piece return. If the return

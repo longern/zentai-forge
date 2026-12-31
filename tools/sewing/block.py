@@ -35,9 +35,11 @@ def decode(path):
         check(np.isfinite(x).all(), "invalid template value")
         return x
 
+    check("balancedBits" not in h or h["balancedBits"] == 64, "unknown paper precision")
     a = dict(header=h)
     for k in ("referencePx", "local", "balanced"):
-        a[k] = take("<f4", 2 * v).astype(float)
+        wide = k == "balanced" and "balancedBits" in h
+        a[k] = take("<f8" if wide else "<f4", 2 * v).astype(float)
     for k in ("offsetXYZ", "triangleAndWeights"):
         a[k] = take("<f4", 3 * w).astype(float)
     a["index"] = take("<u2", 3 * t)

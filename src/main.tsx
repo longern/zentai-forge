@@ -75,23 +75,20 @@ function Details({ close }: { close: () => void }) {
           这套 11 区 UV
           以参考图的中央连片和左右五对轮廓为基础。点「版型对照」可以查看各片对应的身体部位和候选缝边。后头、掌片、拇指、鞋底的分区为推测。导出文件为像素图稿，未校准实物比例、缝份或面料缩率，打样前须由版师复核。
         </p>
-        <h2>4　导出印花</h2>
+        <h2>4　查看试穿效果</h2>
         <p>
-          选择输出像素宽度，再输入整张版图的印刷宽度。PPI
-          表示每英寸的像素数。位图最多按原尺寸导出。纯材质色和顶点色由 WebGPU
-          按输出分辨率绘制。点「检查回贴」，从实际文件采样，对照原模型、回贴、色差和形变。通过后即可保存，修改输出设置需重检。分区
-          ZIP 内的每张图与整图使用相同的印刷比例。
-        </p>
-        <h2>5　看带印花的试缝成衣</h2>
-        <p>
-          在「展开版图」顶部切到「缝合成衣」。回贴通过后，沿净线读取本次文件的图案。选择「按印宽」按当前比例试缝，或切到「平衡放码」看图案随裁片调整的效果。切换纸样不会改写印花文件。
+          进入「展开版图」后，先模拟把空白裁片缝在身上，再按布料伸展后的位置印上图案。点「全身」可以放大手掌、脚底等部位。用「看原设计」和「看试穿」对照同一位置。
         </p>
         <p>
-          自定义体型可在「平衡放码」中用同一纸样复测「仅接触」。如果任一项未通过，点「按两次试缝调整纸样」。两种约束都通过后，可以对照首次放码和联合调整的结果。
+          选「查看最紧处」可在衣服和纸样上找到拉伸最大的位置。展开「试穿详情」能对比布料贴在身上和可以滑动时的结果。两次都通过才会生成印花。模拟只反映静止站姿，实际压力和穿着感受还需打样确认。
+        </p>
+        <h2>5　保存印花</h2>
+        <p>
+          在「平面版图」查看裁片，蓝线用于缝合，粉线用于裁剪。选择分辨率和保存格式，生成后会用实际文件核对图案，通过后才能保存。试穿模型使用缩小的图案，仅供预览。
         </p>
         <p>
-          在「缝线」选一段可以转到对应位置。拉合间隙量的是两侧缝边合并前的最大距离。伸长和载荷按合缝后的网格计算。试缝
-          GLB 使用预览纹理，仅供复查，不能据此判断实物压强或穿着安全。
+          按显示的尺寸印制，避免缩放。缝线和裁剪线会单独保存为透明图层。PPI
+          表示每英寸的像素数。位图最多按原尺寸输出。模型的顶点色和纯色材质可在选定的分辨率直接绘制。
         </p>
         <h2>哈士奇示例</h2>
         <p>
@@ -160,7 +157,7 @@ function App({
     [expanded, setExpanded] = useState(false)
   const [drag, setDrag] = useState(false),
     [sheet, setSheet] = useState<Detent>('medium')
-  const [lines, setLines] = useState<GuideMode>('visible'),
+  const [lines, setLines] = useState<GuideMode>('off'),
     [progress, setProgress] = useState(0)
   const current = useRef<AbortController | undefined>(undefined)
   const cancel = () => current.current?.abort()
@@ -310,8 +307,8 @@ function App({
   const cuts = useCutGuide(guide, mesh, toast)
   const [proofArt, setProofArt] = useState<PrintView>()
   const drape = !guide && step === 2 ? proofArt?.field : undefined
-  const display = guide || step === 0 ? undefined : step === 2 ? proofArt : art
-  const render3D = guide || step !== 2 || !art || !!proofArt
+  const display = guide || step === 0 ? undefined : step === 2 ? (proofArt ?? art) : art
+  const render3D = guide || step !== 2 || !art || !proofArt?.sheet
   return (
     <>
       <div
@@ -360,6 +357,7 @@ function App({
                   mesh={viewMesh}
                   art={display}
                   field={drape}
+                  detailView={!guide && step === 2 ? proofArt?.zoom : undefined}
                   simulation={!!drape}
                   guide={guide ? cuts.active : undefined}
                   onSurfacePick={(point) => cuts.select(point, true)}
@@ -374,7 +372,7 @@ function App({
                 />
               ) : (
                 <ArtworkViewer
-                  art={art}
+                  art={proofArt?.sheet ?? art}
                   lines={lines}
                   expanded={expanded}
                   expand={() => setExpanded(!expanded)}

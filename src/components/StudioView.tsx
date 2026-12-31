@@ -40,7 +40,7 @@ function PaperLocator({
   return (
     <button
       class="paper-locator"
-      aria-label={large ? '缩小净样位置图' : '放大净样位置图'}
+      aria-label={large ? '缩小裁片位置图' : '放大裁片位置图'}
       aria-expanded={large}
       onClick={() => expand(!large)}
     >
@@ -93,7 +93,7 @@ function PaperLocator({
           )
         })}
       </svg>
-      <span>{large ? '收起' : '净样'}</span>
+      <span>{large ? '收起' : '裁片图'}</span>
     </button>
   )
 }
@@ -112,6 +112,7 @@ interface Props {
   onSurfacePick?: (point: Anchor) => void
   simulation?: boolean
   field?: Field
+  detailView?: Field['focus']
   trialPin?: number[]
   legend?: ComponentChildren
   children?: ComponentChildren
@@ -150,6 +151,7 @@ export default function StudioView({
   simulation,
   trialPin,
   field,
+  detailView,
   legend,
   children,
 }: Props) {
@@ -301,19 +303,26 @@ export default function StudioView({
     stage.current?.setGeometry(mesh, m.height, field, art, cut, panel, edges)
     setSample('')
   }, [mesh, field, art, cut, panel, edges])
+  const closeUp = field?.focus ?? detailView
   useEffect(() => {
-    stage.current?.frameBoundary(mesh, run?.edges, field?.focus?.segments)
-  }, [mesh, run, field?.focus])
+    stage.current?.frameBoundary(
+      mesh,
+      run?.edges,
+      closeUp?.segments,
+      !!detailView && !field?.focus,
+      field?.locator ? 32 : 12,
+    )
+  }, [mesh, run, closeUp, detailView, field?.focus])
   const priorSeam = useRef<number | undefined>(undefined)
   useEffect(() => {
-    const detail = field?.focus
+    const detail = closeUp
     if (detail) {
       setSpin(false)
       setView(0)
       stage.current?.animate(detail.yaw, 1, detail.pitch)
     } else if (priorSeam.current !== undefined) choose(0)
     priorSeam.current = detail?.seam
-  }, [field?.focus?.seam])
+  }, [closeUp?.seam])
   useEffect(() => {
     stage.current?.setMaterial(color, art)
   }, [color, art, cut])
@@ -396,7 +405,11 @@ export default function StudioView({
     const next: [number, number] = [e.clientX, e.clientY]
     if (g.size === 1) {
       s.state.yaw += (next[0] - p[0]) * 0.011
-      s.state.pitch = Math.max(-0.75, Math.min(0.75, s.state.pitch + (next[1] - p[1]) * 0.006))
+      const maxPitch = closeUp ? Math.PI / 2 : 0.75
+      s.state.pitch = Math.max(
+        -maxPitch,
+        Math.min(maxPitch, s.state.pitch + (next[1] - p[1]) * 0.006),
+      )
     } else {
       const other = Array.from(g.entries()).find(([id]) => id !== e.pointerId)![1]
       const d = (v: number[]) => Math.max(1, Math.hypot(v[0] - other[0], v[1] - other[1]))
@@ -438,7 +451,7 @@ export default function StudioView({
       {children}
       <div ref={main} class="viewport">
         {field?.locator && <PaperLocator locator={field.locator} />}
-        <div class="floor" hidden={!!field?.focus}>
+        <div class="floor" hidden={!!closeUp}>
           <div />
           <div />
         </div>

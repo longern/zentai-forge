@@ -1,62 +1,34 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useLayoutEffect, useRef, useState } from 'preact/hooks'
+import type { ComponentChildren } from 'preact'
 import {
+  Box,
+  ChevronDown,
+  CircleAlert,
+  CircleCheck,
   Download,
   FileImage,
-  Files,
   Layers,
+  RotateCw,
   ScanLine,
-  CircleCheck,
-  CircleAlert,
+  Shirt,
+  WandSparkles,
+  X,
 } from 'lucide-preact'
 import { download, type Design } from '../engine/art'
+import type { MeshData } from '../engine/mesh'
+import type { Trial } from '../simulation/sewn/trial'
+import type { Fabric } from '../simulation/stitch'
+import { panelNames, wornSeam } from '../simulation/sewn/labels'
 import PrintedSuit, { type PrintView } from './PrintedSuit'
 import { directInk, presets, plan, type Format } from '../print/plan'
 import type { GuideMode } from '../print/guides'
-import {
-  exportGuides,
-  checkPrint,
-  saveChecked,
-  canSaveDirectly,
-  type Controls,
-} from '../print/client'
-import regions from '../engine/regions.json'
+import { exportGuides, saveChecked, canSaveDirectly, type Controls } from '../print/client'
+import { sewnPrintGLB } from '../print/sewn'
+import type { Proof } from '../print/proof'
+import useFitting from './useFitting'
+import { useTransfer } from './useTransfer'
+import './print.css'
 
-import type { MeshData } from '../engine/mesh'
-import { overlay, type Proof } from '../print/proof'
-
-function rejectedAreas(proof: Proof, canIncrease: boolean) {
-  if (proof.ok) return
-  const invalid = proof.hands.filter((item) => !item.paired)
-  if (invalid.length)
-    return invalid.map((item) => item.name).join('、') + ' 分片或次序异常，请核对手指的 UV。'
-  const failed = [...proof.pieces, ...proof.hands].filter((item) => !item.ok)
-  const worst = failed.sort((a, b) => a.rate - b.rate)[0]
-  const summary = worst
-    ? failed.length +
-      ' 个区域未通过。最低为' +
-      worst.name +
-      '，达标率 ' +
-      (100 * worst.rate).toFixed(2) +
-      '%。'
-    : '整件达标率不足 99%。'
-  return (
-    summary +
-    (proof.overall.lost
-      ? '存在图案缺失，请核对透明区域和裁片边缘。'
-      : canIncrease
-        ? '请提高输出分辨率后复查。'
-        : '请检查色差和原始设计。')
-  )
-}
-
-const views = {
-  flat: '版图',
-  original: '原模型',
-  actual: '回贴',
-  errors: '色差',
-  distortion: '形变',
-}
-type Mode = keyof typeof views
 type Props = {
   mesh: MeshData
   show: (art?: PrintView) => void
@@ -72,11 +44,259 @@ type Props = {
   cancel: () => void
   saved: () => void
 }
+
+function issue(r: Trial['report']) {
+  if (r.closed.body || r.open.body || !r.coverage.enclosed)
+    return '有些地方没能包住身体，暂时无法判断松紧。'
+  if (r.open.self || r.closed.self || r.closed.reversed)
+    return '有些裁片叠在了一起，暂时无法判断松紧。'
+  if (Math.max(r.closed.peak, r.open.peak) > r.thresholds.extensionMax)
+    return '部分位置拉得太紧，可能影响活动。'
+  if (r.seams.maxFeed > r.thresholds.feedMax || r.seams.gapMax > r.thresholds.gapMaxMm)
+    return '部分缝边长短相差过大，直接缝合可能起皱。'
+  if (!r.corePass) return '胸、腰或臀部的松紧不合适。'
+  if (!r.bandPass) return '领口或四肢的松紧不合适。'
+  return '还无法确认所有裁片都能顺利缝合。'
+}
+
+function rejected(proof: Proof) {
+  const invalid = proof.hands.find((h) => !h.paired)
+  if (invalid) return invalid.name + '没有落在对应的手套裁片上。'
+  if (proof.overall.lost) return '有些图案没有印到布上，请检查原图边缘。'
+  if (proof.stitches && !proof.stitches.ok) {
+    const line = proof.stitches.lines.find((l) => !l.ok)
+    return (line ? wornSeam(line.key) : '部分缝线') + '附近的印花和原设计不一致。'
+  }
+  const bad = [...proof.hands, ...proof.pieces, ...proof.regionsOnDesign]
+    .filter((h) => !h.ok)
+    .sort((a, b) => a.rate - b.rate)[0]
+  return (bad ? place(bad.name) : '部分图案') + '和原设计有色差。'
+}
+function place(name: string) {
+  const [id, side] = name.split('-')
+  return panelNames[id]
+    ? (side ? '图' + (side === 'L' ? '左' : '右') + ' · ' : '') + panelNames[id]
+    : name
+}
+
+function Result({ proof }: { proof: Proof }) {
+  const { overall, registration, stitches } = proof
+  return (
+    <details class="readings">
+      <summary>
+        文件抽查<span>{(100 * overall.rate).toFixed(2)}% 颜色相符</span>
+      </summary>
+      <p>
+        从印花文件读回 {overall.total.toLocaleString('zh-CN')} 个点，按布面上的位置与原设计对照。
+        其中 {overall.failed} 个点色差过大，{overall.lost} 个点漏印。
+      </p>
+      {stitches && (
+        <p>
+          另沿 {stitches.lines.length} 条缝线检查了两边的图案，共取样{' '}
+          {stitches.total.toLocaleString('zh-CN')} 个点，其中 {stitches.failed}{' '}
+          个点与原设计的色差过大。
+        </p>
+      )}
+      {registration && (
+        <>
+          {registration.outlines > 0 && (
+            <p>
+              已按 {registration.outlines}{' '}
+              处封闭色块的轮廓调整图案，尽量保留它们穿上后的大小和位置。
+              在「上身效果」中点「看原设计」可对照。
+            </p>
+          )}
+          <p>
+            人台与布面上对应的点，95% 相距不超过 {registration.p95.toFixed(1)} mm，最远{' '}
+            {registration.max.toFixed(1)} mm。这个距离也包含衣服和身体之间的空隙。
+          </p>
+        </>
+      )}
+      <div class="proof-list">
+        <div>
+          <span>位置</span>
+          <span>颜色相符</span>
+          <span>平铺变形</span>
+        </div>
+        {[...proof.pieces, ...proof.hands].map((r) => (
+          <div class={r.ok ? '' : 'warn'} key={r.name}>
+            <span>{place(r.name)}</span>
+            <span>
+              {'paired' in r && !r.paired
+                ? '裁片不符'
+                : r.lost
+                  ? r.lost + ' 点丢失'
+                  : (100 * r.rate).toFixed(2) + '%'}
+            </span>
+            <span>{(100 * r.stretched).toFixed(1)}%</span>
+          </div>
+        ))}
+      </div>
+      <p>
+        颜色和透明度的各项偏差均不超过 8/255 算作相符。整件和缝线分别需达到
+        99%，每个设计区域、裁片、指尖和每条缝线的两边各需达到 98%。不允许漏印。
+      </p>
+      <p>
+        圆形图案摊平后可能会变成椭圆。「平铺变形」统计长轴超过短轴两倍的区域占比。
+        要看穿上后布料拉长多少，请选「拉伸」。
+      </p>
+    </details>
+  )
+}
+
+function Option({
+  label,
+  value,
+  children,
+  onChange,
+  disabled = false,
+}: {
+  label: string
+  value: string | number
+  children: ComponentChildren
+  onChange: (v: string) => void
+  disabled?: boolean
+}) {
+  return (
+    <label class="fit-row">
+      {label}
+      <span class="fit-value">
+        <select
+          aria-label={label}
+          value={String(value)}
+          disabled={disabled}
+          onChange={(e) => onChange(e.currentTarget.value)}
+        >
+          {children}
+        </select>
+        <ChevronDown size={15} />
+      </span>
+    </label>
+  )
+}
+
+function TrialDetails({
+  fit,
+  held,
+  hold,
+  mode,
+  grade,
+  busy,
+}: {
+  fit: ReturnType<typeof useFitting>
+  held: boolean
+  hold: (v: boolean) => void
+  mode: number | 'balanced'
+  grade: (m: number | 'balanced') => void
+  busy: boolean
+}) {
+  const pair = fit.selected
+  const trial = held ? pair?.supported : pair?.contact
+  const r = trial?.report
+  return (
+    <details class="readings">
+      <summary>
+        试穿详情<span>{fit.valid ? '两次均通过' : r ? '需要调整' : ''}</span>
+      </summary>
+      {pair && (
+        <>
+          <p>
+            同一份纸样试穿两次。一次辅助固定，一次允许布料自由滑动。按自由滑动后的布料位置印上图案，再切换两种状态对照。换图案时可沿用本次试穿。
+          </p>
+          <div class="fit-tests">
+            <div>
+              <span>检查项目</span>
+              <span>辅助固定</span>
+              <span>自由滑动</span>
+            </div>
+            <div>
+              <span>试穿结果</span>
+              {[pair.supported, pair.contact].map((t) => (
+                <span>{t.report.digitalPass ? '通过' : '未通过'}</span>
+              ))}
+            </div>
+            <div>
+              <span>局部最大拉伸</span>
+              {[pair.supported, pair.contact].map((t) => (
+                <span>{(100 * t.report.closed.peak).toFixed(1)}%</span>
+              ))}
+            </div>
+            <div>
+              <span>缝合前最大间隙</span>
+              {[pair.supported, pair.contact].map((t) => (
+                <span>{t.report.seams.gapMax.toFixed(2)} mm</span>
+              ))}
+            </div>
+          </div>
+          {!fit.valid &&
+            [
+              ...new Set(
+                [pair.supported, pair.contact]
+                  .filter((t) => !t.report.digitalPass)
+                  .map((t) => issue(t.report)),
+              ),
+            ].map((m) => <p class="warn">{m}</p>)}
+          {!!r?.tightAnkles.length && <p>脚踝比常规目标更紧，仍在设定的拉伸范围内。</p>}
+          <p>面料的弹性和软硬程度为估算值，实际松紧请以打样为准。</p>
+          {r && (
+            <p>
+              {fit.recorded && !r.adjustment
+                ? '已沿用相同身材、纸样和面料的试穿结果。'
+                : '试穿在这台设备上完成。'}
+              {r.adjustment && '纸样已调整 ' + r.adjustment.rounds.length + ' 轮。'}
+            </p>
+          )}
+          <Option
+            label="试穿方式"
+            value={held ? 1 : 0}
+            onChange={(v) => hold(v === '1')}
+            disabled={busy}
+          >
+            <option value="0">自由滑动</option>
+            <option value="1">辅助固定</option>
+          </Option>
+        </>
+      )}
+      <Option
+        label="纸样"
+        value={mode}
+        onChange={(v) => grade(v === 'balanced' ? 'balanced' : +v)}
+        disabled={busy}
+      >
+        <option value="balanced">按身材调整</option>
+        <option value="150">参考图 · 150 cm</option>
+      </Option>
+      {mode === 150 && <p>150 cm 是用来对比的假设宽度，原图没有标注印刷尺寸。</p>}
+      {fit.adjusted && (
+        <Option
+          label="调整对比"
+          value={fit.original ? 1 : 0}
+          onChange={(v) => fit.compare(v === '1')}
+          disabled={busy}
+        >
+          <option value="0">调整后</option>
+          <option value="1">调整前</option>
+        </Option>
+      )}
+      <button class="fit-action" disabled={busy} onClick={() => fit.command('solve')}>
+        <RotateCw />
+        重新模拟试穿
+      </button>
+    </details>
+  )
+}
+
+// Keep the last successful blank for this in-memory body. Changing art
+// must not silently switch a wearer back to another fabric or allowance.
+const lastFit = new WeakMap<
+  MeshData,
+  { mode: 'balanced' | number; fabric: Fabric; margin: number }
+>()
 export default function PrintPanel({
-  art,
   mesh,
   show,
   reveal,
+  art,
   lines,
   setLines,
   back,
@@ -88,424 +308,406 @@ export default function PrintPanel({
   saved,
 }: Props) {
   const directModel = directInk(art.source)
-  const [scale, setScale] = useState(directModel ? 15 : 0),
-    [width, setWidth] = useState('150')
-  const [format, setFormat] = useState<Format>('png'),
-    [direct, setDirect] = useState(false)
-  const cm = Number(width)
-  const { size, valid, available, cmHeight, outputPpi, sourcePpi } = plan(art.source, scale, cm)
-  const low = outputPpi < 150
-  const needed = 3 * Math.ceil((cm * 150) / 2.54 / 3)
+  const [scale, setScale] = useState(directModel ? 15 : 0)
+  const [format, setFormat] = useState<Format>('png')
+  const [direct, setDirect] = useState(false)
+  const [margin, setMargin] = useState(() => lastFit.get(mesh)?.margin ?? 6)
+  const [mode, setMode] = useState<'balanced' | number>(() => lastFit.get(mesh)?.mode ?? 'balanced')
+  const [fabric, setFabric] = useState<Fabric>(() => lastFit.get(mesh)?.fabric ?? 'CL02')
+  const [held, hold] = useState(false)
+  const [flat, choose] = useState(false)
+  const [saving, setSaving] = useState('')
   const scroll = useRef<HTMLDivElement>(null)
-  // A UI change invalidates the previous file in the same render, even
-  // when the worker replies late or the user rapidly toggles a control.
-  const job = useMemo(
-    () => ({ format, size, cm, source: art.source, outlines: regions }),
-    [format, scale, width, art, mesh],
+  const fit = useFitting(mesh, mode, fabric)
+  const pair = fit.selected
+  const trial = held ? pair?.supported : pair?.contact
+  const transfer = useTransfer(
+    mesh,
+    art,
+    fit.valid ? pair?.contact : undefined,
+    margin,
+    format,
+    scale,
   )
-  const [verified, setVerified] = useState<{
-    job: typeof job
-    result: Awaited<ReturnType<typeof checkPrint>>
-  }>()
-  const checked = verified?.job === job ? verified.result : undefined
-  const [mode, setMode] = useState<Mode>('flat')
-  const [wearing, wear] = useState(false)
-  const [requested, request] = useState(false)
-  const proof = checked?.proof
-  const rejection =
-    proof &&
-    rejectedAreas(
-      proof,
-      presets.some(({ scale: s }) => {
-        const alternative = plan(art.source, s, cm)
-        return alternative.available && alternative.size.width > size.width
-      }),
-    )
-  const image = useMemo(
-    () =>
-      checked?.proof.ok && checked.file
-        ? {
-            canvas: art.canvas,
-            readback: checked.readback,
-            name: checked.name,
-          }
-        : undefined,
-    [art, checked],
-  )
+  const { layout, done, output, active, preparing, sheet, target } = transfer
+  const isFlat = flat && !!sheet
   useLayoutEffect(() => {
-    setVerified(undefined)
-    setMode('flat')
-    wear(false)
-    request(false)
+    if (layout && fit.valid) lastFit.set(mesh, { mode, fabric, margin })
+  }, [layout, fit.valid, mode, fabric, margin, mesh])
+  // Only show a layout assembled from the pixels that came back from this
+  // print job. The original artwork is never a substitute for this sheet.
+  useLayoutEffect(() => {
+    if (!isFlat || !sheet) return
+    show({ ...art, sheet })
     return () => show()
-  }, [job, show])
-  function switchView(next: Mode) {
-    if (!proof || !checked) return
+  }, [art, sheet, isFlat, show])
+  function switchView(next: boolean) {
+    choose(next)
+    reveal()
+    scroll.current?.scrollTo(0, 0)
+  }
+  const cm = layout?.cm ?? trial?.report.sheetWidthCm ?? 0
+  const { size, outputPpi, available, cmHeight } = plan(art.source, scale, cm)
+  const low = outputPpi < 150
+  const options = presets
+    .map(({ scale: s }) => ({ value: s, ...plan(art.source, s, cm) }))
+    .filter(
+      (p, i, list) => p.available && list.findIndex((r) => r.size.width === p.size.width) === i,
+    )
+    .sort((a, b) => a.size.width - b.size.width)
+  const higher = options.find((o) => o.size.width > size.width)
+  const file = done?.proof.ok && fit.valid ? done.file : undefined
+  const fail = done && !done.proof.ok
+  const canAdjust = mode === 'balanced' && trial?.report.customBody
+  const working = busy || !!active || fit.running || !!preparing
+  const stage = busy
+    ? saving || '正在保存'
+    : fit.running
+      ? fit.caption || '正在准备试穿'
+      : preparing
+        ? '正在排列裁片'
+        : active
+          ? active.progress >= 64
+            ? '正在检查图案'
+            : active.progress < 9
+              ? '正在对齐图案'
+              : transfer.previewing
+                ? '正在试印图案'
+                : '正在生成印花'
+          : ''
+  const fraction = active?.progress ?? (busy && progress ? progress : undefined)
+  function save(kind: 'print' | 'model' | 'lines') {
+    if (!file || !layout || !done || !trial || working) return
+    if (kind === 'print' && !direct) return download(file, done.name)
+    setSaving(
+      kind === 'lines' ? '正在绘制缝线' : kind === 'model' ? '正在保存模型' : '正在保存印花',
+    )
+    task(async (controls) => {
+      if (kind === 'print') {
+        await saveChecked(file, done.name, controls.signal)
+        saved()
+      } else if (kind === 'model') {
+        const bytes = await sewnPrintGLB(
+          trial,
+          done.readback,
+          layout.cm,
+          controls.signal,
+          layout.blank.net,
+        )
+        controls.signal.throwIfAborted()
+        download(
+          new Blob([bytes], { type: 'model/gltf-binary' }),
+          'Zentai-fitted-' + size.width + (held ? '-supported' : '') + '-review.glb',
+        )
+      } else {
+        const data = await exportGuides(size, layout.cm, false, controls, layout.lines)
+        controls.signal.throwIfAborted()
+        download(data, 'Zentai-guides-' + size.width + '-' + margin + 'mm.png')
+      }
+    })
+  }
+  function grade(next: 'balanced' | number) {
+    hold(false)
     setMode(next)
-    show(
-      next === 'flat'
-        ? undefined
-        : next === 'original'
-          ? art
-          : next === 'actual'
-            ? {
-                canvas: art.canvas,
-                readback: checked.readback,
-                name: checked.name,
-              }
-            : { ...art, binding: overlay(proof, next) },
+  }
+  function adjust() {
+    hold(false)
+    if (mode !== 'balanced') grade('balanced')
+    else if (fit.adjusted) fit.compare(false)
+    else if (canAdjust) fit.command('adjust')
+    else return back()
+    switchView(false)
+  }
+  const problem = fit.error || transfer.error || error
+  const failed =
+    pair &&
+    (!pair.contact.report.digitalPass
+      ? pair.contact
+      : !pair.supported.report.digitalPass
+        ? pair.supported
+        : undefined)
+  const report = failed?.report
+  let action: ComponentChildren
+  if (working) {
+    const stop = busy ? cancel : fit.running ? fit.cancel : active ? transfer.cancel : undefined
+    action = (
+      <div class="make-progress" role="status">
+        <div>
+          {fraction === undefined ? (
+            <i class="loader" />
+          ) : (
+            <progress max={100} value={fraction} aria-label={stage} />
+          )}
+          <strong>{stage}</strong>
+          {fraction !== undefined && <span>{fraction}%</span>}
+        </div>
+        {stop && (
+          <button aria-label="取消" onClick={stop}>
+            <X size={16} strokeWidth={2.8} />
+          </button>
+        )}
+      </div>
+    )
+  } else if (!trial) {
+    action = (
+      <button class="primary" onClick={() => fit.command('reuse')}>
+        重新试穿
+      </button>
+    )
+  } else if (!fit.valid) {
+    action = (
+      <button class="primary" onClick={adjust}>
+        {mode !== 'balanced'
+          ? '按身材调整'
+          : fit.adjusted
+            ? '使用调整后的纸样'
+            : canAdjust
+              ? '调整版型'
+              : '返回设计'}
+      </button>
+    )
+  } else if (!layout) {
+    action = (
+      <button class="primary" onClick={() => (margin !== 6 ? setMargin(6) : fit.command('solve'))}>
+        {margin !== 6 ? '恢复 6 mm 缝份' : '重新试穿'}
+      </button>
+    )
+  } else if (!output || transfer.error) {
+    action = (
+      <button class="primary" onClick={transfer.retry}>
+        <RotateCw /> {transfer.error ? '重试' : '继续转印'}
+      </button>
+    )
+  } else if (fail) {
+    action = higher ? (
+      <button class="primary" onClick={() => setScale(higher.value)}>
+        改用 {higher.size.width} 像素
+      </button>
+    ) : (
+      <button class="primary" onClick={back}>
+        检查原设计
+      </button>
+    )
+  } else if (file) {
+    action = (
+      <button class="primary" onClick={() => save('print')}>
+        <Download />
+        {low ? '保存校样' : '保存印花'} {format.toUpperCase()}
+      </button>
+    )
+  } else {
+    action = (
+      <button class="primary" disabled={!available || !target} onClick={transfer.prepare}>
+        <WandSparkles />
+        {low ? '生成校样' : '生成高清版图'}
+      </button>
     )
   }
-  function switchPage(suit: boolean) {
-    if (suit === wearing) return
-    reveal()
-    setMode('flat')
-    show()
-    wear(suit)
-    scroll.current?.scrollTo(0, 0)
-    if (suit) {
-      request(true)
-      if (!checked && !busy) run()
-    }
-  }
-  const [savingGuides, setSavingGuides] = useState(false)
-  const saveGuides = () =>
-    task(async (controls) => {
-      setSavingGuides(true)
-      try {
-        const inferred = lines === 'all'
-        const file = await exportGuides(size, cm, inferred, controls)
-        download(
-          file,
-          'Zentai-reference-' +
-            (inferred ? 'with-estimates' : 'visible') +
-            '-' +
-            size.width +
-            '.png',
-        )
-      } finally {
-        setSavingGuides(false)
-      }
-    })
-  const run = () =>
-    task(async (controls) => {
-      if (checked?.file && checked.proof.ok) {
-        if (direct) {
-          await saveChecked(checked.file, checked.name, controls.signal)
-          saved()
-        } else download(checked.file, checked.name)
-        return
-      }
-      const result = await checkPrint(job, mesh, art.binding, controls)
-      setVerified({ job, result })
-      if (scroll.current) scroll.current.scrollTop = 0
-    })
+  useLayoutEffect(() => {
+    if (problem || fail || report || file) scroll.current?.scrollTo(0, 0)
+  }, [problem, fail, report, file])
   return (
     <>
-      <header class="panel-title print-title">
-        <h1>
-          印花<span>设置</span>
-        </h1>
-        <div class="choices" role="group" aria-label="版图视图">
-          <button aria-pressed={!wearing} onClick={() => switchPage(false)}>
-            平面版图
+      <header class="panel-title fit-title">
+        <div class="fit-tabs" role="group" aria-label="版图视图">
+          <button aria-pressed={!isFlat} onClick={() => switchView(false)}>
+            <Shirt />
+            上身效果
           </button>
-          <button
-            aria-pressed={wearing}
-            disabled={!valid || !available || (!wearing && busy)}
-            onClick={() => switchPage(true)}
-          >
-            缝合成衣
+          <button aria-pressed={isFlat} disabled={!sheet} onClick={() => switchView(true)}>
+            <Layers />
+            平面版图
           </button>
         </div>
       </header>
-      {requested && image && (
-        <PrintedSuit
-          mesh={mesh}
-          cm={cm}
-          active={wearing}
-          image={image}
-          show={show}
-          reveal={reveal}
-          back={() => switchPage(false)}
-        />
-      )}
-      {!(wearing && image) && (
-        <>
-          <div ref={scroll} class="panel-scroll import print">
-            {wearing && !image && (
-              <section class="printed-suit">
-                {busy ? (
-                  <div role="status" class="suit-state">
-                    <i class="loader" />
-                    {progress < 64 ? '生成印花版图' : '核对实际印花'} · {progress}%
-                  </div>
-                ) : (
-                  <p role="alert" class="warn">
-                    {rejection
-                      ? '回贴未通过，已暂停试缝。' + rejection
-                      : error || '未取得本次印花，请返回平面版图重试。'}
-                  </p>
-                )}
-                <p>
-                  试缝使用本次导出的文件。回贴通过后，沿 11 片净线取图，求解整件布料的拉合和受力。
-                </p>
-              </section>
-            )}
-            {!wearing && (
-              <>
-                {proof && (
-                  <section class="proof-result" aria-label="回贴检查">
-                    <div class={'proof-title ' + (proof.ok ? 'passed' : 'failed')} role="status">
-                      {proof.ok ? <CircleCheck size={19} /> : <CircleAlert size={19} />}
-                      <strong>回贴{proof.ok ? '通过' : '未通过'}</strong>
-                      <span>{(proof.overall.rate * 100).toFixed(3)}% 达标</span>
-                    </div>
-                    <div class="choices" role="group" aria-label="回贴对照">
-                      {(Object.keys(views) as Mode[]).map((k) => (
-                        <button key={k} aria-pressed={mode === k} onClick={() => switchView(k)}>
-                          {views[k]}
-                        </button>
-                      ))}
-                    </div>
-                    <p>
-                      {mode === 'distortion' ? (
-                        <>
-                          橙红色区域占体表 {(100 * proof.overall.stretched).toFixed(1)}
-                          %。这里的小圆展开后长轴超过短轴的两倍。要看布料拉伸，请切到「缝合成衣 →
-                          伸长」。
-                        </>
-                      ) : (
-                        <>
-                          {mode === 'errors'
-                            ? '橙红色面内有超差采样点。'
-                            : mode === 'actual'
-                              ? '由导出文件缩小回贴，检查读取原始像素。'
-                              : ''}
-                          {proof.overall.total.toLocaleString('zh-CN')} 点中 {proof.overall.failed}{' '}
-                          点超差，
-                          {proof.overall.lost} 点丢失。
-                          {rejection && '已暂停导出。' + rejection}
-                        </>
-                      )}
-                    </p>
-                    <details>
-                      <summary>分区与十指 · 回贴和形变</summary>
-                      <p>
-                        比较预乘色与透明度，任一通道误差大于 8/255 即超差。整件至少 99%
-                        达标，各分区和指尖至少
-                        98%，不允许不透明点完全丢失。另核对指尖分片和次序。最大偏差 {proof.worst}
-                        /255。
-                      </p>
-                      <p>
-                        右列是小圆展开后长轴超过短轴两倍的体表占比。回贴检查只核对颜色，缝合成衣另算受力。
-                      </p>
-                      <div class="proof-row">
-                        <span>分区</span>
-                        <span>回贴达标</span>
-                        <span>形变超过 2∶1</span>
-                      </div>
-                      {[...proof.pieces, ...proof.hands].map((r) => (
-                        <div class={'proof-row ' + (r.ok ? '' : 'failed')} key={r.name}>
-                          <span>{r.name}</span>
-                          <span>
-                            {'paired' in r && !r.paired
-                              ? '分片异常'
-                              : r.lost
-                                ? r.lost + ' 点丢失'
-                                : (100 * r.rate).toFixed(2) + '%'}
-                          </span>
-                          <span>{(100 * r.stretched).toFixed(1)}%</span>
-                        </div>
-                      ))}
-                      <p>
-                        {!art.binding &&
-                          (art.source.model
-                            ? '材质以裁切前的渲染结果为基准。'
-                            : '以输入贴图为基准，原图是否对位需要目检。')}
-                        回贴只检验图案，不验证缝合或压强。
-                      </p>
-                    </details>
-                  </section>
-                )}
-                <div class="file">
-                  <FileImage />
-                  <div>
-                    <b>{art.name}</b>
-                    <small>
-                      {directModel
-                        ? '模型材质 · UV 直绘'
-                        : (art.source.model ? '材质贴图上限 ' : '原图 ') +
-                          art.source.width +
-                          ' × ' +
-                          art.source.height +
-                          ' px'}{' '}
-                      · 11 个分区
-                    </small>
-                  </div>
-                </div>
-                <fieldset class="trace-settings" disabled={mode !== 'flat' || busy}>
-                  <legend>版图参考线</legend>
-                  <div class="choices" role="group" aria-label="参考线图层">
-                    {(
-                      [
-                        ['off', '隐藏'],
-                        ['outline', '外轮廓'],
-                        ['visible', '原图细线'],
-                        ['all', '含推断'],
-                      ] as const
-                    ).map(([id, label]) => (
-                      <button key={id} aria-pressed={lines === id} onClick={() => setLines(id)}>
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                  <p>
-                    蓝色为手描内线，粉色为指间和指端短记号。橙色虚线为遮挡或不清晰处的推断，不能直接裁剪。
-                  </p>
-                </fieldset>
-                <fieldset disabled={busy}>
-                  <legend>输出宽度（像素）</legend>
-                  <div class="choices" role="group" aria-label="印花分辨率">
-                    {presets.map((item) => (
-                      <button
-                        key={item.scale}
-                        disabled={!plan(art.source, item.scale, cm).available}
-                        aria-pressed={scale === item.scale}
-                        onClick={() => setScale(item.scale)}
-                      >
-                        {directModel && item.scale === 0 ? '预览尺寸' : item.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div class="physical">
-                    <label for="print-width">印刷宽度</label>
-                    <input
-                      id="print-width"
-                      type="number"
-                      inputMode="decimal"
-                      min="1"
-                      max="1000"
-                      step="any"
-                      value={width}
-                      onInput={(e) => setWidth(e.currentTarget.value)}
-                      aria-invalid={!valid}
-                    />
-                    <span>cm</span>
-                  </div>
-                  <div class="print-spec">
-                    <strong>
-                      {size.width} × {size.height} px
-                    </strong>
-                    {valid && (
-                      <span>
-                        {cm} × {+cmHeight.toFixed(2)} cm
-                      </span>
-                    )}
-                    {valid && (
-                      <small>
-                        {directModel
-                          ? 'WebGPU · 4× 抗锯齿'
-                          : (art.source.model ? '贴图上限 ' : '原图 ') +
-                            sourcePpi.toFixed(1) +
-                            ' PPI'}
-                        　·　输出 {outputPpi.toFixed(1)} PPI
-                      </small>
-                    )}
-                  </div>
-                  {!valid ? (
-                    <p class="error" role="alert">
-                      请输入 1 到 1000 cm 的印刷宽度。
-                    </p>
-                  ) : !available ? (
-                    <p class="error" role="alert">
-                      输出超过原始贴图尺寸，请选择可用档位。
-                    </p>
-                  ) : low ? (
-                    <p class="quality">
-                      低于 150 PPI，建议仅作校样。
-                      {!directModel && sourcePpi < 150
-                        ? `此宽度需要至少 ${needed} × ${(needed / 3) * 4} px 的原始图案，已停用放大。`
-                        : '请提高输出像素或核对印刷宽度。'}
-                    </p>
-                  ) : null}
-                  <button class="row-btn" disabled={!valid || !available} onClick={saveGuides}>
-                    <Download />
-                    下载透明细线层{lines === 'all' ? '（含推断）' : ''}
-                  </button>
-                  <h2>导出格式</h2>
-                  <div class="choices" role="group" aria-label="导出格式">
-                    <button aria-pressed={format === 'png'} onClick={() => setFormat('png')}>
-                      <FileImage size={16} />
-                      整图 PNG
-                    </button>
-                    <button aria-pressed={format === 'zip'} onClick={() => setFormat('zip')}>
-                      <Files size={16} />
-                      分区 ZIP
-                    </button>
-                  </div>
-                  {format === 'zip' && (
-                    <p>
-                      含 11 张透明 PNG 和像素坐标清单。 保留清单、文件名和尺寸，修改后可重新导入。
-                    </p>
-                  )}
-                  {canSaveDirectly && (
-                    <button
-                      class="row-btn toggle"
-                      role="switch"
-                      aria-checked={direct}
-                      onClick={() => setDirect(!direct)}
-                    >
-                      直接写入磁盘
-                      <i />
-                    </button>
-                  )}
-                  <p>
-                    通过回贴检查后可保存同一份文件。参考线单独下载，与整图同尺寸。印花不含参考线、缝份和放码。
-                  </p>
-                </fieldset>
-              </>
-            )}
+      <div class="panel-scroll fitting" ref={scroll}>
+        {problem ? (
+          <div class="fit-note warn" role="alert">
+            <CircleAlert />
+            <div>
+              <strong>{problem}</strong>
+            </div>
           </div>
-          <footer class="actions">
-            {error && !wearing && (
-              <p role="alert" class="error">
-                {error}
+        ) : report && !working ? (
+          <div class="fit-note warn" role="alert">
+            <CircleAlert />
+            <div>
+              <strong>需要调整版型</strong>
+              <p>{issue(report)}</p>
+            </div>
+          </div>
+        ) : fail ? (
+          <div class="fit-note warn" role="alert">
+            <CircleAlert />
+            <div>
+              <strong>印花文件检查未通过</strong>
+              <p>
+                {rejected(done.proof)}
+                {higher ? '试试更高的分辨率。' : '请核对原设计。'}
+              </p>
+            </div>
+          </div>
+        ) : file ? (
+          <div class="fit-note passed" role="status">
+            <CircleCheck />
+            <div>
+              <strong>{low ? '仅供看样，不建议印刷' : '印花文件检查通过'}</strong>
+              <p>
+                {size.width} × {size.height} px · {outputPpi.toFixed(0)} PPI
+              </p>
+            </div>
+          </div>
+        ) : null}
+        {trial && (
+          <PrintedSuit
+            key={mode + '-' + fabric + '-' + fit.original}
+            active={!isFlat}
+            art={art}
+            trial={trial}
+            readback={output?.readback}
+            net={layout?.blank.net}
+            proof={output?.proof}
+            show={show}
+            reveal={reveal}
+          />
+        )}
+        {isFlat && (
+          <>
+            <Option
+              label="参考线"
+              value={lines === 'all' ? 'visible' : lines}
+              onChange={(v) => setLines(v as GuideMode)}
+            >
+              <option value="off">隐藏</option>
+              <option value="outline">裁剪线</option>
+              <option value="visible">缝线和裁剪线</option>
+            </Option>
+            {lines !== 'off' && (
+              <p class="fit-legend">
+                {lines !== 'outline' && <span>沿蓝线缝合</span>}
+                <span>沿粉线裁剪</span> 参考线单独保存。
               </p>
             )}
-            {busy && <progress aria-label="导出进度" value={progress} max={100} />}
-            <button
-              class="primary"
-              disabled={busy || !valid || !available || proof?.ok === false}
-              onClick={run}
-            >
-              {!busy && (!checked ? <ScanLine /> : format === 'zip' ? <Layers /> : <Download />)}
-              {busy
-                ? savingGuides
-                  ? '正在生成细线层 ' + progress + '%'
-                  : checked
-                    ? '正在保存…'
-                    : (progress < 64 ? '正在生成 ' : '正在回贴 ') + progress + '%'
-                : !checked
-                  ? '检查回贴'
-                  : proof?.ok
-                    ? '导出 ' + format.toUpperCase()
-                    : '回贴未通过'}
-              {!busy && (
-                <small class="print-size" aria-hidden="true">
-                  {size.width} × {size.height}
-                </small>
-              )}
+          </>
+        )}
+        {file && (
+          <div class="fit-assets">
+            <button disabled={working} class="fit-action" onClick={() => save('lines')}>
+              <ScanLine />
+              保存缝线和裁剪线<span>PNG</span>
             </button>
-            <button
-              class="reset"
-              onClick={busy ? cancel : wearing ? () => switchPage(false) : back}
-            >
-              {busy ? '取消处理' : wearing ? '返回平面版图' : '返回 3D 预览'}
+            <button disabled={working} class="fit-action" onClick={() => save('model')}>
+              <Box />
+              保存试穿模型<span>GLB</span>
             </button>
-          </footer>
-        </>
-      )}
+          </div>
+        )}
+        {fit.running && !trial && (
+          <div class="fit-wait">
+            <div class="fit-note">
+              <Shirt />
+              <div>
+                <strong>先试穿，再印图案</strong>
+                <p>正在让空白裁片贴合你的身材。上方显示的是原设计。</p>
+              </div>
+            </div>
+            {fit.detail && (
+              <details class="readings">
+                <summary>查看进度</summary>
+                <p>{fit.detail}</p>
+              </details>
+            )}
+          </div>
+        )}
+        {fit.valid && layout && (
+          <>
+            <div class="fit-row">
+              <span>印花尺寸</span>
+              <span>
+                {cm.toFixed(1)} × {cmHeight.toFixed(1)} cm
+              </span>
+            </div>
+            <Option
+              label="分辨率"
+              value={scale}
+              onChange={(v) => setScale(+v)}
+              disabled={busy || (!!active && !transfer.previewing)}
+            >
+              {options.map((p) => (
+                <option value={p.value}>
+                  {p.size.width} × {p.size.height} px
+                </option>
+              ))}
+            </Option>
+            {low ? (
+              <p class="warn">
+                按当前尺寸打印，细节可能模糊。
+                {higher ? '请提高分辨率。' : '请换用更清晰的原图。'}
+              </p>
+            ) : (
+              !done && output && <p>当前为预览，生成后会用高清文件再次检查图案。</p>
+            )}
+            {done && <Result proof={done.proof} />}
+          </>
+        )}
+        <div class="fit-config">
+          <Option
+            label="面料"
+            value={fabric}
+            onChange={(v) => {
+              hold(false)
+              setFabric(v as Fabric)
+            }}
+            disabled={busy || fit.running}
+          >
+            <option value="CL02">16% 氨纶 · CL02</option>
+            <option value="CL03">15% 氨纶 · CL03</option>
+          </Option>
+          <Option label="缝份" value={margin} onChange={(v) => setMargin(+v)} disabled={busy}>
+            {Array.from({ length: 30 }, (_, i) => (
+              <option key={i} value={i + 1}>
+                {i + 1} mm
+              </option>
+            ))}
+          </Option>
+          <Option
+            label="保存格式"
+            value={format}
+            onChange={(v) => setFormat(v as Format)}
+            disabled={busy || (!!active && !transfer.previewing)}
+          >
+            <option value="png">整张 PNG</option>
+            <option value="zip">分片 ZIP</option>
+          </Option>
+          <TrialDetails
+            fit={fit}
+            mode={mode}
+            grade={grade}
+            busy={busy || fit.running}
+            hold={hold}
+            held={held}
+          />
+          {canSaveDirectly && (
+            <Option
+              label="保存位置"
+              value={direct ? 1 : 0}
+              onChange={(v) => setDirect(v === '1')}
+              disabled={busy}
+            >
+              <option value="0">浏览器下载</option>
+              <option value="1">手动选择</option>
+            </Option>
+          )}
+        </div>
+        <p>
+          试穿模型仅供预览。打印时请使用原尺寸印花，关闭自动缩放。透明区域不印色，模拟仍按整件裁片计算。实际松紧还需打样确认。
+        </p>
+        <button class="fit-action" disabled={busy} onClick={back}>
+          <FileImage />
+          返回设计
+        </button>
+      </div>
+      <footer class="actions fit-footer">{action}</footer>
     </>
   )
 }

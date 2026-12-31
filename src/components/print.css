@@ -1,0 +1,423 @@
+.panel-title.fit-title {
+  height: 80px;
+}
+.fit-tabs {
+  width: 100%;
+  position: relative;
+  display: flex;
+  border-radius: 13px;
+  padding: 3px;
+  background: rgba(118, 118, 128, 0.12);
+}
+.fit-tabs:before {
+  content: '';
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  width: calc(50% - 3px);
+  background: white;
+  border-radius: 10px;
+  box-shadow:
+    0 2px 5px #20263c1a,
+    0 0 1px #12162626;
+  transition: transform 0.32s var(--spring);
+}
+.fit-tabs:has(button + button[aria-pressed='true']):before {
+  transform: translateX(100%);
+}
+.fit-tabs button {
+  position: relative;
+  flex: 1;
+  height: 35px;
+  gap: 6px;
+  color: #555966;
+  font-size: 15px;
+  font-weight: 500;
+}
+.fit-tabs button[aria-pressed='true'] {
+  color: #121318;
+  font-weight: 600;
+}
+.fit-tabs svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 2;
+}
+.fitting {
+  font-size: 16px;
+  line-height: 1.38;
+  font-variant-numeric: tabular-nums;
+  overscroll-behavior: contain;
+}
+.fitting > * {
+  flex-shrink: 0;
+  min-width: 0;
+}
+.fitting .warn {
+  color: #a34611;
+}
+.fitting p {
+  font-size: 13px;
+  color: #686d78;
+  line-height: 1.55;
+  margin: 7px 0 13px;
+}
+.garment button,
+.fit-row button,
+.fit-row select,
+.fitting .fit-action,
+.pocket {
+  color: var(--blue);
+  min-height: 44px;
+  gap: 5px;
+}
+.fit-value,
+.fit-row,
+.inspect-tools,
+.inspect-extra,
+.progress-sew,
+.suit-key,
+.pocket,
+.fit-note,
+.fit-action,
+.make-progress,
+.make-progress > div,
+.readings summary {
+  display: flex;
+  align-items: center;
+}
+.inspect-tools,
+.inspect-extra,
+.fit-row,
+.readings summary,
+.make-progress {
+  justify-content: space-between;
+  gap: 10px;
+}
+.fit-row,
+.readings,
+.fit-action,
+.garment {
+  border-bottom: 1px solid var(--line);
+}
+.inspect-tools,
+.inspect-extra,
+.progress-sew {
+  font-size: 14px;
+}
+.inspect-tools {
+  min-height: 46px;
+  color: #313848;
+}
+.pocket {
+  position: relative;
+  white-space: nowrap;
+}
+.pocket select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+  font-size: 16px;
+}
+.pocket:focus-within {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+  border-radius: 7px;
+}
+.pocket:has(:not(:focus-visible)):not(:has(:focus-visible)) {
+  outline: none;
+}
+.garment .compare-suit {
+  font-weight: 500;
+}
+.progress-sew,
+.suit-key {
+  min-height: 44px;
+  gap: 12px;
+  font-feature-settings: 'tnum';
+  color: #686f7c;
+  font-size: 13px;
+}
+.progress-sew input {
+  flex: 1;
+  min-width: 16px;
+  accent-color: var(--blue);
+  margin: 0;
+}
+.progress-sew span {
+  min-width: 3em;
+  text-align: right;
+}
+.progress-sew button {
+  font-size: 14px;
+}
+.inspect-extra {
+  margin-bottom: 2px;
+}
+.fit-legend span {
+  color: #007aab;
+}
+.fit-legend span + span {
+  margin-left: 10px;
+}
+.fit-legend span:last-child {
+  color: #c91f64;
+}
+.fit-row,
+.readings summary {
+  min-height: 50px;
+}
+.fit-row > span + span,
+.readings summary span {
+  color: var(--muted);
+  font-size: 15px;
+  text-align: right;
+}
+.fit-value {
+  gap: 3px;
+  color: var(--blue);
+}
+.fit-value select {
+  min-height: 46px;
+  background: none;
+  border: 0;
+  appearance: none;
+  padding: 0 2px;
+  text-align: right;
+  text-align-last: right;
+  font-size: 16px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.fit-value svg {
+  pointer-events: none;
+}
+.fit-row:last-child {
+  border: 0;
+}
+.fit-config {
+  margin-top: 6px;
+}
+.fit-action {
+  width: 100%;
+  gap: 10px;
+  min-height: 48px;
+  justify-content: flex-start;
+}
+.fit-action svg {
+  width: 19px;
+  height: 19px;
+  stroke-width: 1.8;
+}
+.fit-action span {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 14px;
+}
+.fit-action:last-child {
+  border: 0;
+}
+.fit-assets {
+  border-bottom: 1px solid var(--line);
+}
+.fit-note {
+  align-items: flex-start;
+  gap: 11px;
+  padding: 10px 0 13px;
+  border-bottom: 1px solid var(--line);
+}
+.fit-note svg {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+.fit-note.passed svg {
+  color: #1b9958;
+}
+.fit-note strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+.fit-note p {
+  margin: 3px 0 0;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.fit-wait .fit-note {
+  padding: 15px 0;
+}
+.fit-wait .fit-note svg {
+  color: var(--blue);
+}
+.readings summary {
+  cursor: pointer;
+  list-style: none;
+}
+.readings summary::-webkit-details-marker {
+  display: none;
+}
+.readings summary:after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-right: 1.7px solid #a5a7ab;
+  border-bottom: 1.7px solid #a5a7ab;
+  transform: rotate(-45deg);
+  margin-right: 4px;
+  transition: transform 0.2s ease;
+}
+.readings[open] > summary:after {
+  transform: rotate(45deg);
+}
+.readings summary span {
+  margin-left: auto;
+  font-size: 14px;
+}
+.proof-list,
+.fit-tests {
+  font-size: 13px;
+  margin: 6px 0 12px;
+}
+.proof-list > div,
+.fit-tests > div {
+  display: grid;
+  gap: 5px;
+  grid-template-columns: 1fr 24% 24%;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.proof-list > div:first-child,
+.fit-tests > div:first-child {
+  color: var(--muted);
+}
+.proof-list span:not(:first-child),
+.fit-tests span:not(:first-child) {
+  text-align: right;
+}
+.make-progress {
+  min-height: 54px;
+  color: #242735;
+  font-size: 15px;
+}
+.make-progress > div {
+  flex: 1;
+  gap: 10px;
+  position: relative;
+  padding-bottom: 10px;
+}
+.make-progress span {
+  margin-left: auto;
+  color: #666c77;
+  font-size: 14px;
+}
+.make-progress strong {
+  font-weight: 500;
+}
+.make-progress button {
+  width: 44px;
+  height: 44px;
+  color: #777d8a;
+}
+.make-progress button svg {
+  border-radius: 50%;
+  padding: 6px;
+  width: 26px;
+  height: 26px;
+  background: #f0f2f5;
+}
+.make-progress .loader {
+  width: 18px;
+  height: 18px;
+}
+.fit-footer .make-progress progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  height: 4px;
+  margin: 0;
+  appearance: none;
+  border: none;
+  border-radius: 2px;
+  overflow: hidden;
+  background: #e9eaf0;
+  accent-color: var(--blue);
+}
+.make-progress progress::-webkit-progress-bar {
+  background: transparent;
+}
+.make-progress progress::-webkit-progress-value {
+  border-radius: 2px;
+  background: var(--blue);
+  transition: width 0.16s ease-out;
+}
+.make-progress progress::-moz-progress-bar {
+  background: var(--blue);
+}
+.actions.fit-footer {
+  padding-top: 14px;
+  padding-bottom: 20px;
+}
+@media (max-width: 800px) {
+  .panel-title.fit-title {
+    height: 52px;
+  }
+  .fit-tabs button {
+    height: 31px;
+    font-size: 14px;
+  }
+  .inspect-tools {
+    min-height: 44px;
+  }
+  .actions.fit-footer {
+    padding-top: 9px;
+    padding-bottom: 10px;
+  }
+  .make-progress {
+    min-height: 47px;
+  }
+  .fit-row,
+  .readings summary {
+    min-height: 46px;
+  }
+  .fit-note {
+    padding: 7px 0 10px;
+  }
+  .fit-action,
+  .fitting .fit-action {
+    min-height: 46px;
+  }
+  .fit-tabs:before {
+    border-radius: 9px;
+  }
+}
+@media (max-width: 370px) {
+  .fitting,
+  .fit-value select,
+  .fit-tabs button {
+    font-size: 14px;
+  }
+  .fit-row > span + span,
+  .fit-note p,
+  .garment button,
+  .pocket {
+    font-size: 13px;
+  }
+  .pocket {
+    gap: 3px;
+  }
+  .inspect-tools {
+    gap: 5px;
+  }
+  .fit-title button {
+    gap: 4px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fit-tabs:before,
+  .readings summary:after {
+    transition: none;
+  }
+}

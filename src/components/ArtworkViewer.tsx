@@ -61,8 +61,8 @@ export default function ArtworkViewer({
         const size = native ? maxSize : art.previewSize
         const { width, height } = size,
           depth = levels(size)
-        const paths = guidePaths()
-        const outline = new Path2D(Object.values(regions).join(' '))
+        const paths = guidePaths(art.fitted)
+        const outline = new Path2D(Object.values(art.fitted?.cut ?? regions).join(' '))
         // OSD schedules visible tiles and owns the decoded cache. The keys
         // are local IDs only. No request is ever sent to a tile server.
         const source = new OS.TileSource({
@@ -173,11 +173,17 @@ export default function ArtworkViewer({
             p.x * d,
             p.y * d,
           )
-          ctx.strokeStyle = '#466791'
+          ctx.strokeStyle = art.fitted ? '#ce2674' : '#466791'
           ctx.lineWidth = 1200 / (q.x - p.x)
-          ctx.stroke(outline)
+          if (!art.fitted || mode.current === 'outline') ctx.stroke(outline)
           if (mode.current === 'visible' || mode.current === 'all')
-            drawGuides(ctx, paths, mode.current === 'all', 1.4 * ctx.lineWidth, true)
+            drawGuides(
+              ctx,
+              paths,
+              mode.current === 'all',
+              (art.fitted?.net ? Math.min(0.87, (q.x - p.x) / 430) : 1.4) * ctx.lineWidth,
+              !art.fitted || q.x - p.x > 980,
+            )
         }
         redraw.current = draw
         viewer.addHandler('update-viewport', draw)

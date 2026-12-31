@@ -3,104 +3,62 @@
 // completely different ink. Never look up colour by nearest body vertex.
 import { width, height } from '../engine/atlas.ts'
 import { profile, texturedMesh } from '../engine/glb.ts'
-import regions from '../engine/regions.json' with { type: 'json' }
-import { samples } from '../simulation/traceNet.ts'
 import { trialField, type Field } from '../simulation/field.ts'
 import { normals4 } from '../simulation/sewn/normals.ts'
-import type { Block } from '../simulation/sewn/template.ts'
 import type { Trial } from '../simulation/sewn/trial.ts'
 import type { Frame } from '../simulation/sewn/frames.ts'
 import { encode, type Bytes } from './png.ts'
-import type { Readback } from './plan.ts'
+import { validateSize, type FittedReadback } from './plan.ts'
 
 export type PrintedLayer = 'art' | 'pieces' | 'stretch' | 'load'
 
-function polygonTest(path: string) {
-  // Bin the outline by scanline to make checking the entire net cheap.
-  const points = samples(path)
-  const rows = new Map<number, number[]>()
-  let [x0, y0] = points.at(-1)!
-  for (const [x, y] of points) {
-    if (y !== y0)
-      for (let i = Math.floor(Math.min(y0, y)); i <= Math.floor(Math.max(y0, y)); i++) {
-        if (!rows.has(i)) rows.set(i, [])
-        rows.get(i)!.push(x0, y0, x, y)
-      }
-    x0 = x
-    y0 = y
+// The only admissible packing is translation in physical millimetres.
+// This rejects stale charts, mirrored panels and the old raw-outline UV,
+// even when they have exactly the right number of vertices.
+export function checkMaterial(r: Trial, net: Float32Array, cm = r.report.sheetWidthCm) {
+  const { report, paper, block: b } = r
+  const scale = report.mmPerPixel
+  const fail = () => {
+    throw Error('印花与这次试穿的版型不一致，请重新生成。')
   }
-  return (x: number, y: number) => {
-    const list = rows.get(Math.floor(y))
-    if (!list) return false
-    let inside = false
-    for (let i = 0; i < list.length; i += 4) {
-      const a = list[i],
-        b = list[i + 1],
-        c = list[i + 2],
-        d = list[i + 3]
-      if (b > y !== d > y && x < a + ((c - a) * (y - b)) / (d - b)) inside = !inside
-    }
-    return inside
-  }
-}
-
-const charts = new WeakMap<Block, Float32Array>()
-export function materialUV(block: Block) {
-  const cached = charts.get(block)
-  if (cached) return cached
-  const { raw, triangles: t, panel, panels, paperNodes: n } = block
-  const names = Object.keys(regions)
   if (
-    block.id !== profile ||
-    panels.length !== names.length ||
-    !names.every((key) => panels.includes(key)) ||
-    raw.length !== 2 * n ||
-    !raw.every(Number.isFinite)
+    !report.digitalPass ||
+    b.id !== profile ||
+    !net ||
+    net.length !== 2 * b.paperNodes ||
+    !(scale > 0 && Math.abs(cm * 10 - scale * width) < 1e-6)
   )
-    throw Error('印花与纸样模板不匹配')
-  const contains = panels.map((key) => polygonTest(regions[key as keyof typeof regions]))
-  const owners = new Int16Array(n).fill(-1)
-  for (let k = 0; k < t.length; k += 3) {
-    const owner = panel[k / 3]
-    const i = t[k] * 2,
-      j = t[k + 1] * 2,
-      l = t[k + 2] * 2
-    if (
-      !(
-        (raw[j] - raw[i]) * (raw[l + 1] - raw[i + 1]) -
-          (raw[l] - raw[i]) * (raw[j + 1] - raw[i + 1]) <
-        0
+    fail()
+  checkPrintScale(r, cm)
+  const shift = new Float64Array(b.panels.length * 2).fill(NaN)
+  for (let i = 0; i < b.triangles.length; i++) {
+    const v = 2 * b.triangles[i],
+      j = 2 * b.panel[Math.floor(i / 3)]
+    for (let k = 0; k < 2; k++) {
+      const q = net[v + k],
+        extent = scale * (k ? height : width)
+      const offset = q * extent - paper[v + k]
+      if (Number.isNaN(shift[j + k])) shift[j + k] = offset
+      // Two independently rounded f32 coordinates, at most 1 ulp.
+      if (!(q > 0 && q < 1 && Math.abs(offset - shift[j + k]) <= extent * 2 ** -24)) fail()
+    }
+    if (i % 3 === 2) {
+      const a = 2 * b.triangles[i - 2],
+        c = 2 * b.triangles[i - 1]
+      if (
+        !(
+          (net[c] - net[a]) * (net[v + 1] - net[a + 1]) <
+          (net[c + 1] - net[a + 1]) * (net[v] - net[a])
+        )
       )
-    )
-      throw Error('印花纸样存在翻面')
-    for (let a = k; a < k + 3; a++) {
-      const v = t[a]
-      if (owners[v] === owner) continue
-      if (owners[v] !== -1 || !contains[owner]?.(raw[2 * v], raw[2 * v + 1]))
-        throw Error('净样取图点超出对应印花分区')
-      owners[v] = owner
+        fail()
     }
   }
-  if (owners.includes(-1)) throw Error('印花取图节点缺失')
-  for (const { points } of block.seams) {
-    for (let i = 2; i < points.length; i++) {
-      const a = 2 * points[i - 2],
-        b = 2 * points[i]
-      const dx = raw[b] - raw[a],
-        dy = raw[b + 1] - raw[a + 1]
-      const count = Math.ceil(Math.hypot(dx, dy) * 2)
-      for (let j = 1; j < count; j++)
-        if (!contains[owners[a / 2]](raw[a] + (dx * j) / count, raw[a + 1] + (dy * j) / count))
-          throw Error('缝线超出对应印花分区')
-    }
-  }
-  const uv = Float32Array.from(raw, (x, i) => x / (i % 2 ? height : width))
-  charts.set(block, uv)
-  return uv
+  if (!shift.every(Number.isFinite)) fail()
+  return net
 }
 
-// Validate the exact paper scale in the as-printed workflow. A graded
-// comparison must keep the original UV and be labelled as a different cut.
+// Raw widths are diagnostic inputs. A graded net has its own derived width.
 export function checkPrintScale(r: Trial, cm: number) {
   if (!(cm >= 1 && cm <= 1000)) throw Error('印刷宽度无效')
   const { block: b, paper, report } = r
@@ -119,17 +77,15 @@ export function checkPrintScale(r: Trial, cm: number) {
 
 // Face corners and their UV never change while scrubbing the sequence.
 // Only the 3D position and lighting normal follow the current step.
-const expanded = new WeakMap<Block, Float32Array>()
-function corners(b: Block) {
-  let uv = expanded.get(b)
-  if (!uv) {
-    const net = materialUV(b)
-    uv = Float32Array.from(
-      { length: 2 * b.triangles.length },
-      (_, i) => net[2 * b.triangles[i >> 1] + (i & 1)],
-    )
-    expanded.set(b, uv)
-  }
+const expanded = new WeakMap<Float32Array, { paper: Float64Array; uv: Float32Array }>()
+function corners(r: Trial, layout?: Float32Array) {
+  if (!layout) throw Error('缺少这次试穿对应的印花位置。')
+  const cached = expanded.get(layout)
+  if (cached && cached.paper === r.paper) return cached.uv
+  const net = checkMaterial(r, layout)
+  const t = r.block.triangles
+  const uv = Float32Array.from({ length: 2 * t.length }, (_, i) => net[2 * t[i >> 1] + (i & 1)])
+  expanded.set(layout, { paper: r.paper, uv })
   return uv
 }
 
@@ -139,6 +95,7 @@ export function sewnField(
   seams: boolean,
   selected = -1,
   frame?: Frame,
+  layout?: Float32Array,
 ): Field {
   const printed = layer === 'art'
   const moving = printed ? frame : undefined
@@ -147,12 +104,12 @@ export function sewnField(
     seams ? selected : -1,
     moving ? 'open' : printed ? 'pieces' : layer,
     moving,
-    printed ? corners(r.block) : undefined,
+    printed ? corners(r, layout) : undefined,
     seams,
   )
 }
 
-export function sewnMesh(r: Trial) {
+export function sewnMesh(r: Trial, layout: Float32Array) {
   const { block: b, points } = r
   const src = normals4(points, b.sewn)
   const positions = new Float32Array(b.paperNodes * 3)
@@ -163,13 +120,26 @@ export function sewnMesh(r: Trial) {
       positions[3 * i + j] = points[idx] * 0.001
       normals[3 * i + j] = src[idx]
     }
-  return { positions, normals, index: b.triangles, uv: materialUV(b) }
+  return { positions, normals, index: b.triangles, uv: checkMaterial(r, layout) }
 }
 
-export async function sewnPrintGLB(r: Trial, readback: Readback, cm: number, signal: AbortSignal) {
+export async function sewnPrintGLB(
+  r: Trial,
+  readback: FittedReadback,
+  cm: number,
+  signal: AbortSignal,
+  layout: Float32Array,
+) {
   signal.throwIfAborted()
   const grading = checkPrintScale(r, cm)
-  const mesh = sewnMesh(r)
+  if (readback.net !== layout) throw Error('印花文件与裁片位置不一致。')
+  const { print } = readback
+  if (!print.checked) throw Error('图案检查未通过，无法保存试穿模型。')
+  validateSize(print.width, print.height)
+  if (print.cm !== cm || print.width * height !== print.height * width || !(print.allowanceMm > 0))
+    throw Error('试穿模型与印花尺寸不一致。')
+  checkMaterial(r, layout, cm)
+  const mesh = sewnMesh(r, layout)
   const { width: w, height: h, rgba } = readback
   if (rgba.length !== w * h * 4) throw Error('回读图尺寸有误')
   // The viewport uses premultiplied coverage. glTF expects straight sRGB.
@@ -192,14 +162,21 @@ export async function sewnPrintGLB(r: Trial, readback: Readback, cm: number, sig
   const image = new Uint8Array(await new Blob(chunks).arrayBuffer())
   signal.throwIfAborted()
   return texturedMesh(mesh, image, 'image/png', {
-    format: 'ZF-SEWN-PRINT-1',
+    format: 'ZF-SEWN-PRINT-2',
+    coordinates: 'sewn-material-v1',
     template: r.block.id,
     productionReady: false,
     printWidthCm: cm,
+    printHeightCm: (cm * height) / width,
+    printSize: [print.width, print.height],
+    seamAllowanceMm: print.allowanceMm,
     grading,
+    transfer: 'equilibrium-material-v1',
     source: 'decoded-output-preview',
     textureSize: [w, h],
     material: r.report.fabric,
+    bendingRigidityMicroNm: r.report.bendingRigidityMicroNm,
+    transferBackingKPaPerMm: 0,
     backingKPaPerMm: r.report.backingKPaPerMm,
     digitalPass: r.report.digitalPass,
     adjustment: r.report.adjustment,

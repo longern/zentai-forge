@@ -1,13 +1,33 @@
 import unittest
 import numpy as np
 
-from trace_arcs import chart, coverage, subarc
+from trace_arcs import chart, coverage, subarc, walk
 from pattern import Rim
 from widths import certificate, norm
 from chords import lower_bound
 
 
 class WidthTests(unittest.TestCase):
+    def test_equal_seams_can_require_local_easing_in_opposite_directions(self):
+        pair = [[[0, 0], [6, 0], [6, 8]], [[0, 0], [0, 14]]]
+        check = walk(pair, [(0, "stripe", [[7, 1], [1, 8]])])
+        self.assertTrue(check["ordered"])
+        self.assertAlmostEqual(check["lengthMismatch"], 0)
+        self.assertEqual(check["spansPx"], [[7, 8], [7, 6]])
+        self.assertTrue(np.allclose(check["spanMismatch"], [1/7, 1/6]))
+        self.assertEqual(check["marks"][0]["uniformFeedOffsetOnBPx"], -1)
+        self.assertEqual(check["marks"][0]["distanceToCurvePx"], [1, 1])
+
+    def test_walk_reports_crossed_marks_and_handles_unmarked_curves(self):
+        pair = [[[0, 0], [0, 10]], [[0, 1], [20, 1]]]
+        a = walk(pair, [])
+        self.assertEqual(a["spansPx"], [[10, 20]])
+        self.assertEqual(a["spanMismatch"], [1])
+        b = walk(pair, [(0, "a", [[0, 8], [2, 1]]), (1, "b", [[0, 2], [8, 1]])])
+        self.assertFalse(b["ordered"])
+        self.assertEqual([m["group"] for m in b["marks"]], ["b", "a"])
+        self.assertIsNone(b["spanMismatch"])
+
     def test_boundary_displacement_with_short_chords(self):
         values = [9.0, 8.0, 285.0]
         result = lower_bound(values, 218.0)

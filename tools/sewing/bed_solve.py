@@ -7,6 +7,7 @@ from bed import FlatLay, MobileLay
 from bed_tangent import metric
 from layout import simple_boundary
 from optimize import minim
+from positive import positive_factor
 from verify import norm, require
 
 
@@ -78,17 +79,7 @@ def measure(table, z):
 
 def positive_solve(matrix, rhs):
     """Require a positive definite search metric even on a buckling branch."""
-    from cvxopt import cholmod, matrix as dense, spmatrix
-
-    c = sp.tril(matrix, format="coo")
-    c.sum_duplicates()
-    c.eliminate_zeros()
-    a = spmatrix(c.data, c.row, c.col, size=matrix.shape, tc="d")
-    L = cholmod.symbolic(a)
-    cholmod.numeric(a, L)
-    b = dense(rhs.ravel(), tc="d")
-    cholmod.solve(L, b)
-    return np.asarray(b).reshape(rhs.shape)
+    return positive_factor(matrix)(rhs)
 
 
 def regularizer(table):
@@ -122,7 +113,11 @@ def local_test(table, z):
             passed=bool(shift <= 1.0e-6 and largest < 0.05),
         )
     return dict(
-        tangentAsymmetry=e, dofs=int(z.size), testedShift=None, nextIncrementMaxMm=None, passed=False
+        tangentAsymmetry=e,
+        dofs=int(z.size),
+        testedShift=None,
+        nextIncrementMaxMm=None,
+        passed=False,
     )
 
 

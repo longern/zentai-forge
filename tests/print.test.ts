@@ -4,9 +4,10 @@ import { deflateSync, inflateSync, crc32 } from 'node:zlib'
 import { zipSync, strToU8 } from 'fflate'
 import paths from '../src/engine/regions.json' with { type: 'json' }
 import { encode, decode, signature, type Bytes } from '../src/print/png.ts'
-import { inspect } from '../src/print/source.ts'
+import { inspect, mask, matchesUVMask, bands as decodeBands } from '../src/print/source.ts'
 import {
   plan,
+  nativePrintSize,
   checkOutput,
   validateSize,
   manifest,
@@ -14,7 +15,8 @@ import {
   levels,
   type Job,
 } from '../src/print/plan.ts'
-import { cpu, sampler } from '../src/print/resample.ts'
+import { cpu } from '../src/print/resample.ts'
+import { reviewTexture } from '../src/print/transfer/preview.ts'
 
 async function collect(iter: AsyncIterable<Bytes>) {
   const data: Bytes[] = []
@@ -61,6 +63,63 @@ test('print scale is separate from source PPI and from the viewing pyramid', () 
   assert.throws(() => validateSize(12000, 13000))
 })
 
+test('a rounded source is sampled whole on a square physical pixel grid without enlarging it', () => {
+  for (const [width, height] of [
+    [11999, 16000],
+    [12000, 15999],
+    [3001, 3998],
+    [18000, 24000],
+  ]) {
+    const source = { width, height, layers: [] }
+    validateSize(width, height)
+    const p = plan(source, 0, 150)
+    assert.equal(p.cmHeight, 200)
+    assert.equal(p.size.width * 4, p.size.height * 3)
+    assert.ok(p.size.width <= width && p.size.height <= height)
+    assert.ok(p.size.width + 3 > width || p.size.height + 4 > height)
+    checkOutput(source, p.size)
+    checkOutput(source, nativePrintSize(source, 3000))
+    if (width * 4 !== height * 3) assert.throws(() => checkOutput(source, source), /比例/)
+  }
+})
+
+test('review pixels integrate the whole print in premultiplied colour across arbitrary strips', () => {
+  for (const [s, k] of [
+    [5, 5],
+    [6, 3],
+    [13, 5],
+    [17, 16],
+  ]) {
+    const size = { width: s * 3, height: s * 4 }
+    const data = Uint8Array.from(
+      { length: 4 * size.width * size.height },
+      (_, i) => (i * 17 + Math.floor(i / 13)) % 256,
+    )
+    const review = reviewTexture(size, k * 3)
+    assert.throws(() => review.finish(), /缺少/)
+    assert.throws(() => review.add(1, size.height, data), /不完整/)
+    for (let j = 0; j < size.height; j += 7) {
+      const n = Math.min(7, size.height - j)
+      review.add(j, n, data.subarray(j * size.width * 4, (j + n) * size.width * 4))
+    }
+    const { width, height, rgba } = review.finish()
+    assert.deepEqual([width, height], [3 * k, 4 * k])
+    // Independent summation over the common lattice. An input pixel has
+    // k x k cells, and a texture pixel contains s x s cells.
+    for (let y = 0; y < height; y++)
+      for (let x = 0; x < width; x++) {
+        const sums = [0, 0, 0, 0]
+        for (let j = y * s; j < (y + 1) * s; j++)
+          for (let i = x * s; i < (x + 1) * s; i++) {
+            const a = 4 * (Math.floor(j / k) * size.width + Math.floor(i / k))
+            for (let c = 0; c < 4; c++) sums[c] += data[a + 3] * (c === 3 ? 255 : data[a + c])
+          }
+        for (let c = 0; c < 4; c++)
+          assert.equal(rgba[4 * (y * width + x) + c], Math.round(sums[c] / (s * s * 255)))
+      }
+  }
+})
+
 test('streamed RGBA PNG contains exact pixels, physical scale and valid chunk checksums', async () => {
   const w = 113,
     h = 513
@@ -73,7 +132,10 @@ test('streamed RGBA PNG contains exact pixels, physical scale and valid chunk ch
     const payload = file.subarray(i + 8, i + 8 + len)
     assert.equal(crc32(file.subarray(i + 4, i + 8 + len)), file.readUInt32BE(i + 8 + len))
     if (tag === 'pHYs')
-      assert.deepEqual([payload.readUInt32BE(0), payload.readUInt32BE(4), payload[8]], [8000, 8000, 1])
+      assert.deepEqual(
+        [payload.readUInt32BE(0), payload.readUInt32BE(4), payload[8]],
+        [8000, 8000, 1],
+      )
     if (tag === 'IDAT') blocks.push(payload)
     i += 12 + len
   }
@@ -93,8 +155,8 @@ test('all five PNG filters decode correctly across split IDAT chunks', async () 
   head.set([8, 2], 8)
   const compressed = deflateSync(
     Buffer.from([
-      0, 10, 20, 30, 40, 50, 60, 1, 10, 20, 30, 30, 30, 30, 2, 0, 0, 0, 0, 0, 0, 3, 5, 10, 15, 15, 15,
-      15, 4, 0, 0, 0, 0, 0, 0,
+      0, 10, 20, 30, 40, 50, 60, 1, 10, 20, 30, 30, 30, 30, 2, 0, 0, 0, 0, 0, 0, 3, 5, 10, 15, 15,
+      15, 15, 4, 0, 0, 0, 0, 0, 0,
     ]),
   )
   const file = new Blob([
@@ -108,10 +170,28 @@ test('all five PNG filters decode correctly across split IDAT chunks', async () 
   assert.deepEqual([...rgb], Array(5).fill([10, 20, 30, 255, 40, 50, 60, 255]).flat())
 })
 
-test('bitmap upscaling is rejected by planning, the worker and both sampling paths', async () => {
+test('bitmap upscaling is rejected by planning, the export renderer and the import preview', async () => {
   assert.equal(plan(job.source, 10, 150).available, false)
   assert.throws(() => checkOutput(job.source, job.size), /放大/)
-  await assert.rejects(sampler(job), /放大/)
+  const { produce } = await import('../src/print/export.ts')
+  await assert.rejects(
+    produce(
+      { ...job, blank: null! },
+      async () => {},
+      () => {},
+      null!,
+    ),
+    /放大/,
+  )
+  await assert.rejects(
+    produce(
+      { ...job, blank: null!, size: job.source },
+      async () => {},
+      () => {},
+      null!,
+    ),
+    /先试穿/,
+  )
   assert.throws(
     () =>
       cpu(job, {
@@ -143,7 +223,11 @@ test('bitmap upscaling is rejected by planning, the worker and both sampling pat
   )
 })
 test('area reduction preserves alpha and global pixel alignment across crops', () => {
-  const model = { ...job, source: { width: 3, height: 2, layers: [] }, size: { width: 2, height: 1 } }
+  const model = {
+    ...job,
+    source: { width: 3, height: 2, layers: [] },
+    size: { width: 2, height: 1 },
+  }
   const row = [255, 0, 0, 255, 0, 255, 0, 0, 0, 0, 255, 255]
   const pixels = new Uint8Array([...row, ...row])
   const run = (x: number, width: number) =>
@@ -165,7 +249,9 @@ test('only a complete standard pack with the original pixel placements can be re
   const files: Record<string, Uint8Array> = { 'layout.json': strToU8(JSON.stringify(info)) }
   for (const [key, r] of Object.entries(panels)) {
     const pixels = new Uint8Array(r.width * r.height * 4)
-    files[key + '.png'] = await collect(encode(r.width, r.height, 800, bands(pixels, r.width * 4 * 64)))
+    files[key + '.png'] = await collect(
+      encode(r.width, r.height, 800, bands(pixels, r.width * 4 * 64)),
+    )
   }
   const pack = () => new Blob([zipSync(files, { level: 0 }) as Bytes])
   const s = await inspect(pack(), true)
@@ -187,4 +273,38 @@ test('oversized native images are rejected before allocating a decoded bitmap', 
   webp.set(strToU8('WEBPVP8X'), 8)
   webp.set([0, 48, 0, 0, 64, 0], 24)
   await assert.rejects(inspect(new Blob([webp]), false), /1700/)
+})
+
+test('only a byte-identical template mask is coverage, intentional ink alpha survives', async () => {
+  const width = 180,
+    height = 240,
+    size = { width, height }
+  const coverage = mask(Object.values(paths), { x: 0, y: 0, ...size }, size)
+  const pixels = new Uint8Array(width * height * 4)
+  for (let i = 0; i < width * height; i++) pixels.set([12, 67, 143, coverage[i]], 4 * i)
+  const inside = coverage.lastIndexOf(255)
+  const edge = coverage.findIndex((a) => a > 0 && a < 255)
+  assert.ok(inside > 0 && edge > 0)
+  for (const modified of [-1, inside, edge, 0]) {
+    const raw = pixels.slice()
+    if (modified >= 0) raw[modified * 4 + 3] ^= 1
+    const src = await inspect(
+      new Blob([
+        new Uint8Array(await collect(encode(width, height, 1500, bands(raw, 4 * width * 37)))),
+      ]),
+      false,
+    )
+    let coverageOnly = true
+    for await (const band of decodeBands(src, 31))
+      coverageOnly &&= matchesUVMask(src, band.y, band.height, band.pixels)
+    assert.equal(coverageOnly, modified === -1)
+    if (coverageOnly) src.alpha = 'uv-coverage'
+    for await (const band of decodeBands(src, 23)) {
+      const start = 4 * width * band.y
+      const expected = raw.slice(start, start + band.pixels.length)
+      if (coverageOnly)
+        for (let i = 3; i < expected.length; i += 4) if (expected[i]) expected[i] = 255
+      assert.deepEqual(band.pixels, expected)
+    }
+  }
 })

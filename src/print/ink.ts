@@ -13,7 +13,12 @@ export async function materialSource(
   for (const blob of images) textures.push((await inspect(blob, false)).layers[0])
   const width = textures.length ? Math.min(...textures.map((l) => l.width)) : 3000
   const height = textures.length ? Math.min(...textures.map((l) => l.height)) : 4000
-  return { width, height, layers: [], model: { ...(raster ?? attributes), textures } }
+  return {
+    width,
+    height,
+    layers: [],
+    model: { ...(raster ?? attributes), textures, surface: paint.surface },
+  }
 }
 
 export async function inkPainter(source: Source, size: Size, outlines: Layout) {
@@ -67,10 +72,19 @@ export async function inkPainter(source: Source, size: Size, outlines: Layout) {
               (from - first) * stride,
             )
           }
-          const bitmap = { size, source: { width: layer.width, height: layer.height, layers: [layer] } }
-          colors.push(cpu(bitmap, { pixels, first, rect, mask: new Uint8Array(clip.length).fill(255) }))
+          const bitmap = {
+            size,
+            source: { width: layer.width, height: layer.height, layers: [layer] },
+          }
+          colors.push(
+            cpu(bitmap, { pixels, first, rect, mask: new Uint8Array(clip.length).fill(255) }),
+          )
         }
-        yield { y: rect.y, height: rect.height, pixels: await render.run(rect, colors, clip, owner) }
+        yield {
+          y: rect.y,
+          height: rect.height,
+          pixels: await render.run(rect, colors, clip, owner),
+        }
         y += rect.height
       }
     } finally {
@@ -87,8 +101,16 @@ async function canvasFor(source: Source, size: Size) {
   const canvas = new OffscreenCanvas(size.width, size.height)
   const ctx = canvas.getContext('2d')!
   try {
-    for await (const { pixels, y, height } of renderer.crop({ x: 0, y: 0, ...size }, undefined, true)) {
-      ctx.putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer), size.width, height), 0, y)
+    for await (const { pixels, y, height } of renderer.crop(
+      { x: 0, y: 0, ...size },
+      undefined,
+      true,
+    )) {
+      ctx.putImageData(
+        new ImageData(new Uint8ClampedArray(pixels.buffer), size.width, height),
+        0,
+        y,
+      )
     }
     return canvas
   } finally {

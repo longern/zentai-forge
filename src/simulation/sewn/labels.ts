@@ -35,10 +35,27 @@ const segments: Record<string, string> = {
   footOuter: '足底外缘',
   footInner: '足底内缘',
 }
-export function seamName(key: string) {
+// The pattern is seen from the front. In a rotating try-on the wearer’s
+// anatomical side remains constant even when looking from the back.
+const bodyNames: Record<string, string> = {
+  frontArm: '肩膀前侧',
+  backArm: '肩膀后侧',
+  hoodDart: '头套侧面',
+  sleeve: '手臂内侧',
+  waistDart: '腰侧收紧处',
+  neck: '肩颈连接处',
+  spine: '后背中线',
+  inseam: '腿内侧',
+  heel: '脚后跟',
+  cuff: '手掌根部',
+}
+export function wornSeam(key: string) {
+  return seamName(key, true)
+}
+export function seamName(key: string, worn = false) {
   const [tag, side] = key.split('-')
   const digit = /^finger([0-7])$/.exec(tag)
-  let name = segments[tag] ?? tag
+  let name = (worn ? bodyNames[tag] : undefined) ?? segments[tag] ?? tag
   if (digit) {
     const i = Number(digit[1])
     name =
@@ -46,5 +63,7 @@ export function seamName(key: string) {
       ' · ' +
       (i % 2 ? '指尖回缝' : '至指尖')
   }
-  return side ? (side === 'L' ? '图左' : '图右') + ' · ' + name : name
+  if (!side) return name
+  const label = worn ? (side === 'L' ? '右侧' : '左侧') : side === 'L' ? '图左' : '图右'
+  return label + ' · ' + name
 }

@@ -79,8 +79,8 @@ def compare_patch(base, refined, body, ends, fields, centre):
     x, _, f, m, p = observe(base, body)
     y, _, g, h, q = observe(refined, body)
     # Verify that a pure piecewise-linear subdivision preserves the
-    # virtual work and mass on every original degree of freedom. The
-    # only allowed error here comes from the float32 midpoint coordinates.
+    # virtual work and mass on every original degree of freedom. Rest
+    # midpoints must be exact, even for a second subdivision.
     computed = force(refined)
     estimated = interp(x, ends)
     virtual, area = computed(estimated)

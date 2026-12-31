@@ -3,7 +3,7 @@
 import { gunzipSync } from 'fflate'
 import type { Pattern } from '../pattern.ts'
 import { fabrics } from '../stitch.ts'
-import { materialSupport, screens, trialFormat } from './criteria.ts'
+import { bendingRigidityMicroNm, materialSupport, screens, trialFormat } from './criteria.ts'
 import { loadBlock, type Block } from './template.ts'
 import type { Trial } from './trial.ts'
 
@@ -18,6 +18,7 @@ export async function trialKey(p: Pattern, b: Block) {
       format: trialFormat,
       screens,
       materialSupport,
+      bendingRigidityMicroNm,
       fabrics,
       template: b.id,
       panels: b.panels,
@@ -77,6 +78,7 @@ export function decodeTrial(
       report.fabric === 'CL02' &&
       report.backingKPaPerMm === backing &&
       report.lineNPerMPerMm === materialSupport.line &&
+      report.bendingRigidityMicroNm === bendingRigidityMicroNm &&
       report.iterations === 1024 &&
       report.mmPerPixel === scale &&
       report.productionReady === false &&

@@ -1,7 +1,8 @@
 import { Vector3 } from 'three'
 import { length } from '../simulation/sewn/assemble.ts'
+import { tensileLaw } from '../simulation/sewn/tension.ts'
 import { normals4 } from '../simulation/sewn/normals.ts'
-import { seamName } from '../simulation/sewn/labels.ts'
+import { wornSeam } from '../simulation/sewn/labels.ts'
 import { limits, outlines, type XY } from '../simulation/sewn/placement.ts'
 import type { Trial } from '../simulation/sewn/trial.ts'
 import { seamView } from '../simulation/sewn/view.ts'
@@ -24,7 +25,7 @@ export function stitchLengths(t: State, { seam, step }: StitchAddress) {
   const x = length(t.paper, q[i], q[i + 2])
   const y = length(t.paper, q[i + 1], q[i + 3])
   const worn = position(t, q[i]).distanceTo(position(t, q[i + 2]))
-  return { seam, step, count: q.length / 2 - 1, title: seamName(line.key), x, y, worn }
+  return { seam, step, count: q.length / 2 - 1, title: wornSeam(line.key), x, y, worn }
 }
 
 // A seam can pass next to a hot face without sharing an edge. Only
@@ -48,11 +49,9 @@ export function peakFace(t: State) {
   return { face, ids, panel, extension: t.strain[face], shared }
 }
 
-// In a local rest frame aligned to the edge, the right eigenvector of
-// FᵀF gives the angle between peak extension and the seam. Equal singular
-// values have no unique direction.
-export function strainAngle(t: State, ids: number[], a: number, b: number) {
-  const c = ids.find((v) => v !== a && v !== b)!
+// Work in the relaxed frame aligned to the seam first. X and Y are the
+// deformed unit tangent and in-plane transverse directions before normalization.
+function edgeFrame(t: State, a: number, b: number, c: number) {
   const L = length(t.paper, a, b)
   const dx = t.paper[2 * c] - t.paper[2 * a],
     dy = t.paper[2 * c + 1] - t.paper[2 * a + 1]
@@ -64,9 +63,73 @@ export function strainAngle(t: State, ids: number[], a: number, b: number) {
     .sub(org)
     .addScaledVector(X, -(dx * u + dy * v))
     .divideScalar(dy * u - dx * v)
+  return { X, Y, u, v }
+}
+
+// The leading eigenvector of FᵀF gives the peak direction. Equal singular
+// values have no unique direction.
+export function strainAngle(t: State, ids: number[], a: number, b: number) {
+  const c = ids.find((v) => v !== a && v !== b)!
+  const { X, Y } = edgeFrame(t, a, b, c)
   const x = X.lengthSq() - Y.lengthSq(),
     y = 2 * X.dot(Y)
   return Math.hypot(x, y) > 1e-6 ? (Math.abs(Math.atan2(y, x)) * 90) / Math.PI : undefined
+}
+
+const neighbours = new WeakMap<State['block'], Map<number, number>>()
+const key = (a: number, b: number) => Math.min(a, b) * 65536 + Math.max(a, b)
+
+// Only index boundary edges in paper space. A welded seam edge has TWO
+// adjacent faces and must not be used as the lookup key for either side.
+function opposite(b: State['block'], a: number, c: number) {
+  let cache = neighbours.get(b)
+  if (!cache) {
+    cache = new Map<number, number>()
+    for (const { points: q } of b.seams)
+      for (let i = 0; i + 2 < q.length; i++) cache.set(key(q[i], q[i + 2]), -1)
+    const f = b.triangles
+    for (let i = 0; i < f.length; i += 3)
+      for (let j = 0; j < 3; j++) {
+        const k = key(f[i + j], f[i + ((j + 1) % 3)])
+        if (cache.has(k)) cache.set(k, f[i + ((j + 2) % 3)])
+      }
+    neighbours.set(b, cache)
+  }
+  const third = cache.get(key(a, c))
+  if (third == null || third < 0) throw Error('缝线缺少相邻布面')
+  return third
+}
+
+type Sample = State & Pick<Trial, 'report'>
+
+export function seamTension(t: Sample, a: number, b: number) {
+  const { X, Y, u, v } = edgeFrame(t, a, b, opposite(t.block, a, b))
+  // The fibre law applies in the paper grain directions, not the edge frame.
+  const warp = X.clone().multiplyScalar(u).addScaledVector(Y, -v)
+  const weft = X.clone().multiplyScalar(v).addScaledVector(Y, u)
+  const [kx, ky] = t.report.materialNPerM
+  const { right, up } = tensileLaw(kx, ky)(warp, weft)
+  const along = X.normalize()
+  const across = Y.addScaledVector(along, -Y.dot(along)).normalize()
+  return {
+    axial: u * right.dot(along) + v * up.dot(along),
+    opening: -v * right.dot(across) + u * up.dot(across),
+  }
+}
+
+// Compare the two relaxed lengths first. Wearing strain has a different
+// denominator. A short interval can stretch far more than the whole seam.
+export function seamSummary(t: State, seam: number) {
+  const q = t.block.seams[seam].points
+  let x = 0,
+    y = 0,
+    worn = 0
+  for (let i = 0; i + 3 < q.length; i += 2) {
+    x += length(t.paper, q[i], q[i + 2])
+    y += length(t.paper, q[i + 1], q[i + 3])
+    worn += position(t, q[i]).distanceTo(position(t, q[i + 2]))
+  }
+  return { x, y, worn }
 }
 
 export function tightestStep(t: State, seam: number) {
@@ -84,12 +147,20 @@ export function tightestStep(t: State, seam: number) {
   return { seam, step }
 }
 
-export function stretchDetail(t: State, target: StretchTarget) {
+export function stretchDetail(t: Sample, target: StretchTarget) {
   const peak = target === 'peak' ? peakFace(t) : undefined
   const edge = target === 'peak' ? peak?.shared : target
   const row = edge && stitchLengths(t, edge)
   const angle = peak?.shared && strainAngle(t, peak.ids, peak.shared.a, peak.shared.b)
   const b = t.block
+  const total = row && seamSummary(t, row.seam)
+  const tension =
+    row &&
+    [0, 1].map((side) => {
+      const q = b.seams[row.seam].points
+      const i = 2 * row.step + side
+      return seamTension(t, q[i], q[i + 2])
+    })
   const addresses: number[] = []
   if (peak) {
     for (let j = 0; j < 3; j++) addresses.push(peak.ids[j], peak.ids[(j + 1) % 3])
@@ -97,7 +168,7 @@ export function stretchDetail(t: State, target: StretchTarget) {
     const q = b.seams[row.seam].points
     addresses.push(q[2 * row.step], q[2 * row.step + 2])
   }
-  return { peak, row, angle, addresses }
+  return { peak, row, angle, addresses, total, tension }
 }
 
 export type StretchDetail = ReturnType<typeof stretchDetail>
@@ -168,4 +239,39 @@ export function locateStretch(t: State, field: Field, detail: StretchDetail): Fi
     locator: paperLocator(t, detail),
     focus: { segments: line, seam: marker, yaw, pitch },
   }
+}
+
+// Pressure belongs to a welded vertex. Principal stretch belongs to a
+// face and may peak on a completely different part of the garment.
+// Draw a small outline inside its incident triangles on both seam lips.
+export function locateLoad(t: Trial, field: Field): Field {
+  const { block, points } = t
+  const { node } = t.report.load.hotspot
+  const index = block.sewn
+  const normals = normals4(points, index)
+  const v = new Vector3().fromArray(points, 4 * node)
+  const n = new Vector3().fromArray(normals, 4 * node)
+  const line: number[] = []
+  const outward: number[] = []
+  function add(i: number) {
+    const p = new Vector3().fromArray(points, 4 * i)
+    const w = Math.min(0.6, 3 / v.distanceTo(p))
+    const d = n
+      .clone()
+      .lerp(new Vector3().fromArray(normals, 4 * i), w)
+      .normalize()
+    const u = v.clone().lerp(p, w).addScaledVector(d, 0.85).multiplyScalar(0.001)
+    line.push(u.x, u.y, u.z)
+    outward.push(d.x, d.y, d.z)
+  }
+  for (let j = 0; j < index.length; j++) {
+    if (index[j] !== node) continue
+    const f = j - (j % 3)
+    add(index[f + ((j + 1) % 3)])
+    add(index[f + ((j + 2) % 3)])
+  }
+  const segments = new Float32Array(line)
+  if (!line.length || !segments.every(Number.isFinite)) throw Error('无法定位受力点。')
+  const { yaw, pitch } = seamView(points, index, segments, new Float32Array(outward))
+  return { ...field, lines: segments, focus: { segments, seam: -1_000_000 - node, yaw, pitch } }
 }

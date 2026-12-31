@@ -1,6 +1,8 @@
 import type { Proof } from './proof.ts'
 import type { SurfaceBinding } from '../engine/surface.ts'
 import type { MeshData } from '../engine/mesh.ts'
+import type { Blank, Registration } from './transfer/template.ts'
+import type { Lines } from './transfer/layout.ts'
 import { width, height } from '../engine/atlas.ts'
 import regions from '../engine/regions.json' with { type: 'json' }
 import { profile } from '../engine/glb.ts'
@@ -13,16 +15,37 @@ export const presets = [
 ] as const
 export type Size = { width: number; height: number }
 export type Readback = Size & { rgba: Uint8Array<ArrayBuffer> }
+export type FittedReadback = Readback & {
+  net: Float32Array
+  print: Size & { cm: number; allowanceMm: number; checked: boolean }
+}
 export type Rect = Size & { x: number; y: number }
-export type Layer = Rect & { blob: Blob; channels?: number; key?: string }
+export type Layer = Rect & { blob: Blob; channels?: number; key?: string; path?: string }
 // Six floats per triangle corner: sheet UV followed by linear RGBA.
 export type InkMesh = {
   panels: Uint8Array
   vertices: Float32Array
   groups: { start: number; count: number; texture?: number }[]
   textures: Layer[]
+  // Original triangle data, before any UV raster support or subdivision
+  // conformity edits in the design viewer.
+  surface?: SurfaceBinding & { groups: InkMesh['groups'] }
+  transfer?: {
+    parents: Uint32Array
+    // One net segment (two UV pairs) per allowance triangle, after the
+    // material triangles. A corner fan uses the same point twice.
+    borders: Float32Array
+    offsets: Uint32Array
+    pigments: Float32Array
+    bitmaps: Source[]
+  }
 }
-export type Source = Size & { layers: Layer[]; model?: InkMesh }
+export type Source = Size & {
+  layers: Layer[]
+  model?: InkMesh
+  // Set only after comparing the entire imported alpha plane to the UV cut.
+  alpha?: 'uv-coverage'
+}
 export type Format = 'png' | 'zip'
 export type Layout = Record<string, string>
 export type Job = {
@@ -31,12 +54,14 @@ export type Job = {
   format: Format
   size: Size
   cm: number
+  blank?: Blank
 }
+export type PrintJob = Job & { blank: Blank }
 export type ModelInput = { data: ArrayBuffer; mesh: MeshData }
 export type Request =
-  | { guides: Size; cm: number; inferred: boolean }
+  | { guides: Size; cm: number; inferred: boolean; lines?: Lines }
   | { input: Blob; pack: boolean; model?: ModelInput }
-  | { job: Job; mesh: MeshData; binding?: SurfaceBinding }
+  | { job: PrintJob; mesh: MeshData; binding?: SurfaceBinding; placement?: Registration }
 export type Reply =
   | { guides: Blob }
   | { error: string }
@@ -49,7 +74,14 @@ export type Reply =
       coverage?: Uint8Array
       binding?: SurfaceBinding
     }
-  | { file?: Blob; backend: string; proof: Proof; readback: Readback }
+  | {
+      file?: Blob
+      backend: string
+      proof: Proof
+      placement?: Registration
+      readback: Readback
+      sheet?: { tiles: Tiles; preview: ImageBitmap }
+    }
 
 export const maxSize = { width: width * 15, height: height * 15 }
 export const maxImage = 512 * 1024 * 1024
@@ -72,13 +104,20 @@ export function fits(source: Size & { model?: InkMesh }, size: Size) {
 }
 export function checkOutput(source: Source, size: Size) {
   validateSize(size.width, size.height)
+  if (size.width * height !== size.height * width)
+    throw Error('印花尺寸必须与纸样保持相同的宽高比例。')
   if (!fits(source, size))
     throw Error('输出尺寸超过原始贴图，无法放大导出。请使用更高分辨率的源文件。')
 }
+// Import tolerates rounding in an external editor. Once in paper space a
+// millimetre must be the same number of pixels in both directions. Sample
+// the entire input at the largest exact 3:4 size within both dimensions.
+export function nativePrintSize(source: Size, maxWidth = source.width): Size {
+  const units = Math.floor(Math.min(source.width / 3, source.height / 4, maxWidth / 3))
+  return { width: 3 * units, height: 4 * units }
+}
 export function plan(source: Size & { model?: InkMesh }, scale: number, cm: number) {
-  const size = scale
-    ? { width: width * scale, height: height * scale }
-    : { width: source.width, height: source.height }
+  const size = scale ? { width: width * scale, height: height * scale } : nativePrintSize(source)
   const valid = Number.isFinite(cm) && cm >= 1 && cm <= 1000
   const ppi = (w: number) => (valid ? (w * 2.54) / cm : 0)
   return {
@@ -119,21 +158,38 @@ export function manifest(job: Job) {
   return {
     profile,
     units: 'pixels',
+    ...(job.blank
+      ? {
+          coordinates: 'sewn-material-v1',
+          mode: job.blank.mode,
+          fabric: job.blank.fabric,
+          allowanceMm: job.blank.allowance,
+          productionReady: false,
+        }
+      : {}),
     ...job.size,
     printWidthCm: job.cm,
     printHeightCm: (job.cm * job.size.height) / job.size.width,
     sourceWidth: directInk(job.source) ? undefined : job.source.width,
     sourceHeight: directInk(job.source) ? undefined : job.source.height,
-    rendering: job.source.model ? 'UV raster, 4x MSAA' : 'bitmap',
-    note: 'Artwork placement only. No seam allowance, grading or calibrated pattern scale.',
+    rendering: job.blank
+      ? 'Simulated cloth transfer, 4x MSAA'
+      : job.source.model
+        ? 'UV raster, 4x MSAA'
+        : 'bitmap',
+    note: job.blank
+      ? 'Flat print after fitting. Use its matching stitch and cut guide at 100% scale. Digital sample only.'
+      : 'Artwork placement only. No seam allowance, grading or calibrated pattern scale.',
     regions: boxes(job.size, job.outlines),
   }
 }
-export function checkPack(data: ReturnType<typeof manifest>) {
+export function checkPack(data: ReturnType<typeof manifest>, layout?: Layout) {
   if (data?.profile !== profile || data.units !== 'pixels')
     throw Error('请使用标准白模的 11 分区贴图包。')
   validateSize(data.width, data.height)
-  const panels = boxes(data)
+  if (data.coordinates && !layout)
+    throw Error('这是已排版的印花。请导入设计模型或原始贴图，避免重复转印。')
+  const panels = boxes(data, layout)
   for (const [key, b] of Object.entries(panels)) {
     const r = data.regions?.[key]
     if (!r || r.x !== b.x || r.y !== b.y || r.width !== b.width || r.height !== b.height)

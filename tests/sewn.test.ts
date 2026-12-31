@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { gzipSync, gunzipSync } from 'fflate'
 import { Triangle, Vector3 } from 'three'
 import { createTemplate } from '../src/engine/mesh.ts'
 import { defaults } from '../src/engine/measurements.ts'
@@ -42,7 +43,13 @@ import { unsettledSites } from '../src/simulation/sewn/lips.ts'
 import { seamName } from '../src/simulation/sewn/labels.ts'
 import { probe } from '../src/simulation/sewn/probe.ts'
 import { mandrelProbe } from '../src/simulation/sewn/mandrel.ts'
-import { bandStatus, scaleConflict, widthBounds } from '../src/simulation/sewn/criteria.ts'
+import {
+  bendingRigidityMicroNm,
+  bandStatus,
+  scaleConflict,
+  screens,
+  widthBounds,
+} from '../src/simulation/sewn/criteria.ts'
 import { tangent, paperCorrection, dartCorrection } from '../src/simulation/sewn/adjoint.ts'
 import { revise } from '../src/simulation/sewn/revise.ts'
 import { fabrics, type Fabric } from '../src/simulation/stitch.ts'
@@ -315,6 +322,43 @@ test('extra face normals stay separate from the nodal contact planes', () => {
   assert.throws(() => packPlanes(stepper, supports, new Map([[b.faces, up]])))
   assert.throws(() => packPlanes(stepper, supports, new Map([[1, new Vector3(NaN, 0, 0)]])))
   assert.throws(() => packPlanes(stepper, []))
+})
+
+test('a refined sewing block preserves sub-ulp midpoints on a full-width sheet', () => {
+  assert.ok(b.balanced instanceof Float32Array)
+  const z = Buffer.from(gunzipSync(source))
+  const head = 12 + z.readUInt32LE(8)
+  const meta = JSON.parse(z.toString('utf8', 12, head))
+  const start = head + 16 * b.paperNodes
+  const end = start + b.balanced.byteLength
+  const doubles = Float64Array.from(b.balanced)
+  const mid = 2048 + 2 ** -13
+  assert.notEqual(mid, Math.fround(mid))
+  doubles[0] = mid
+  const encode = (balancedBits: number) => {
+    const json = Buffer.from(JSON.stringify({ ...meta, balancedBits }))
+    const header = Buffer.alloc(12 + Math.ceil(json.length / 4) * 4, 32)
+    z.copy(header, 0, 0, 8)
+    header.writeUInt32LE(header.length - 12, 8)
+    json.copy(header, 12)
+    return gzipSync(
+      Buffer.concat([
+        header,
+        z.subarray(head, start),
+        Buffer.from(doubles.buffer),
+        z.subarray(end),
+      ]),
+      { level: 0 },
+    )
+  }
+  const finer = decodeBlock(encode(64))
+  assert.equal(finer.balanced[0], mid)
+  assert.deepEqual(finer.balanced, doubles)
+  assert.deepEqual(finer.offset, b.offset)
+  assert.deepEqual(finer.triangles, b.triangles)
+  assert.throws(() => decodeBlock(encode(16)))
+  doubles[1] = NaN
+  assert.throws(() => decodeBlock(encode(64)))
 })
 
 test('edge refinement carries separate opening positions through all levels', () => {
@@ -778,6 +822,7 @@ test('trial GLB shares its weld vertices across all panels and preserves seam id
       mode: 'balanced',
       backingKPaPerMm: 0,
       lineNPerMPerMm: 180,
+      bendingRigidityMicroNm,
       fixedPaper: true,
       digitalPass: false,
       bandPass: false,
@@ -796,6 +841,7 @@ test('trial GLB shares its weld vertices across all panels and preserves seam id
   assert.equal(doc.extras.fixedPaper, true)
   assert.equal(doc.extras.backingKPaPerMm, 0)
   assert.equal(doc.extras.lineNPerMPerMm, 180)
+  assert.equal(doc.extras.bendingRigidityMicroNm, bendingRigidityMicroNm)
   assert.equal(doc.meshes[0].primitives.length, 11)
   assert.equal(doc.accessors[0].count, b.sewnNodes)
   assert.equal(doc.extras.seams.length, b.seams.length)
@@ -852,12 +898,24 @@ test('paper derivative matches membrane energy for tension, compression, shear a
       }
     }
 })
-test('zero fitting residual produces no adjoint update and no dart load', () => {
+test('zero displacement produces no dart load, but the inverse step also tests material strain', () => {
   const q = fit.reference.points
-  const change = paperCorrection(b, fit.paper, q, fit.normals, q, 'CL02', 0)
+  // Holding the spatial positions fixed does not imply a stress-free
+  // pattern. Put the same chart on both sides of the design threshold.
+  const m = metric(basis(fit.paper, b.triangles), b.sewn, q)
+  let largest = 0
+  for (let i = 0; i < m.length; i += 3)
+    largest = Math.max(largest, principalRatio(m[i], m[i + 1], m[i + 2]))
+  const chart = (ratio: number) => fit.paper.map((x) => x * (largest / ratio))
+  const enough = chart(1 + screens.planningMax - 0.01)
+  const change = paperCorrection(b, enough, q, fit.normals, q, 'CL02', 0)
   assert.ok(change.every((v) => v === 0))
   dartCorrection(b, fit.standard, fit.paper, q, q)(fit.paper, change)
   assert.ok(change.every((v) => v === 0))
+  const short = chart(1 + screens.planningMax + 0.01)
+  const correction = paperCorrection(b, short, q, fit.normals, q, 'CL02', 0)
+  assert.ok(correction.every(Number.isFinite))
+  assert.ok(correction.some((v) => Math.abs(v) > 1e-6))
 })
 test('joint revision rejects absent or non-finite custom contacts before any GPU work', async () => {
   const signal = new AbortController().signal

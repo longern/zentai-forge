@@ -96,13 +96,17 @@ class Refine(unittest.TestCase):
             mmPerPixel=1,
             topology=1,
         )
+        # An edge far from the sheet origin whose midpoint would lose
+        # half a float32 unit. The endpoints themselves are exactly stored.
+        paper = q + 2048
+        paper[2] += 2**-12
         block = dict(
             header=h,
             index=t.ravel(),
             paperToSewn=w,
             seams=seams,
             referencePx=q,
-            balanced=q,
+            balanced=paper,
             local=q,
             panelPerFace=np.arange(4),
             triangleAndWeights=np.zeros(12),
@@ -114,7 +118,14 @@ class Refine(unittest.TestCase):
             f = Path(folder) / "tetra.zfsew"
             f.write_bytes(buf)
             child = decode(f)
-        self.assertEqual(validate(block, child, body, parents, ends, edges)["faces"], 16)
+        check = validate(block, child, body, parents, ends, edges)
+        self.assertEqual(check["faces"], 16)
+        expected = paper.reshape(-1, 2)[ends].mean(1)
+        self.assertFalse(np.array_equal(expected, expected.astype(np.float32)))
+        np.testing.assert_array_equal(child["balanced"][24:].reshape(-1, 2), expected)
+        rounded = dict(child, balanced=child["balanced"].astype(np.float32))
+        with self.assertRaisesRegex(ValueError, "non-linear paper"):
+            validate(block, rounded, body, parents, ends, edges)
         with self.assertRaisesRegex(ValueError, "ownership"):
             validate(block, child, body, np.roll(parents, 1), ends, edges)
         with self.assertRaisesRegex(ValueError, "midpoint weld"):

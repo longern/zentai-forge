@@ -144,12 +144,15 @@ def subdivide(block, body, solution, centre, radius):
         sewnNodes=len(x) + len(edges),
         faces=len(groups),
         runs=runs,
+        # A dyadic split is exact in float64. Keeping it exact also
+        # preserves the parent's virtual work on small material patches.
+        balancedBits=64,
     )
     raw = json.dumps(header, separators=(",", ":")).encode()
     raw += b" " * (-len(raw) % 4)
     buf = bytearray(b"ZFSEW2  ") + struct.pack("<I", len(raw)) + raw
     for k in ("referencePx", "local", "balanced", "offsetXYZ", "triangleAndWeights"):
-        buf.extend(np.asarray(out[k], "<f4").tobytes())
+        buf.extend(np.asarray(out[k], "<f8" if k == "balanced" else "<f4").tobytes())
     for arr in (out["index"], next_w, pairs):
         buf.extend(np.asarray(arr, "<u2").tobytes())
     panel = out["panelPerFace"]
@@ -214,7 +217,8 @@ def validate(base, refined, body, parent, ends, edges):
         initial = base[name].reshape(-1, 2)
         new = refined[name].reshape(-1, 2)
         expected = np.vstack([initial, initial[ends].mean(1)])
-        require(np.array_equal(new, expected.astype(np.float32)), "non-linear paper refinement")
+        stored = expected if name == "balanced" else expected.astype(np.float32)
+        require(np.array_equal(new, stored), "non-linear paper refinement")
         old_area = area(initial, base["index"])
         child = area(new, refined["index"])
         err = np.abs(np.bincount(parent, child) - old_area)

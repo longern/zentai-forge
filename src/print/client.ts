@@ -1,3 +1,4 @@
+import type { Lines } from './transfer/layout.ts'
 import type { SurfaceBinding } from '../engine/surface.ts'
 import type { MeshData } from '../engine/mesh.ts'
 import { mannequinColor } from '../engine/atlas.ts'
@@ -6,7 +7,7 @@ import {
   type Reply,
   type Request,
   type Size,
-  type Job,
+  type PrintJob,
   type ModelInput,
 } from './plan.ts'
 
@@ -50,8 +51,9 @@ export async function exportGuides(
   cm: number,
   inferred: boolean,
   controls: Controls,
+  lines?: Lines,
 ) {
-  const result = await run({ guides, cm, inferred }, controls)
+  const result = await run({ guides, cm, inferred, lines }, controls)
   if (!('guides' in result)) throw Error('未能生成细线图层。')
   return result.guides
 }
@@ -98,18 +100,50 @@ type Picker = (options: {
 }) => Promise<FileSystemFileHandle>
 const picker = (globalThis as { showSaveFilePicker?: Picker }).showSaveFilePicker
 export const canSaveDirectly = !!picker && window.self === window.top
+// Dropped with the simulation, never shared across wearers. Changing
+// the cut allowance repacks the paper but preserves the sewn surface.
+const placements = new WeakMap<
+  Float32Array,
+  { mesh: MeshData; initial: Float32Array; value: import('./transfer/template.ts').Registration }
+>()
 export async function checkPrint(
-  job: Job,
+  job: PrintJob,
   mesh: MeshData,
   binding: SurfaceBinding | undefined,
   controls: Controls,
 ) {
   checkOutput(job.source, job.size)
   const png = job.format === 'png'
-  const name = png ? 'Zentai-atlas.png' : 'Zentai-panels.zip'
-  const result = await run({ job, mesh, binding }, controls)
+  const name = 'Zentai-fitted-' + job.size.width + (png ? '.png' : '.zip')
+  const { initial, settled } = job.blank
+  const prior = placements.get(settled)
+  const placement = prior?.mesh === mesh && prior.initial === initial ? prior.value : undefined
+  const result = await run({ job, mesh, binding, placement }, controls)
   if (!('proof' in result)) throw Error('未能生成图稿。')
-  return { ...result, name }
+  const { sheet, placement: computed, ...verified } = result
+  if (computed) placements.set(settled, { mesh, initial, value: computed })
+  let flat
+  if (sheet) {
+    const canvas = document.createElement('canvas')
+    canvas.width = sheet.preview.width
+    canvas.height = sheet.preview.height
+    canvas.getContext('2d')!.drawImage(sheet.preview, 0, 0)
+    sheet.preview.close()
+    flat = {
+      canvas,
+      name,
+      previewSize: job.size,
+      tiles: sheet.tiles,
+      source: { ...job.size, layers: [] },
+    }
+  }
+  const print = {
+    ...job.size,
+    cm: job.cm,
+    allowanceMm: job.blank.allowance,
+    checked: verified.proof.ok && !!verified.file,
+  }
+  return { ...verified, name, flat, readback: { ...verified.readback, net: job.blank.net, print } }
 }
 export async function saveChecked(file: Blob, name: string, signal: AbortSignal) {
   if (!picker) throw Error('当前浏览器不支持直接写入磁盘。')

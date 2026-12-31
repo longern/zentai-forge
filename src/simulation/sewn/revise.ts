@@ -5,9 +5,9 @@ import { basis, relieve, type PointList } from './metric.ts'
 import { prepare, type Fit } from './fit.ts'
 import { inspectRims } from './inspect.ts'
 import { xyz } from './surface.ts'
-import { sew, type Adjustment } from './trial.ts'
+import { sew, type Adjustment, type Trial } from './trial.ts'
 import type { Block } from './template.ts'
-import { materialSupport } from './criteria.ts'
+import { materialSupport, screens } from './criteria.ts'
 import type { Progress } from './relax.ts'
 
 export type Seed = { paper: Float64Array; closed: Float32Array }
@@ -75,12 +75,22 @@ export async function revise(
   let paper = fit.paper,
     settled = xyz(start.closed, 1, 4)
   const repeat = { ...materialSupport, backing: 0 }
+  // If the first pass is close to the extension limit, prefer a little
+  // headroom for refinement. Keep any pair that already passed both
+  // independent checks. Never relax the screens to accept an iteration.
+  let best: { supported: Trial; contact: Trial } | undefined
+  let peak = Infinity
   const max = 6
   for (let i = 0; i < max; i++) {
     signal.throwIfAborted()
     const status = (stage: string, count: number) => progress(`第 ${i + 1} 轮 · ${stage}`, count)
     status('按离体位移调整净样', 0)
-    paper = revisePaper(b, fabric, fit, paper, settled, i)
+    try {
+      paper = revisePaper(b, fabric, fit, paper, settled, i)
+    } catch (e) {
+      if (best && e instanceof Error && e.message.includes('净样无法保持完整')) return best
+      throw e
+    }
     const trial = async (backing: number) =>
       sew(
         b,
@@ -102,24 +112,28 @@ export async function revise(
       failures: reasons(r),
     }
     history.push(row)
-    if (r.digitalPass) {
+    if (r.digitalPass && row.peak < peak) {
       const supported = await trial(materialSupport.backing)
       row.supported = supported.report.digitalPass
       if (!row.supported) row.supportFailures = reasons(supported.report)
-      if (row.supported) {
+      const current = Math.max(row.peak, supported.report.open.peak, supported.report.closed.peak)
+      if (row.supported && current < peak) {
         const delta = Float64Array.from({ length: b.paperNodes }, (_, k) =>
           Math.hypot(paper[2 * k] - start.paper[2 * k], paper[2 * k + 1] - start.paper[2 * k + 1]),
         ).sort()
         const adjustment = {
-          rounds: history,
+          rounds: history.slice(),
           medianMm: delta[delta.length >> 1],
           maxMm: delta[delta.length - 1],
         }
         for (const t of [supported, contact]) t.report.adjustment = adjustment
-        return { supported, contact }
+        peak = current
+        best = { supported, contact }
       }
     }
-    status('本轮待解决 · ' + (row.supportFailures ?? row.failures).join('、'), 0)
+    if (best && (peak <= screens.planningMax || i + 1 === max)) return best
+    if (best) status('已通过试穿，继续减小局部拉伸', 0)
+    else status('本轮待解决 · ' + (row.supportFailures ?? row.failures).join('、'), 0)
     settled = xyz(contact.points, 1, 4)
   }
   const last = history[max - 1]

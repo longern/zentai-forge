@@ -103,7 +103,47 @@ def ratio(x):
     return np.max(x, axis=-1) / np.min(x, axis=-1) - 1.0
 
 
-def measure(trial, traces):
+def walk(curves, readings):
+    """Walk two relaxed seam lines from the same end, before fitting the body.
+
+    Marks are closest-point readings on the *two curves separately*. The
+    assigned seam pairing inside the arc must not decide their stations.
+    Report a crossed/repeated reading instead of silently reordering side B.
+    """
+    rims = [Rim(v) for v in curves]
+    length = np.array([r.L for r in rims])
+    require(len(length) == 2 and min(length) > 0, "two nonempty seam curves required")
+    marks = []
+    for number, group, points in readings:
+        at = np.array([r.pos(p) for r, p in zip(rims, points, strict=True)])
+        dist = [norm(r(u) - p) for r, u, p in zip(rims, at, points, strict=True)]
+        marks.append(
+            dict(
+                observation=number,
+                group=group,
+                stationPx=at.tolist(),
+                distanceToCurvePx=dist,
+                # If we feed at the full-length ratio throughout, where
+                # will we pass this mark on B when A reaches its own mark?
+                uniformFeedOffsetOnBPx=float(at[0] * length[1] / length[0] - at[1]),
+            )
+        )
+    marks.sort(key=lambda m: m["stationPx"][0])
+    intervals = np.diff(
+        np.vstack([np.zeros(2), *(m["stationPx"] for m in marks), length]), axis=0
+    )
+    ordered = bool((intervals > 1.0e-7).all())
+    return dict(
+        lengthPx=length.tolist(),
+        lengthMismatch=float(ratio(length)),
+        marks=marks,
+        ordered=ordered,
+        spansPx=intervals.tolist(),
+        spanMismatch=ratio(intervals).tolist() if ordered else None,
+    )
+
+
+def measure(trial, traces, observations=()):
     p = trial["paper"]
     require(trial["report"]["mode"] == "reference", "requires the ungraded reference")
     points = np.asarray(p["referencePx"]).reshape(-1, 2)
@@ -115,9 +155,14 @@ def measure(trial, traces):
     intervals = []
     snap = 0.0
     paths = []
+    marks = {}
+    # Only walk the observed side. Mirroring would duplicate the evidence.
+    for n, (path, group, a, b) in enumerate(observations):
+        marks.setdefault(path + "-L", []).append((n, group, [a, b]))
     for seam in p["seams"]:
         ids = np.array(seam["pairedPaperIds"]).reshape(-1, 2)
         traces2 = []
+        curves = []
         for side, path in enumerate(ids.T):
             require(len(set(owners[path])) == 1, "crossed chart")
             part = names[owners[path[0]]]
@@ -128,8 +173,10 @@ def measure(trial, traces):
             snap = max(snap, err)
             routes[part].extend(zip(at[:-1], d, strict=True))
             parts = []
+            curve = []
             for j, (a, delta) in enumerate(zip(at[:-1], d, strict=True)):
                 u, z = subarc(rim, a, delta)
+                curve.extend(z if j == 0 else z[1:])
                 lin = x[j] + u[:, None] * (x[j + 1] - x[j])
                 near(norm(np.diff(z, axis=0)).sum(), abs(delta), "arc length changed", 1.0e-6)
                 parts.append(
@@ -143,19 +190,25 @@ def measure(trial, traces):
                     )
                 )
             traces2.append(parts)
+            curves.append(np.asarray(curve))
         for i, pair in enumerate(zip(*traces2, strict=True)):
             A = [node["arcPx"] for node in pair]
             C = [node["chordPx"] for node in pair]
             intervals.append(
                 dict(path=seam["key"], edge=i, arcFeed=ratio(A), chordFeed=ratio(C), sides=list(pair))
             )
+        sewing = walk(curves, marks.pop(seam["key"], ()))
+        arc_lengths = [sum(a["arcPx"] for a in z) for z in traces2]
+        near(sewing["lengthPx"], arc_lengths, "seam walk changed curve length", 1.0e-5)
         paths.append(
             dict(
                 path=seam["key"],
-                arcPx=[sum(a["arcPx"] for a in z) for z in traces2],
+                arcPx=arc_lengths,
                 chordPx=[sum(a["chordPx"] for a in z) for z in traces2],
+                relaxedWalk=sewing,
             )
         )
+    require(not marks, "unmatched seam observations")
     for k, rim in rims.items():
         coverage(routes[k], rim.L)
     peak = max(intervals, key=lambda v: v["chordFeed"])
@@ -179,10 +232,15 @@ def measure(trial, traces):
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--traces", type=Path, required=True)
+    parser.add_argument("--observations", type=Path, default=Path(__file__).with_name("observed.json"))
     parser.add_argument("prefix", nargs="+", type=Path)
     args = parser.parse_args()
     for f in args.prefix:
-        report = measure(json.loads(Path(str(f) + ".trial.json").read_text()), args.traces)
+        report = measure(
+            json.loads(Path(str(f) + ".trial.json").read_text()),
+            args.traces,
+            json.loads(args.observations.read_text()),
+        )
         write(Path(str(f) + ".arcs.json"), report)
         print(
             f,

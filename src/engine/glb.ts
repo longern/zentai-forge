@@ -420,5 +420,6 @@ export function readGarment(data: ArrayBuffer, mesh: MeshData) {
   const binding = !images.length && !coverage ? { vertices, parentOf, local } : undefined
   const support = { ...original, vertices: rasterCorners(mesh, vertices, parentOf, local) }
   const raster = parentOf && local ? conformSubdivision(mesh, support, parentOf, local) : support
-  return { coverage, binding, paint: { ...paint, images, raster } }
+  const surface = images.length ? { vertices, parentOf, local, groups } : undefined
+  return { coverage, binding, paint: { ...paint, images, raster, surface } }
 }

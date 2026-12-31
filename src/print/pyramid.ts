@@ -1,9 +1,26 @@
-import { bands } from './source.ts'
-import { tileSize, levels, type Source, type Tiles } from './plan.ts'
+import { bands, matchesUVMask } from './source.ts'
+import { tileSize, levels, type Source, type Size, type Tiles } from './plan.ts'
 
 // Build only the high-resolution levels. The smallest level doubles as
 // the lightweight texture for the 3D view. Tiles stay local to this design.
-export async function pyramid(source: Source, progress: (n: number) => void, preserveAlpha = false) {
+export async function pyramid(
+  source: Source,
+  progress: (n: number) => void,
+  preserveAlpha = false,
+) {
+  const sink = pyramidSink(source, preserveAlpha)
+  let onlyCoverage = !preserveAlpha
+  for await (const { y, height, pixels } of bands(source, tileSize)) {
+    if (onlyCoverage) onlyCoverage = matchesUVMask(source, y, height, pixels)
+    await sink.add(y, height, pixels)
+    progress((y + height) / source.height)
+  }
+  return { ...sink.finish(), onlyCoverage }
+}
+
+// Supply decoded print strips directly. The viewer must zoom into the
+// file the printer receives, never re-render the design in another UV.
+export function pyramidSink(source: Size, preserveAlpha = false) {
   const depth = levels(source),
     factor = 2 ** depth,
     tiles: Tiles = {}
@@ -11,14 +28,18 @@ export async function pyramid(source: Source, progress: (n: number) => void, pre
     Math.ceil(source.width / factor),
     Math.ceil(source.height / factor),
   )
-  const base = preview.getContext('2d')!
+  const base = preview.getContext('2d', { willReadFrequently: true })!
   base.fillStyle = 'white'
   if (!preserveAlpha) base.fillRect(0, 0, preview.width, preview.height)
   const block = new OffscreenCanvas(tileSize, tileSize)
-  const ctx = block.getContext('2d')!
+  const ctx = block.getContext('2d', { willReadFrequently: true })!
   const pending = new Map<string, OffscreenCanvas>()
-  for await (const { y, height, pixels } of bands(source, tileSize)) {
-    const rgba = new ImageData(new Uint8ClampedArray(pixels.buffer), source.width, height)
+  async function add(y: number, height: number, pixels: Uint8Array<ArrayBuffer>) {
+    const rgba = new ImageData(
+      new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.byteLength),
+      source.width,
+      height,
+    )
     for (let x = 0; x < source.width; x += tileSize) {
       const w = Math.min(tileSize, source.width - x)
       ctx.putImageData(rgba, -x, 0, x, 0, w, height)
@@ -38,7 +59,7 @@ export async function pyramid(source: Source, progress: (n: number) => void, pre
           pending.set(id, tile)
         }
         tile
-          .getContext('2d')!
+          .getContext('2d', { willReadFrequently: true })!
           .drawImage(
             block,
             0,
@@ -60,7 +81,6 @@ export async function pyramid(source: Source, progress: (n: number) => void, pre
         }
       }
     }
-    progress((y + height) / source.height)
   }
-  return { tiles, preview: preview.transferToImageBitmap() }
+  return { add, finish: () => ({ tiles, preview: preview.transferToImageBitmap() }) }
 }

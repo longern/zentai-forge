@@ -1,7 +1,7 @@
 import unittest
 import numpy as np
 
-from reaction import energy, reaction
+from reaction import bending, energy, reaction
 from verify import read_guards
 
 
@@ -14,7 +14,12 @@ class Forces(unittest.TestCase):
         z = np.array([[0.0, 0.0, 0.1], [2.2, 0.1, -0.1], [0.15, 1.8, 0.4], [0.8, 1.6, 0.5]])
         normals = np.tile([0.0, 0.0, 1.0], (4, 1))
         chart = {"xy": xy.ravel(), "seams": [dict(pairedPaperIds=[0, 1, 2, 3, 1, 1])]}
-        settings = dict(materialNPerM=[395.0, 290.0], lineNPerMPerMm=180.0, backingKPaPerMm=1.5)
+        settings = dict(
+            bendingRigidityMicroNm=4.0,
+            materialNPerM=[395.0, 290.0],
+            lineNPerMPerMm=180.0,
+            backingKPaPerMm=1.5,
+        )
         dual = (np.asarray([0]), np.array([[0.0, 1.0, 0.0]]))
         origin = z + 0.05
         rng = np.random.default_rng(442)
@@ -29,6 +34,21 @@ class Forces(unittest.TestCase):
                 d = rng.normal(size=z.shape)
                 val = (evaluate(z + 1.0e-6 * d)[0] - evaluate(z - 1.0e-6 * d)[0]) / 2.0e-6
                 self.assertAlmostEqual(val, float((g * d).sum()), places=5)
+
+    def test_joined_moment(self):
+        paper = np.array([[0, 2, 1], [4, 5, 3]])
+        sewn = np.array([[0, 2, 1], [0, 1, 3]])
+        # Independent material frames, with dissimilar lengths on the seam.
+        xy = np.array(
+            [[0.0, 0.0], [1.0, 0.0], [0.38, -1.0], [7.0, -6.62], [6.0, -5.0], [6.0, -7.0]]
+        )
+        z = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.38, -1.0, 0.0], [0.81, 0.0, 1.0]])
+        a, g = bending(z, xy, paper, sewn, 4.0)
+        self.assertAlmostEqual(a, 9.0)
+        np.testing.assert_allclose(g[2], [0.0, -9.0, 9.0], atol=1.0e-12)
+        value, grad = bending(z[[0, 1, 2, 3, 0, 1]], xy, paper, paper, 4.0)
+        self.assertEqual(value, 0)
+        self.assertFalse(grad.any())
 
     def test_cone(self):
         n = np.tile([1.0, 0.0, 0.0], (4, 1))

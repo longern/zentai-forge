@@ -1,11 +1,17 @@
 import { width, height } from '../engine/atlas.ts'
 import { traces, traceKinds, type TraceKind } from '../cut/traces.ts'
 import { encode, type Bytes } from './png.ts'
+import type { Lines } from './transfer/layout.ts'
 import type { Size } from './plan.ts'
 
 export type GuideMode = 'off' | 'outline' | 'visible' | 'all'
 const colors = { visible: '#007aa9', marks: '#ce2674', inferred: '#c56800' }
-export function guidePaths() {
+export function guidePaths(lines?: Lines) {
+  if (lines)
+    return [
+      { kind: 'visible' as const, path: new Path2D(Object.values(lines.net).join(' ')) },
+      { kind: 'marks' as const, path: new Path2D(Object.values(lines.cut).join(' ')) },
+    ]
   return traceKinds.map((kind) => ({
     kind,
     path: new Path2D(
@@ -47,8 +53,9 @@ export async function guideFile(
   cm: number,
   inferred: boolean,
   progress: (n: number) => void,
+  lines?: Lines,
 ) {
-  const paths = guidePaths()
+  const paths = guidePaths(lines)
   const strip = new OffscreenCanvas(Math.min(3072, size.width), 96)
   const g = strip.getContext('2d', { willReadFrequently: true })!
   const sx = size.width / width,
@@ -62,7 +69,7 @@ export async function guideFile(
         g.resetTransform()
         g.clearRect(0, 0, strip.width, strip.height)
         g.setTransform(sx, 0, 0, sy, -x, -y)
-        drawGuides(g, paths, inferred, Math.max(1 / sx, 0.4))
+        drawGuides(g, paths, inferred, Math.max(1 / sx, lines?.cut ? (0.3 * 120) / cm : 0.4))
         const data = g.getImageData(0, 0, w, h).data
         for (let j = 0; j < h; j++)
           out.set(data.subarray(j * w * 4, (j + 1) * w * 4), 4 * (j * size.width + x))

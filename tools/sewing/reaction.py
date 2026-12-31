@@ -69,6 +69,53 @@ def membrane(z, tri, sheet, direction, law, dual):
     return float(energy @ area), grad, area, barriers
 
 
+def bending(z, material, paper, tri, rigidity):
+    """Cross-edge slopes on the two material charts, before or after welding.
+
+    Energy in µN m, gradient in mN. Within one piece the tangential
+    derivatives already agree. Across a seam only the inward derivatives
+    are compared, in the separate material frames of the two cuts.
+    """
+    pts = material[paper]
+    edges = pts[:, 1:] - pts[:, :1]
+    twice = np.linalg.det(edges)
+    require(twice.min() > 2.0e-7, "degenerate triangle in bending audit")
+    inv = np.linalg.inv(edges)
+    g = inv @ (z[tri[:, 1:]] - z[tri[:, :1]])
+
+    # Match the active degrees of freedom. Unsewn edges have no partner.
+    ends = np.stack((tri.ravel(), np.roll(tri, -1, axis=1).ravel()), axis=1)
+    u, v = np.sort(ends, axis=1).astype(np.int64).T
+    code = u * len(z) + v
+    order = np.argsort(code)
+    paired = np.flatnonzero(np.diff(code[order]) == 0)
+    left, right = order[paired], order[paired + 1]
+    require(np.array_equal(ends[left], ends[right, ::-1]), "inconsistent bending hinge")
+    axis = (np.roll(pts, -1, axis=1) - pts).reshape(-1, 2)
+
+    def side(e):
+        face = e // 3
+        length = norm(axis[e])
+        inward = (axis[e, ::-1] * [-1.0, 1.0]) / length[:, None]
+        slope = np.einsum("ij,ijk->ik", inward, g[face])
+        return length, twice[face] / length, inward, slope
+
+    a, h, n, x = side(left)
+    b, j, m, y = side(right)
+    jump = x + y
+    derivative = ((1.5 * rigidity) * (a + b) / (h + j))[:, None] * jump
+    value = 0.5 * np.sum(derivative * jump)
+    face = np.zeros_like(g)
+    np.add.at(face, left // 3, n[:, :, None] * derivative[:, None, :])
+    np.add.at(face, right // 3, m[:, :, None] * derivative[:, None, :])
+    pair = inv.transpose(0, 2, 1) @ face
+    out = np.zeros_like(z)
+    np.add.at(out, tri[:, 1:], pair)
+    np.add.at(out, tri[:, 0], -pair.sum(1))
+    return value, out
+
+
+
 def line_forces(z, material, paths, line):
     grad = np.zeros_like(z)
     value = 0.0
@@ -86,6 +133,11 @@ def line_forces(z, material, paths, line):
 def energy(z, initial, n, tri, paper, t, report, dual, open_lips):
     mat = np.asarray(paper["xy"]).reshape(-1, 2) * [1.0, -1.0]
     value, gradient, area, barriers = membrane(z, tri, mat[t], n, report["materialNPerM"], dual)
+    stiffness = report.get("bendingRigidityMicroNm", 0)
+    if stiffness:
+        flex, df = bending(z, mat, t, tri, stiffness)
+        value += flex
+        gradient += df
     if open_lips:
         extra, d = line_forces(z, mat, paper["seams"], report["lineNPerMPerMm"])
         value += extra

@@ -1,485 +1,365 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { Box, RotateCw, SlidersHorizontal } from 'lucide-preact'
-import { download, type Artwork } from '../engine/art'
-import type { MeshData } from '../engine/mesh'
+import { useLayoutEffect, useMemo, useState } from 'preact/hooks'
+import { ChevronDown, Focus, Scan, ScanLine, Shirt, StretchHorizontal } from 'lucide-preact'
+import type { Artwork, Design } from '../engine/art'
 import type { Readback } from '../print/plan'
-import { checkPrintScale, sewnField, sewnPrintGLB, type PrintedLayer } from '../print/sewn'
-import { locateStretch, stretchDetail, tightestStep, type StretchTarget } from '../print/stretch'
+import { sewnField, type PrintedLayer } from '../print/sewn'
+import {
+  locateLoad,
+  locateStretch,
+  stretchDetail,
+  tightestStep,
+  type StretchTarget,
+} from '../print/stretch'
 import StretchReview from './StretchReview'
-import { pattern } from '../simulation/pattern'
-import { type Field } from '../simulation/field'
-import { runRevision, runTrial } from '../simulation/sewn/client'
-import type { Revision } from '../simulation/sewn/revise'
-import { seamName } from '../simulation/sewn/labels'
+import type { Field } from '../simulation/field'
+import { wornSeam } from '../simulation/sewn/labels'
 import { atClosure } from '../simulation/sewn/frames'
 import type { Trial } from '../simulation/sewn/trial'
-import type { Fabric } from '../simulation/stitch'
+import { overlay, type Proof } from '../print/proof'
 
-export type PrintView = Artwork & { field?: Field }
+export type PrintView = Artwork & { field?: Field; sheet?: Design; zoom?: Field['focus'] }
+
 type Props = {
-  mesh: MeshData
-  cm: number
+  art: Design
   active: boolean
-  image: Artwork & { readback: Readback }
+  trial: Trial
+  proof?: Proof
+  net?: Float32Array
+  readback?: Readback
   show: (view?: PrintView) => void
-  back: () => void
   reveal: () => void
 }
-type Saved = { trial: Trial; recorded: boolean }
-type Comparison = { first: Trial; retest: Trial; adjusted: Revision; enabled: boolean }
-const layers = { art: '印花', pieces: '缝片', stretch: '伸长', load: '载荷' } as const
 
-export default function PrintedSuit({ mesh, cm, active, image, show, reveal, back }: Props) {
-  const [fabric, setFabric] = useState<Fabric>('CL02')
-  const [graded, grade] = useState(false)
-  const [free, release] = useState(false)
-  const [layer, setLayer] = useState<PrintedLayer>('art')
+const parts = {
+  all: '全身',
+  feet: '脚底',
+  left: '左手掌',
+  right: '右手掌',
+  chest: '胸前',
+  back: '后背',
+}
+type Part = keyof typeof parts
+const layers = { art: '图案', pieces: '裁片', stretch: '拉伸', load: '压力' }
+type Layer = PrintedLayer | 'errors' | 'distortion' | 'source'
+
+// Frame the same region of both meshes, in the wearer's coordinate system.
+// Panel names use the *front drawing's* left/right, opposite the wearer's.
+function framePart(part: Part, trial: Trial): Field['focus'] {
+  if (part === 'all') return
+  const { block: b, points } = trial
+  const ids = new Set<number>()
+  const palm = part === 'left' || part === 'right'
+  const side = part === 'left' ? 'R' : 'L'
+  const torso = part === 'chest' || part === 'back'
+  const seams = torso
+    ? b.seams.filter(({ key }) => /^(frontArm|backArm|waistDart|side)-/.test(key))
+    : []
+  if (torso) {
+    for (const s of seams) for (const i of s.points) ids.add(b.weld[i])
+  } else {
+    for (let f = 0; f < b.panel.length; f++) {
+      const key = b.panels[b.panel[f]]
+      if (palm ? key === 'C-' + side || key === 'D-' + side : key.startsWith('B-'))
+        for (let i = f * 3; i < f * 3 + 3; i++) ids.add(b.sewn[i])
+    }
+  }
+  if (!ids.size) return
+  const segments = new Float32Array(ids.size * 3)
+  let i = 0
+  for (const id of ids) for (let j = 0; j < 3; j++) segments[i++] = points[id * 4 + j] * 0.001
+  return {
+    segments,
+    seam: -100 - Object.keys(parts).indexOf(part),
+    pitch: palm ? -0.88 : torso ? 0 : -Math.PI / 2,
+    yaw: palm ? (side === 'R' ? 1.25 : -1.25) : part === 'back' ? Math.PI : 0,
+  }
+}
+
+export default function PrintedSuit({
+  art,
+  active,
+  trial,
+  proof,
+  net,
+  readback,
+  show,
+  reveal,
+}: Props) {
+  const [part, zoom] = useState<Part>('all')
+  const [style, styleAs] = useState<Layer>('art')
   const [seam, select] = useState(-2)
+  const [spot, locatePressure] = useState(false)
   const [target, locate] = useState<StretchTarget>()
   const [stage, seek] = useState(1)
-  const [version, rerun] = useState(0)
-  const [progress, setProgress] = useState('')
-  const [error, fail] = useState('')
-  const [saving, save] = useState(false)
-  const [problem, setProblem] = useState('')
-  const job = useRef<AbortController | undefined>(undefined)
-  const tuning = useRef<AbortController | undefined>(undefined)
-  const [adjusting, status] = useState('')
-  const [comparison, compare] = useState<Comparison>()
-  const mode = graded ? 'balanced' : cm
-  // Geometry is independent of ink. Refuse reuse across mandrels, grades,
-  // materials and support conditions. Never cache a preview texture here.
-  const cache = useMemo(() => new Map<string, Saved>(), [mesh])
-  const live = useMemo(() => new Set<string>(), [mesh])
-  const p = useMemo(() => pattern(mesh), [mesh])
-  const key = mode + '-' + fabric
-  const id = key + (free ? '-free' : '-supported')
-  const [saved, setSaved] = useState<{ id: string; cache: typeof cache; value: Saved }>()
-  const current = saved?.cache === cache && saved.id === id ? saved.value : undefined
-  const first = cache.get(key + '-supported')?.trial
-  const retest = cache.get(key + '-free')?.trial
-  const pair =
-    comparison && comparison.first === first && comparison.retest === retest
-      ? comparison
-      : undefined
-  const revision = pair?.enabled ? pair.adjusted : undefined
-  const supported = revision?.supported ?? first
-  const contact = revision?.contact ?? retest
-  const trial = current && (free ? contact : supported)
-  useEffect(() => {
-    if (!active) return
-    const controller = new AbortController()
-    const { signal } = controller
-    const report = (msg: string, n = 0) => {
-      if (!signal.aborted) setProgress(n ? msg + ' · ' + n + ' 步' : msg)
-    }
-    fail('')
-    setProgress('读取试缝纸样…')
-    const solve = async () => {
-      let value = cache.get(id)
-      if (!value && fabric === 'CL02' && !live.has(key)) {
-        const pair = await import('../simulation/sewn/snapshot')
-          .then(({ recordedTrials }) => recordedTrials(p, signal, mode))
-          .catch(() => undefined)
-        signal.throwIfAborted()
-        if (pair) {
-          cache.set(key + '-supported', { trial: pair.supported, recorded: true })
-          cache.set(key + '-free', { trial: pair.contact, recorded: true })
-          value = cache.get(id)
-        }
-      }
-      if (!value) {
-        let base = cache.get(key + '-supported')
-        if (!base) {
-          const trial = await runTrial(p, fabric, mode, signal, report)
-          signal.throwIfAborted()
-          checkPrintScale(trial, cm)
-          base = { trial, recorded: false }
-          cache.set(key + '-supported', base)
-        }
-        value = free
-          ? {
-              trial: await runTrial(p, fabric, mode, signal, report, base.trial.paper),
-              recorded: false,
-            }
-          : base
-      }
-      signal.throwIfAborted()
-      checkPrintScale(value.trial, cm)
-      cache.set(id, value)
-      setSaved({ id, cache, value })
-    }
-    solve().catch((e) => {
-      if (!signal.aborted)
-        fail(e instanceof Error && /[一-龥]/.test(e.message) ? e.message : '无法完成试缝，请重试。')
-    })
-    return () => controller.abort()
-  }, [active, cache, live, p, mode, cm, key, id, free, fabric, version])
-
-  useEffect(() => {
-    job.current?.abort()
-    setProblem('')
-    seek(1)
-    return () => job.current?.abort()
-  }, [trial, image.readback, active])
-
-  function stopAdjusting() {
-    tuning.current?.abort()
-    tuning.current = undefined
-    status('')
-  }
-  useLayoutEffect(() => {
-    stopAdjusting()
-    return () => tuning.current?.abort()
-  }, [cache, id, active, cm, image.readback])
-
-  async function adjust() {
-    if (!first || !retest || !graded || tuning.current || saving) return
-    const controller = (tuning.current = new AbortController())
-    const { signal } = controller
-    status('准备调整净样…')
-    setProblem('')
-    try {
-      const adjusted = await runRevision(
-        p,
-        fabric,
-        { paper: retest.paper, closed: retest.points },
-        signal,
-        (label, n) => {
-          if (!signal.aborted) status(n ? label + ' · ' + n + ' 步' : label)
-        },
-      )
-      signal.throwIfAborted()
-      const { supported, contact } = adjusted
-      for (const item of [supported, contact]) checkPrintScale(item, cm)
-      if (
-        !supported.report.digitalPass ||
-        !contact.report.digitalPass ||
-        supported.paper.length !== contact.paper.length ||
-        !supported.paper.every((v, i) => v === contact.paper[i])
-      )
-        throw Error('调整后两次试缝未能通过同一份纸样的复核。')
-      compare({ first, retest, adjusted, enabled: true })
-      reveal()
-    } catch (e) {
-      if (!signal.aborted)
-        setProblem(
-          e instanceof Error && /[一-龥]/.test(e.message)
-            ? e.message
-            : '调整未完成，已保留首次试缝。',
-        )
-    } finally {
-      if (controller === tuning.current) stopAdjusting()
-    }
-  }
-
+  const ink = !!(readback && net && proof)
+  const layer: Layer = ink
+    ? style
+    : style === 'pieces' || style === 'stretch' || style === 'load'
+      ? style
+      : 'source'
+  const compare = layer === 'source' || layer === 'errors' || layer === 'distortion'
+  const pressure = layer === 'load' && spot ? trial.report.load : undefined
+  const close = useMemo(() => framePart(part, trial), [part, trial])
   const frame = useMemo(() => {
-    if (!trial || layer !== 'art' || stage === 1) return
+    if (!active || layer !== 'art' || stage === 1) return
     return atClosure(trial, stage * (trial.waypoint ? 3 : 2))
-  }, [trial, layer, stage])
+  }, [active, trial, layer, stage])
   const detail = useMemo(() => {
-    if (active && layer === 'stretch' && trial && target) return stretchDetail(trial, target)
+    if (active && layer === 'stretch' && target) return stretchDetail(trial, target)
   }, [active, layer, trial, target])
-  function review(where?: StretchTarget) {
-    setLayer('stretch')
+  const preview = useMemo(() => {
+    if (!active) return
+    try {
+      if (layer === 'source') return { art }
+      if (layer === 'errors' || layer === 'distortion')
+        return { art: { canvas: art.canvas, name: art.name, binding: overlay(proof!, layer) } }
+      const field = sewnField(trial, layer, seam !== -2, seam, frame, net)
+      return {
+        art: {
+          canvas: art.canvas,
+          name: art.name,
+          readback: layer === 'art' ? readback : undefined,
+          field: pressure
+            ? locateLoad(trial, field)
+            : detail
+              ? locateStretch(trial, field, detail)
+              : field,
+        },
+      }
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : '无法显示试穿效果。' }
+    }
+  }, [active, art, trial, layer, seam, frame, detail, pressure, net, readback, proof])
+  useLayoutEffect(() => {
+    if (!active) return
+    show(preview?.art ? { ...preview.art, zoom: close } : undefined)
+    return () => show()
+  }, [active, preview, close, show])
+  function change(next: Layer) {
+    locatePressure(false)
+    styleAs(next)
+    locate(undefined)
     seek(1)
-    locate(where)
-    select(-2)
+    if (seam >= 0) select(-2)
     reveal()
   }
-  const preview = useMemo(() => {
-    if (!active || !trial) return
-    try {
-      const field = sewnField(trial, layer, seam !== -2, seam, frame)
-      return { field: detail ? locateStretch(trial, field, detail) : field }
-    } catch (e) {
-      return { error: e instanceof Error ? e.message : '无法匹配印花与缝片。' }
-    }
-  }, [active, trial, layer, seam, frame, detail])
-  useLayoutEffect(() => {
-    if (!active) return
-    show(preview?.field ? { ...image, field: preview.field } : undefined)
-    return () => show()
-  }, [active, preview, image, show])
-
-  async function saveModel() {
-    if (!trial || saving) return
-    const controller = (job.current = new AbortController())
-    save(true)
-    setProblem('')
-    try {
-      const bytes = await sewnPrintGLB(trial, image.readback, cm, controller.signal)
-      if (!controller.signal.aborted)
-        download(
-          new Blob([bytes], { type: 'model/gltf-binary' }),
-          'Zentai-sewn-' + id + (revision ? '-revised' : '') + '-review.glb',
-        )
-    } catch (e) {
-      if (!controller.signal.aborted)
-        setProblem(e instanceof Error ? e.message : '试缝模型导出失败')
-    } finally {
-      if (job.current === controller) save(false)
-    }
+  function review(where?: StretchTarget) {
+    change('stretch')
+    select(-2)
+    zoom('all')
+    locate(where)
   }
-  function repeat() {
-    const v = cache.get(id)
-    if (v?.recorded) live.add(key)
-    if (!free || v?.recorded) {
-      // A new grade invalidates the result obtained on the old fixed net.
-      cache.delete(key + '-free')
-      cache.delete(key + '-supported')
-    } else cache.delete(id)
-    compare(undefined)
-    setSaved(undefined)
-    rerun(version + 1)
+  function choosePart(p: Part) {
+    locatePressure(false)
+    select(-2)
+    zoom(p)
+    locate(undefined)
+    seek(1)
+    reveal()
   }
   if (!active) return null
-  const r = trial?.report
-  const message = error || preview?.error
-  const both = supported && contact && supported.report.digitalPass && contact.report.digitalPass
-  const otherFailed = (free ? supported : contact)?.report.digitalPass === false
-  const actions = (
-    <footer class="actions">
-      <button
-        class="primary"
-        disabled={!r || !!message || saving || !!adjusting}
-        onClick={saveModel}
-      >
-        <Box />
-        {saving ? '正在打包模型…' : '下载带印花的试缝 GLB'}
-      </button>
-      <button class="reset" onClick={back}>
-        {!r && !message ? '取消试缝' : '返回平面版图'}
-      </button>
-    </footer>
-  )
   return (
-    <>
-      <div class="panel-scroll import print">
-        <section class="printed-suit" aria-label="本次印花的缝合成衣">
-          <div class="choices" role="group" aria-label="成衣显示">
+    <section class="garment" aria-label="试穿效果">
+      {preview?.error && (
+        <p role="alert" class="error">
+          {preview.error}
+        </p>
+      )}
+      <div class="inspect-tools">
+        <label class="pocket">
+          <Scan size={17} />
+          {parts[part]} <ChevronDown size={14} />
+          <select
+            aria-label="查看部位"
+            value={part}
+            onChange={(e) => choosePart(e.currentTarget.value as Part)}
+          >
+            {Object.entries(parts).map(([id, label]) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label class="pocket">
+          <Shirt size={17} />
+          {layer === 'source'
+            ? '原设计'
+            : layer === 'errors'
+              ? '色差'
+              : layer === 'distortion'
+                ? '形变'
+                : layers[layer]}{' '}
+          <ChevronDown size={14} />
+          <select
+            aria-label="显示内容"
+            value={layer}
+            onChange={(e) => change(e.currentTarget.value as Layer)}
+          >
             {(Object.keys(layers) as PrintedLayer[]).map((k) => (
-              <button
-                key={k}
-                aria-pressed={layer === k}
-                onClick={() => {
-                  setLayer(k)
-                  locate(undefined)
-                  seek(1)
-                  reveal()
-                }}
-              >
+              <option key={k} value={k} disabled={k === 'art' && !ink}>
                 {layers[k]}
-              </button>
+              </option>
             ))}
+            <option value="source">原设计</option>
+            {ink && (
+              <optgroup label="在原设计上标出">
+                <option value="errors">色差</option>
+                <option value="distortion">形变</option>
+              </optgroup>
+            )}
+          </select>
+        </label>
+        {ink ? (
+          <button
+            class="compare-suit"
+            aria-pressed={layer === 'source'}
+            onClick={() => change(layer === 'source' ? 'art' : 'source')}
+          >
+            {layer === 'source' ? '看试穿' : '看原设计'}
+          </button>
+        ) : (
+          <button
+            class="compare-suit"
+            onClick={() => change(layer === 'pieces' ? 'source' : 'pieces')}
+          >
+            {layer === 'pieces' ? '看原设计' : '看裁片'}
+          </button>
+        )}
+      </div>
+      {layer === 'stretch' || layer === 'load' ? (
+        <>
+          <div class="suit-key">
+            <span>0</span>
+            <i />
+            <span>{layer === 'stretch' ? '拉长 50% 及以上' : '3 kPa 以上'}</span>
           </div>
-          {message ? (
-            <div role="alert" class="suit-state warn">
-              {message} <button onClick={repeat}>重试</button>
-            </div>
-          ) : !r ? (
-            <div role="status" class="suit-state">
-              <i class="loader" />
-              {progress || '正在准备试缝…'}
-            </div>
-          ) : (
-            <div
-              class={'suit-state ' + (r.digitalPass && !otherFailed ? 'pass' : 'warn')}
-              role="status"
-            >
-              <div class="suit-status-title">
-                <b>
-                  {!r.digitalPass
-                    ? '当前试缝未通过'
-                    : both
-                      ? '两种约束均通过'
-                      : otherFailed
-                        ? free
-                          ? '仅接触通过，弹性定位未通过'
-                          : '弹性定位通过，仅接触未通过'
-                        : '当前站姿通过'}
-                </b>
-                <button aria-pressed={!!detail} onClick={() => review(detail ? undefined : 'peak')}>
-                  {detail ? '查看全身' : '定位峰值'}
-                </button>
-              </div>
-              <span>拉合最大缝隙 {r.seams.gapMax.toFixed(2)} mm</span>
-              <span>合缝峰值伸长 {(100 * r.closed.peak).toFixed(1)}%</span>
-            </div>
-          )}
-          {detail && !message && <StretchReview detail={detail} change={review} />}
-          <div class="suit-options">
-            <label>
-              纸样
-              <select
-                aria-label="成衣纸样"
-                value={graded ? 'balanced' : 'printed'}
-                onChange={(e) => {
-                  grade(e.currentTarget.value === 'balanced')
-                  reveal()
-                }}
-              >
-                <option value="printed">按印宽 · {cm} cm</option>
-                <option value="balanced">平衡放码</option>
-              </select>
-            </label>
-            <label>
-              缝线
-              <select
-                aria-label="成衣缝线"
-                value={String(detail?.row?.seam ?? seam)}
-                onChange={(e) => {
-                  const next = +e.currentTarget.value
-                  if (layer === 'stretch' && next >= 0 && trial) {
-                    review(tightestStep(trial, next))
-                    return
-                  }
-                  locate(undefined)
-                  select(next)
-                  reveal()
-                }}
-              >
-                <option value="-2">隐藏</option>
-                <option value="-1">全部缝线</option>
-                {trial?.block.seams.map(({ key }, i) => (
-                  <option key={key} value={String(i)}>
-                    {String(i + 1).padStart(2, '0')} · {seamName(key)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          {r && !message && (
+          {pressure ? (
             <>
-              {layer === 'stretch' || layer === 'load' ? (
-                <p class="suit-key">
-                  <span>{layer === 'load' ? '估算载荷' : '主伸长'} 0</span>
-                  <i />
-                  <span>{layer === 'stretch' ? '≥ 50%' : '≥ 3 kPa'}</span>
-                </p>
-              ) : null}
-              {layer === 'stretch' && !detail && seam >= 0 && trial && (
-                <button class="row-btn" onClick={() => review(tightestStep(trial, seam))}>
-                  定位这条缝线伸长最大的一段
-                </button>
-              )}
-              {r.digitalPass && layer === 'art' && (
-                <label class="suit-scrub">
-                  <span>{frame?.label ?? '合缝'}</span>
-                  <input
-                    aria-label="印花合缝进度"
-                    type="range"
-                    min="0"
-                    max="1"
-                    step=".005"
-                    value={stage}
-                    onInput={(e) => seek(+e.currentTarget.value)}
-                  />
-                  <button onClick={() => seek(stage === 1 ? 0 : 1)}>
-                    {stage === 1 ? '分开' : '合缝'}
-                  </button>
-                </label>
-              )}
-              <p class="print-origin">
-                {image.name} ·{' '}
-                {graded ? '图案随纸样放码，当前印花文件未改动。' : '沿原净线取图，按本次印宽试缝。'}
-                {current?.recorded ? '使用同条件 WebGPU 试缝存档。' : '本机 WebGPU 试缝。'}
-                {r.adjustment && `已联合调整 ${r.adjustment.rounds.length} 轮。`}
-              </p>
-              {!r.digitalPass && (
-                <p class="warn">
-                  {[
-                    ...new Set([
-                      ...r.failures,
-                      ...(!r.corePass ? ['躯干缩量超范围'] : []),
-                      ...(!r.bandPass ? ['颈部或四肢缩量超范围'] : []),
-                    ]),
-                  ].join('、')}
-                  。{!graded && '可切换到平衡放码对照。'}
-                </p>
-              )}
-            </>
-          )}
-          <div class="suit-options">
-            <label>
-              面料
-              <select
-                aria-label="成衣面料"
-                value={fabric}
-                onChange={(e) => setFabric(e.currentTarget.value as Fabric)}
-              >
-                <option value="CL02">CL02 · 氨纶 16%</option>
-                <option value="CL03">CL03 · 氨纶 15%</option>
-              </select>
-            </label>
-            <label>
-              人台
-              <select
-                aria-label="成衣人台约束"
-                value={free ? 'free' : 'supported'}
-                onChange={(e) => release(e.currentTarget.value === 'free')}
-              >
-                <option value="supported">弹性定位</option>
-                <option value="free">仅接触</option>
-              </select>
-            </label>
-          </div>
-          {r &&
-            !message &&
-            graded &&
-            r.customBody &&
-            (pair ? (
-              <div class="choices" role="group" aria-label="比较放码结果">
-                <button
-                  aria-pressed={!pair.enabled}
-                  onClick={() => compare({ ...pair, enabled: false })}
-                >
-                  首次放码
-                </button>
-                <button
-                  aria-pressed={pair.enabled}
-                  onClick={() => compare({ ...pair, enabled: true })}
-                >
-                  联合调整
-                </button>
+              <div class="fit-row">
+                <strong>{pressure.hotspot.zone} · 压力最高</strong>
+                <button onClick={() => choosePart('all')}>查看全身</button>
               </div>
-            ) : !retest ? (
-              <button class="row-btn" disabled={saving} onClick={() => release(true)}>
-                用同一纸样复测仅接触
-              </button>
-            ) : (
-              !both &&
-              (adjusting ? (
-                <div class="suit-state" role="status">
-                  <i class="loader" />
-                  {adjusting}
-                  <button onClick={stopAdjusting}>取消调整</button>
-                </div>
-              ) : (
-                <button class="row-btn" disabled={saving} onClick={adjust}>
-                  <SlidersHorizontal />
-                  按两次试缝调整纸样
-                </button>
-              ))
-            ))}
-          {r && !message && !adjusting && (
-            <button class="row-btn" disabled={saving} onClick={repeat}>
-              <RotateCw />
-              本机重新试缝
-            </button>
-          )}
-          {problem && (
-            <p class="error" role="alert">
-              {problem}
+              <details class="readings">
+                <summary>
+                  查看压力估算<span>约 {pressure.peak.toFixed(2)} kPa</span>
+                </summary>
+                <p>黄圈标出站立时估算压力最高的点。单点数值受网格疏密影响，实际压力需试穿测量。</p>
+                {pressure.hotspot.patches.map((patch) => (
+                  <div key={patch.radiusMm} class="fit-row">
+                    <span>周围 {patch.radiusMm} 毫米内平均</span>
+                    <span>
+                      {patch.nodes > 1 ? patch.meanKPa.toFixed(2) + ' kPa' : '仅一个测点'}
+                    </span>
+                  </div>
+                ))}
+              </details>
+            </>
+          ) : layer === 'load' ? (
+            <p>暖色区域受力更大。颜色来自静止站姿的估算，实际压力需试穿测量。</p>
+          ) : null}
+        </>
+      ) : layer === 'errors' && proof ? (
+        <p>橙红色表示有采样点与原图颜色不符，共 {proof.overall.failed.toLocaleString()} 个点。</p>
+      ) : layer === 'distortion' ? (
+        <p>橙红色标出图案摊平后变形较大的位置。想看哪里最紧，请选「拉伸」。</p>
+      ) : null}
+      {detail && (
+        <>
+          <div class="fit-row">
+            <strong>{detail.row?.title ?? '局部拉伸'}</strong>
+            <button onClick={() => review()}>查看全身</button>
+          </div>
+          {detail.peak && (
+            <p>
+              这里拉伸最多。10 厘米的布相当于拉到 {(10 * (1 + detail.peak.extension)).toFixed(1)}{' '}
+              厘米。
             </p>
           )}
-          <p>
-            印花取自导出文件的缩略图。净线含推断，未计缝份厚度和穿脱结构。合身度与压强须打样确认。
-          </p>
-        </section>
-        {detail && actions}
+          <details class="readings">
+            <summary>查看测量数据</summary>
+            <StretchReview detail={detail} change={review} />
+          </details>
+        </>
+      )}
+      {layer === 'art' && trial.report.digitalPass && (
+        <label class="progress-sew">
+          <button type="button" onClick={() => seek(stage === 1 ? 0 : 1)}>
+            {stage === 1 ? '拆开' : '缝合'}
+          </button>
+          <input
+            aria-label="缝合进度"
+            type="range"
+            min="0"
+            max="1"
+            step=".005"
+            value={stage}
+            onInput={(e) => seek(+e.currentTarget.value)}
+          />
+          <span>
+            {stage === 1 ? '已缝合' : stage === 0 ? '已拆开' : (frame?.label ?? '缝合中')}
+          </span>
+        </label>
+      )}
+      <div class="inspect-extra">
+        {layer === 'load' ? (
+          !spot && (
+            <button
+              onClick={() => {
+                choosePart('all')
+                locatePressure(true)
+              }}
+            >
+              <Focus size={18} />
+              查看受力点
+            </button>
+          )
+        ) : (
+          <button
+            onClick={() => review(detail ? undefined : 'peak')}
+            disabled={!!detail && !!detail.peak}
+          >
+            <StretchHorizontal size={18} />
+            {detail?.peak ? '已定位' : '查看最紧处'}
+          </button>
+        )}
+        <label class="pocket">
+          <ScanLine size={16} />
+          {!compare && (seam !== -2 || detail?.row) ? '已显示缝线' : '查看缝线'}{' '}
+          <ChevronDown size={14} />
+          <select
+            aria-label="成衣缝线"
+            value={String(compare ? -2 : (detail?.row?.seam ?? seam))}
+            onChange={(e) => {
+              const next = +e.currentTarget.value
+              locatePressure(false)
+              if (layer === 'stretch' && next >= 0) return review(tightestStep(trial, next))
+              if (compare) change(ink ? 'art' : 'pieces')
+              zoom('all')
+              locate(undefined)
+              select(next)
+              reveal()
+            }}
+          >
+            <option value="-2">隐藏缝线</option>
+            <option value="-1">全部缝线</option>
+            {trial.block.seams.map(({ key }, i) => (
+              <option key={key} value={i}>
+                {wornSeam(key)}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
-      {!detail && actions}
-    </>
+      {!compare && !detail && seam >= 0 && (
+        <div class="fit-row">
+          <span>{wornSeam(trial.block.seams[seam].key)}</span>
+          <button onClick={() => review(tightestStep(trial, seam))}>
+            <Focus size={16} />
+            看拉伸
+          </button>
+        </div>
+      )}
+    </section>
   )
 }

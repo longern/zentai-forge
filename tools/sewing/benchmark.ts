@@ -36,10 +36,12 @@ async function refinement(edges: number[]) {
     const a = edges[j],
       b = edges[j + 1]
     if (![a, b].every((v) => Number.isInteger(v) && v >= 0 && v < i)) throw Error('加密父边不匹配')
-    for (const field of [block.raw, block.balanced])
-      for (const k of [0, 1])
-        if (Math.fround((field[a * 2 + k] + field[b * 2 + k]) * 0.5) !== field[i * 2 + k])
-          throw Error('加密中点不匹配')
+    for (const k of [0, 1]) {
+      const mid = (field: ArrayLike<number>) => (field[a * 2 + k] + field[b * 2 + k]) * 0.5
+      const j = i * 2 + k
+      if (Math.fround(mid(block.raw)) !== block.raw[j] || mid(block.balanced) !== block.balanced[j])
+        throw Error('加密中点不匹配')
+    }
   }
   block.refinement = { coarse, paperEdges: Uint16Array.from(edges) }
 }

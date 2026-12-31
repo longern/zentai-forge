@@ -1,4 +1,5 @@
-import { materialSupport } from './criteria.ts'
+import { hinges } from './curvature.ts'
+import { bendingRigidityMicroNm, materialSupport } from './criteria.ts'
 import { Vector3 } from 'three'
 import { fabrics, type Fabric } from '../stitch.ts'
 import { packLinks, type Stepper } from '../stitchGPU.ts'
@@ -99,6 +100,7 @@ export function assemble(
       K[i] += directional * A * (gx[j] ** 2 + gy[j] ** 2)
     }
   }
+  const bend = hinges(paper, b.triangles, t, K, bendingRigidityMicroNm)
   const stitches = stations(b, paper)
   if (open)
     for (const { a, b: c, mm } of stitches) {
@@ -123,6 +125,9 @@ export function assemble(
     links.push(...corners[i])
     ni[j + 9] = links.length
     links.push(...ties[i])
+    // The WebGPU gather already handles weighted differences. A signed
+    // pair weight is one entry of a positive semidefinite hinge matrix.
+    for (const [neighbor, w] of bend[i]) links.push(neighbor, w)
     ni[j + 10] = links.length
     const pos = startClosed ? startClosed[i].clone() : centre.clone()
     if (ties[i].length) {

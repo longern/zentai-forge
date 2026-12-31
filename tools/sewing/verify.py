@@ -410,7 +410,9 @@ def glb_check(path, points, t, panel, paths, report, names, format_id):
         require(meta.get("bandPass") is report["bandPass"], "GLB limb screen")
     if format_id == "ZF-SEWN-3":
         require(meta.get("tightAnkles") == report["tightAnkles"], "GLB ankle exception")
-    for key in ("template", "mode", "fabric", "lineNPerMPerMm", "backingKPaPerMm"):
+    for key in ("template", "mode", "fabric", "lineNPerMPerMm", "backingKPaPerMm", "bendingRigidityMicroNm"):
+        if key == "bendingRigidityMicroNm" and key not in report:
+            continue
         require(meta[key] == report[key], "GLB " + key)
     require(meta["fixedPaper"] is report.get("fixedPaper", False), "GLB fixed paper")
     require(meta.get("adjustment") == report.get("adjustment"), "GLB joint adjustment")
@@ -535,6 +537,7 @@ def audit(data, lib, glb=None, block=None, default_cm=None):
         r["materialNPerM"] == {"CL02": [395, 290], "CL03": [271, 184]}[r["fabric"]],
         "fabric stiffness",
     )
+    require(0 <= r.get("bendingRigidityMicroNm", 0) < float("inf"), "invalid bending rigidity")
     require(r["lineNPerMPerMm"] > 0 and r["backingKPaPerMm"] >= 0, "support")
     require(r["mmPerPixel"] > 0, "sheet scale")
     near(r["mmPerPixel"] * 120, r["sheetWidthCm"], "sheet width")

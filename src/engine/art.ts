@@ -1,3 +1,4 @@
+import type { Lines } from '../print/transfer/layout.ts'
 import { guidePaths, drawGuides } from '../print/guides.ts'
 import { prepare, type Controls } from '../print/client.ts'
 import { maxImage, type Tiles, type Size, type Source, type Readback } from '../print/plan.ts'
@@ -23,6 +24,7 @@ export type Design = Artwork & {
   source: Source
   tiles: Tiles
   previewSize: Size
+  fitted?: Lines
 }
 export function download(file: Blob, name: string) {
   const a = document.createElement('a'),

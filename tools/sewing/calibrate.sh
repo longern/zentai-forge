@@ -119,6 +119,45 @@ if [[ "$branch" == primary ]]; then
     --tape-weight 6900 --tape-low 1.052 --tape-high 1.126 --contact --gap-weight .017 \
     --load-weight .065 --limit 1.368 --stretch-cost 180 --outline-goal 35 --outline-weight .022 \
     --outline-peak 46 --margin-mm 1.85 --margin-weight 1650
+  # Re-estimate material and surface together with the traced contour as
+  # a curvature prior. Only the net is retained. Re-solve it at each stage.
+  replay_pair "$stage/base" "$stage/candidate.zfsew"
+  python3 -u "$src/fairing.py" "$stage/candidate.zfsew" "$stage/base" "$out/A4" --name "$id-A4"
+  stage="$out/A4"
+  advance B parent --lips --source --seam 880 --feed .087 --goal 9.7 --slip-weight 115 \
+    --slip-start 11.25 --peak 280 --high-peak 72000 --motion .07 --shift .0012 --smoothing 2.4 \
+    --ridge .0011 --low 1.065 --high 1.12 --mean 1050 --sliding 9800 --iterations 118 --bands \
+    --band-mean 715 --band-target 1.091 --band-low 1.064 --band-high 1.116 --tape \
+    --tape-weight 2450 --tape-low 1.035 --tape-high 1.137 --contact --gap-weight .025 \
+    --load-weight .113 --limit 1.395 --stretch-cost 135 --outline-goal 44 --outline-weight .014 \
+    --outline-peak 24 --margin-mm 1.75 --margin-weight 1750 --rim 1100 --rim-span 17.0 \
+    --rim-size .015
+  advance C parent --lips --source --seam 1020 --feed .080 --goal 9.7 --slip-weight 330 \
+    --slip-start 10.45 --peak 335 --high-peak 145000 --motion .07 --shift .0012 --smoothing 1.62 \
+    --ridge .0011 --low 1.065 --high 1.12 --mean 1050 --sliding 9800 --iterations 138 --bands \
+    --band-mean 715 --band-target 1.091 --band-low 1.064 --band-high 1.116 --tape \
+    --tape-weight 2450 --tape-low 1.035 --tape-high 1.137 --contact --gap-weight .025 \
+    --load-weight .113 --limit 1.367 --stretch-cost 110 --outline-goal 45 --outline-weight .014 \
+    --outline-peak 15 --margin-mm 1.75 --margin-weight 1750 --rim 950 --rim-span 23 \
+    --rim-size .014
+  advance D local --lips --source --seam 975 --feed .075 --goal 9.2 --slip-weight 465 \
+    --slip-start 10.5 --peak 385 --high-peak 780000 --motion .089 --shift .0011 --smoothing 1.75 \
+    --ridge .0012 --low 1.068 --high 1.122 --mean 1100 --sliding 10500 --iterations 124 --bands \
+    --band-mean 515 --band-target 1.091 --band-low 1.065 --band-high 1.118 --tape \
+    --tape-weight 6900 --tape-low 1.052 --tape-high 1.126 --contact --gap-weight .017 \
+    --load-weight .065 --limit 1.363 --stretch-cost 180 --outline-goal 44 --outline-weight .022 \
+    --outline-peak 18 --margin-mm 1.85 --margin-weight 1650 --rim 1300 --rim-span 21 \
+    --rim-size .012 --rim-fan 1.75
+  # Use only the body landmarks and the wrapped surface. Do not change
+  # the original trace, correspondences or any garment seam pairings.
+  python3 -u "$src/fit_digits.py" "$stage/candidate.zfsew" "$model" "$out/fingers" --name "$id-fingers"
+  stage="$out/fingers"
+  # Feed both actual poses back to the material optimizer. Only the new
+  # paper moves to the next stage. The full trials run again in check.sh.
+  replay_pair "$stage/base" "$stage/candidate.zfsew"
+  python3 -u "$src/relieve_load.py" "$stage/candidate.zfsew" "$stage/base" "$model" \
+    "$out/relieved" --name "$id-relieved"
+  stage="$out/relieved"
 else
   advance B3a parent --lips --source --seam 1030 --feed .063 --goal 9.2 --slip-weight 465 \
     --slip-start 10.5 --peak 385 --high-peak 180000 --motion .089 --shift .0011 --smoothing 1.75 \

@@ -10,9 +10,7 @@ import {
   probes,
   rimPixels,
   overlay,
-  verifyFile,
 } from '../src/print/proof.ts'
-import { encode } from '../src/print/png.ts'
 
 const template = new Uint8Array(readFileSync(new URL('../public/garment.bin', import.meta.url)))
 const make = await createTemplate(template.buffer)
@@ -52,7 +50,8 @@ test('one missing opaque sample vetoes an otherwise passing file, including on a
 
 test('a local finger error cannot be hidden by the whole suit or transparent RGB', () => {
   const actual = white.slice()
-  for (const f of tips[3].faces.slice(0, Math.ceil(tips[3].faces.length * 0.1))) actual[16 * f] = 246
+  for (const f of tips[3].faces.slice(0, Math.ceil(tips[3].faces.length * 0.1)))
+    actual[16 * f] = 246
   const report = compare(mesh, white, actual)
   assert.ok(report.overall.ok)
   assert.equal(report.ok, false)
@@ -87,24 +86,6 @@ test('subdivided face colours come from local barycentrics even when drawing UVs
   )
 })
 
-test('checks the bytes in the encoded PNG instead of the input or display canvas', async () => {
-  const size = { width: 96, height: 128 }
-  const source = { ...size, layers: [] }
-  const binding = { vertices: new Float32Array(18 * count).fill(1) }
-  async function check(value: number) {
-    async function* bands() {
-      yield new Uint8Array(size.width * size.height * 4).fill(value)
-    }
-    const chunks: BlobPart[] = []
-    for await (const part of encode(size.width, size.height, 100, bands())) chunks.push(part)
-    return verifyFile(new Blob(chunks), false, size, source, mesh, binding, () => {})
-  }
-  assert.ok((await check(255)).ok)
-  const empty = await check(0)
-  assert.equal(empty.overall.lost, count * 4)
-  assert.equal(empty.ok, false)
-})
-
 test('measure flattening distortion independently of colour even for a solid suit', () => {
   const base = compare(mesh, white, white)
   const palm = base.pieces.filter((p) => p.name.startsWith('C-'))
@@ -126,7 +107,9 @@ test('trace all pixel cells crossed by the cut, excluding paired interior edges'
   const pixels = new Set(rimPixels(model, { width: 12, height: 12 }))
   assert.equal(pixels.size, 44)
   assert.ok(!pixels.has(13))
-  const support = new Set(rimPixels({ ...mesh, uv: mesh.rasterUV }, { width: 18000, height: 24000 }))
+  const support = new Set(
+    rimPixels({ ...mesh, uv: mesh.rasterUV }, { width: 18000, height: 24000 }),
+  )
   const samples = new Set(rimPixels(mesh, { width: 18000, height: 24000 }))
   assert.ok(samples.size > 200000)
   assert.ok([...samples].filter((i) => !support.has(i)).length > samples.size * 0.9)

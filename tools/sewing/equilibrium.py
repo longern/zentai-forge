@@ -8,9 +8,9 @@ degrees of freedom. The linear response is a guide, not an acceptance test.
 """
 
 import argparse
-from dataclasses import dataclass, asdict
-from pathlib import Path
 import tempfile
+from dataclasses import asdict, dataclass
+from pathlib import Path
 
 import numpy as np
 import scipy.sparse as sp
@@ -20,10 +20,12 @@ from arcs import slice_cost
 from calibration import Conditions, Paper, feed_cost, regularizer, stretch
 from optimize import minim
 from refine import validate
-from relief import jacobian, transfer, constraints
-from tangent import hessian, material_derivative, block_diag as block
+from relief import constraints, jacobian, transfer
+from rim import FairRim
 from surface_cost import SurfaceCost
-from verify import norm, normal, dot, require, build_native
+from tangent import block_diag as block
+from tangent import hessian, material_derivative
+from verify import build_native, dot, norm, normal, require
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,10 @@ class Settings:
     tape_weight: float = 2800.0
     tape_low: float = 1.034
     tape_high: float = 1.142
+    rim: float = 0.0
+    rim_span: float = 18.0
+    rim_size: float = 0.025
+    rim_fan: float = 0.0
 
 
 def basis(g, t):
@@ -307,6 +313,11 @@ class Coupled:
         self.margins = None
         self.config = config
         self.outline = Outline(p, reference) if reference is not None else None
+        self.rim = (
+            FairRim(p, reference, config.rim_span, config.rim_size, config.rim_fan)
+            if config.rim
+            else None
+        )
         n = len(p.xy)
         R, K = regularizer(p.xy, p.tri, p.links, np.arange(n), config.reach, config.bend)
         self.H = R * config.smoothing
@@ -318,6 +329,8 @@ class Coupled:
         self.g, self.a = jacobian(p.xy, p.tri)
         mass = np.bincount(p.tri.ravel(), np.repeat(self.a / 3, 3), minlength=n)
         diagonal = sp.diags(0.0015 * np.repeat(mass, 2))
+        if self.rim is not None:
+            diagonal += config.rim * self.rim.metric(p.xy)
         if self.outline is not None:
             weight = np.zeros(n)
             weight[self.outline.boundary] = config.outline_weight * self.outline.weight
@@ -342,6 +355,10 @@ class Coupled:
             return np.inf, np.zeros_like(w)
         r = self.H @ w
         val = 0.5 * w @ r
+        if self.rim is not None:
+            fair, gradient = self.rim.cost(p.xy + d)
+            val += s.rim * fair
+            r += s.rim * gradient.ravel()
         if self.bands is not None:
             score, derivative = self.bands.fit(p.xy + d, s)
             val += score
@@ -361,6 +378,16 @@ class Coupled:
         val += 0.5 * weight @ (additional**2)
         active = np.flatnonzero(additional > 0)
         grad = weight[active] * additional[active] / size[active]
+        if self.rim is not None:
+            # Smooth approach to the same predictor trust limit. Without
+            # this term a single tiny triangle can stop a global line search.
+            if size.max() >= 0.58:
+                return np.inf, np.zeros_like(w)
+            delta = np.maximum(0.0, size[active] - 0.32)
+            z = delta / 0.26
+            barrier = 6400.0 * delta / (1.0 - z)
+            val += 0.5 * barrier @ delta
+            grad += barrier * (1.0 - 0.5 * z) / ((1.0 - z) * size[active])
         np.add.at(
             r.reshape(-1, 2), p.tri[active], (self.g[active] @ slope[active]) * grad[:, None, None]
         )
@@ -419,8 +446,14 @@ def propose(
     tape=False,
 ):
     require(
-        all(np.isfinite(v) and v > 0 for v in asdict(config).values()), "invalid optimization weights"
+        all(
+            np.isfinite(v) and (v >= 0 if k in {"rim", "rim_fan"} else v > 0)
+            for k, v in asdict(config).items()
+        ),
+        "invalid optimization weights",
     )
+    require(not config.rim or source, "rim fairing needs --source")
+    require(not config.rim_fan or config.rim, "junction control needs --rim")
     require(
         config.low < config.target < config.high < config.limit and 1 < config.limit < 1.5,
         "invalid goal",
@@ -446,7 +479,9 @@ def propose(
         if tape:
             from tape import Tape
 
-            require(1 < config.tape_low < config.tape_high < config.limit, "invalid local band range")
+            require(
+                1 < config.tape_low < config.tape_high < config.limit, "invalid local band range"
+            )
             for model, _, levels in models:
                 if levels:
                     model.tape = Tape(coarse.body, model.z, paper)
@@ -499,7 +534,8 @@ def propose(
             )
             models.extend(cases(local, child, A, config, lips, contact))
         print("Linearizations", len(models), "states", flush=True)
-        q, meta = Coupled(paper, models, config, coarse.reference if source else None, curves).fit()
+        coupled = Coupled(paper, models, config, coarse.reference if source else None, curves)
+        q, meta = coupled.fit()
         if curves is not None:
             meta.update(
                 perimeters=len(curves.length),
@@ -518,7 +554,19 @@ def propose(
     )
     if nested:
         meta.update(nested=local.files, nestedLevels=len(nested))
-    return paper.store(out, q, meta, name or paper.block["header"]["id"] + "-coupled")
+    result = paper.store(out, q, meta, name or paper.block["header"]["id"] + "-coupled")
+    if coupled.rim is not None:
+        from accept import write
+
+        write(
+            out / "contour.json",
+            dict(
+                reference=coupled.rim.summary(coarse.reference),
+                before=coupled.rim.summary(paper.xy),
+                after=coupled.rim.summary(Paper(result).xy),
+            ),
+        )
+    return result
 
 
 if __name__ == "__main__":
@@ -526,15 +574,21 @@ if __name__ == "__main__":
     cli.add_argument("block", type=Path)
     cli.add_argument("base", type=Path, help="parent mesh paired exports")
     cli.add_argument(
-        "uniform", type=Path, help="midpoint split and both fresh exports, or - for the parent stage"
+        "uniform",
+        type=Path,
+        help="midpoint split and both fresh exports, or - for the parent stage",
     )
     cli.add_argument("out", type=Path)
     cli.add_argument("--name")
     cli.add_argument(
         "--lips", action="store_true", help="also differentiate the independent seam states"
     )
-    cli.add_argument("--contact", action="store_true", help="include gap and normal load derivatives")
-    cli.add_argument("--bands", action="store_true", help="fit neck and both arm and leg perimeters")
+    cli.add_argument(
+        "--contact", action="store_true", help="include gap and normal load derivatives"
+    )
+    cli.add_argument(
+        "--bands", action="store_true", help="fit neck and both arm and leg perimeters"
+    )
     cli.add_argument(
         "--tape", action="store_true", help="control shortening on individual 30 mm arcs"
     )

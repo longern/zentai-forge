@@ -6,16 +6,18 @@ import type { CuttingPlan } from '../simulation/sewn/allowance'
 import { cuttingPNG } from '../print/cutting'
 
 type Result = { plan?: CuttingPlan; error?: string }
-export function useAllowance(result: Trial, width: number): Result {
+export function useAllowance(result: Trial | undefined, width: number): Result {
   const [value, set] = useState<Result & { trial: Trial; mm: number }>()
   useEffect(() => {
+    if (!result || (value?.mm === width && value.trial === result)) return
+    const input = result
     let stopped = false
     let worker: Worker | undefined
     const { paper, block, report } = result
     const scale = report.mmPerPixel
     function done(data: Result) {
       worker?.terminate()
-      if (!stopped) set({ ...data, trial: result, mm: width })
+      if (!stopped) set({ ...data, trial: input, mm: width })
     }
     async function fallback() {
       try {

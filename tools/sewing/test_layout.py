@@ -12,7 +12,15 @@ import unittest
 
 import numpy as np
 
-from layout import determinant, material, simple_boundary, smooth_operator, unfold, cut_fractions
+from layout import (
+    cut_fractions,
+    determinant,
+    material,
+    release_crossings,
+    simple_boundary,
+    smooth_operator,
+    unfold,
+)
 from turn import fold_segments, nearest
 from reverse import invert
 from photo import hip_axes
@@ -184,6 +192,26 @@ class Distortion(unittest.TestCase):
         t = np.array([[0, 1, 2], [0, 2, 3], [1, 0, 3], [1, 3, 2]])
         r = unfold(x, t, np.ones(4), np.ones(4), x, np.arange(4), 0.035, steps=0)
         self.assertIsNone(r)
+
+    def test_crossing_release_preserves_both_sides_and_external_nodes(self):
+        # A pinched turn on a two-sided disk. The centres of both faces
+        # may move independently. A distant unrelated node stays fixed.
+        outer = np.array([[0, 0], [3, 0], [4, 1], [3, 2], [0, 2]], float)
+        loop = np.arange(len(outer))
+        guide = np.vstack((outer, [[1, 1], [1, 1], [20, 50]]))
+        ear = np.roll(loop, -1)
+        t = np.vstack((np.c_[loop, ear, loop * 0 + 5], np.c_[ear, loop, loop * 0 + 6]))
+        seed = guide.copy()
+        seed[[1, 3]] = seed[[3, 1]]
+        before = seed.copy()
+        sign = 1 / determinant(guide[t])
+        self.assertGreater(simple_boundary(seed[loop]), 0)
+        x, audit = release_crossings(seed, t, sign, guide, loop, 0.035)
+        self.assertGreater(audit["neighbourhoodSolves"], 0)
+        self.assertGreater((determinant(x[t]) * sign).min(), 0)
+        self.assertEqual(simple_boundary(x[loop]), 0)
+        np.testing.assert_array_equal(x[-1], guide[-1])
+        np.testing.assert_array_equal(seed, before)
 
     def test_smoothing_ignores_rigid_and_affine(self):
         # A disk and its reverse share all edges. Only the diagonal has

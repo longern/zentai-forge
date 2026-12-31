@@ -1,7 +1,9 @@
-import { inkPainter } from './ink.ts'
+import { referencePixels } from './transfer/footprint.ts'
+import { compareStitches, difference } from './transfer/stitches.ts'
 import type { MeshData } from '../engine/mesh.ts'
 import type { SurfaceBinding } from '../engine/surface.ts'
-import type { Source, Size } from './plan.ts'
+import type { Projection } from './transfer/project.ts'
+import type { Source, Size, Layout } from './plan.ts'
 import regions from '../engine/regions.json' with { type: 'json' }
 import tips from '../engine/fingertips.json' with { type: 'json' }
 import { facePanels, pattern } from '../simulation/pattern.ts'
@@ -37,13 +39,48 @@ export function fingerTopology(mesh: MeshData, panels = facePanels(mesh)) {
   })
 }
 
-const bary = [
+export const bary = [
   [1 / 3, 1 / 3],
   [0.2, 0.2],
   [0.6, 0.2],
   [0.2, 0.6],
 ]
 const per = bary.length
+
+// Check where the original fingertips actually landed on the paper,
+// independently of their old design UVs. Panel translation cannot change
+// the order of the four fingers within the same cut.
+export function printedFingers({ probes, panelAt }: Pick<Projection, 'probes' | 'panelAt'>) {
+  const marks = tips.map(({ faces }) => {
+    const widths = new Map<string, number[]>()
+    for (const face of faces)
+      for (let k = 0; k < per; k++) {
+        const i = per * face + k
+        const name = names[panelAt[i] - 1]
+        const list = widths.get(name) ?? []
+        list.push(probes[2 * i])
+        widths.set(name, list)
+      }
+    const centers = new Map<string, number>()
+    for (const [panel, list] of widths) {
+      list.sort((a, b) => a - b)
+      centers.set(panel, list[list.length >> 1])
+    }
+    return centers
+  })
+  return tips.map(({ side, finger }, i) => {
+    const expected = finger ? ['A', 'C'] : ['D']
+    if (marks[i].size !== expected.length) return false
+    return expected.every((prefix) => {
+      const key = prefix + '-' + side
+      const current = marks[i].get(key)
+      if (current === undefined || !Number.isFinite(current)) return false
+      if (finger < 2) return true
+      const prev = marks[tips.findIndex((t) => t.side === side && t.finger === finger - 1)].get(key)
+      return prev !== undefined && (side === 'L' ? current < prev : current > prev)
+    })
+  })
+}
 const srgb = (v: number) => (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)
 const byte = (v: number) => Math.round(Math.max(0, Math.min(v, 1)) * 255)
 export function probes(mesh: MeshData) {
@@ -63,7 +100,11 @@ export function probes(mesh: MeshData) {
 
 // Look up the original linear RGBA in parent barycentric space. This does
 // not read the export UVs, display canvas, shader, or post-split print data.
-export function originalColors(binding: SurfaceBinding, count: number) {
+export function originalColors(
+  binding: SurfaceBinding,
+  count: number,
+  evaluate?: (i: number, f: number, c: number, value: number) => number,
+) {
   const { vertices, local, parentOf } = binding
   const rgba = new Uint8Array(count * 4)
   const found = new Uint8Array(count)
@@ -88,7 +129,8 @@ export function originalColors(binding: SurfaceBinding, count: number) {
       for (let k = 0; k < 4; k++) {
         const o = 18 * f + 2 + k
         const c = (1 - m - n) * vertices[o] + m * vertices[o + 6] + n * vertices[o + 12]
-        rgba[4 * i + k] = byte(k === 3 ? c : srgb(c))
+        const result = evaluate ? evaluate(i, f, k, c) : c
+        rgba[4 * i + k] = byte(k === 3 ? result : srgb(result))
       }
       found[i] = 1
     }
@@ -97,34 +139,54 @@ export function originalColors(binding: SurfaceBinding, count: number) {
   return rgba
 }
 export type Proof = ReturnType<typeof compare>
-export function compare(mesh: MeshData, expected: Uint8Array, actual: Uint8Array) {
+export function compare(
+  mesh: MeshData,
+  expected: Uint8Array,
+  actual: Uint8Array,
+  transfer?: Projection,
+  points?: Uint8Array,
+  stitches?: ReturnType<typeof compareStitches>,
+) {
   const panels = facePanels(mesh),
     fingers = fingerTopology(mesh, panels)
   const n = panels.length
   if (expected.length !== 4 * per * n || actual.length !== expected.length)
     throw Error('回贴采样数量不符。')
+  const cuts =
+    transfer &&
+    names.map((name, i) => ({
+      name,
+      total: 0,
+      failed: 0,
+      lost: 0,
+      stretched: transfer.deformation[i],
+    }))
   const counts = new Uint8Array(n)
   const missing = new Uint8Array(n)
   const errors = new Uint8Array(n)
   let worst = 0,
     centerLoss = 0
-  const { area, distortion } = pattern(mesh)
+  const base = pattern(mesh)
+  const { area } = base
+  const distortion = transfer?.ratio ?? base.distortion
   for (let i = 0; i < n * per; i++) {
     const f = Math.floor(i / per)
+    const cut = transfer && cuts![transfer.panelAt[i] - 1]
+    if (transfer && !cut) throw Error('无法确定图案所在的裁片。')
+    if (cut) cut.total++
     const o = i * 4,
       a = actual[o + 3],
       b = expected[o + 3]
-    let err = Math.abs(a - b)
-    for (let k = 0; k < 3; k++) {
-      err = Math.max(err, Math.abs(actual[o + k] * a - expected[o + k] * b) / 255)
-    }
+    const err = difference(actual, expected, o)
     worst = Math.max(worst, err)
     if (err > 8) {
       counts[f]++
+      if (cut) cut.failed++
       errors[f] = Math.max(errors[f], Math.ceil(err))
     }
-    if (b >= 250 && a === 0) {
+    if ((b >= 250 || (points?.[o + 3] ?? 0) >= 250) && a === 0) {
       missing[f]++
+      if (cut) cut.lost++
       if (i % per === 0) centerLoss++
     }
   }
@@ -134,7 +196,11 @@ export function compare(mesh: MeshData, expected: Uint8Array, actual: Uint8Array
     const lost = faces.reduce((sum, i) => sum + missing[i], 0)
     const rate = 1 - failed / total
     const surface = faces.reduce((sum, i) => sum + area[i], 0)
-    const stretched = faces.reduce((sum, i) => sum + (distortion[i] > 2 ? area[i] : 0), 0) / surface
+    const stretched =
+      faces.reduce(
+        (sum, i) => sum + area[i] * (transfer?.total[i] ?? Number(distortion[i] > 2)),
+        0,
+      ) / surface
     return {
       name,
       total,
@@ -147,24 +213,37 @@ export function compare(mesh: MeshData, expected: Uint8Array, actual: Uint8Array
   }
   const all = Array.from({ length: n }, (_, f) => f)
   const overall = summarize('整件', all, 0.99)
-  const pieces = names.map((name, i) =>
+  const regionsOnDesign = names.map((name, i) =>
     summarize(
       name,
       all.filter((f) => panels[f] === i + 1),
       0.98,
     ),
   )
+  const pieces =
+    cuts?.map((c) => {
+      const rate = c.total ? 1 - c.failed / c.total : 0
+      return { ...c, rate, ok: rate >= 0.98 && c.lost === 0 }
+    }) ?? regionsOnDesign
+  const printed = transfer && printedFingers(transfer)
   const hands = tips.map((tip, i) => {
     const stats = summarize(fingers[i].name, tip.faces, 0.98)
-    return { ...stats, ok: stats.ok && fingers[i].ok, paired: fingers[i].ok }
+    const paired = fingers[i].ok && (printed?.[i] ?? true)
+    return { ...stats, ok: stats.ok && paired, paired }
   })
   return {
     overall,
+    registration: transfer?.registration,
+    stitches,
+    regionsOnDesign,
     pieces,
     hands,
     worst: Math.ceil(worst),
     centerLoss,
-    ok: [overall, ...pieces, ...hands].every((m) => m.ok),
+    ok:
+      (!transfer ||
+        (stitches?.ok === true && stitches.total === transfer.stitches.uv.length / 2)) &&
+      [overall, ...pieces, ...regionsOnDesign, ...hands].every((m) => m.ok),
     errors,
     distortion,
   }
@@ -180,7 +259,7 @@ export function overlay(proof: Proof, mode: 'distortion' | 'errors'): SurfaceBin
   return { vertices }
 }
 
-type ReadBand = (y: number, height: number, pixels: Uint8Array<ArrayBuffer>) => void
+type ReadBand = (y: number, height: number, pixels: Uint8Array<ArrayBuffer>) => void | Promise<void>
 async function sample(
   source: Source,
   coords: Float64Array,
@@ -204,7 +283,7 @@ async function sample(
       pixels.set(band.pixels.subarray(start, start + 4), 4 * i)
       next++
     }
-    read?.(band.y, band.height, band.pixels)
+    await read?.(band.y, band.height, band.pixels)
     progress(end / source.height)
   }
   if (next !== n) throw Error('回贴采样不完整。')
@@ -218,45 +297,36 @@ export async function verifyFile(
   mesh: MeshData,
   binding: SurfaceBinding | undefined,
   progress: (v: number) => void,
-  read?: ReadBand,
+  read: ReadBand | undefined,
+  { projection: target, outlines }: { projection: Projection; outlines: Layout },
 ) {
-  const output = await inspect(file, pack)
+  const output = await inspect(file, pack, outlines)
   if (output.width !== size.width || output.height !== size.height)
     throw Error('导出文件尺寸与设定不符。')
-  const coords = probes(mesh)
-  let expected: Uint8Array
-  if (binding) expected = originalColors(binding, coords.length / 2)
-  else if (!source.model) expected = await sample(source, coords, (v) => progress(v / 2))
-  else {
-    // Textured multi-material GLBs need their original texels and factors.
-    const render = await inkPainter(source, size, regions)
-    try {
-      const refs = new Uint8Array(coords.length * 2)
-      const order = Uint32Array.from({ length: coords.length / 2 }, (_, i) => i).sort(
-        (a, b) => coords[2 * a + 1] - coords[2 * b + 1],
-      )
-      let i = 0
-      for await (const band of render.crop({ ...size, x: 0, y: 0 }, undefined, true)) {
-        const end = band.y + band.height
-        while (i < order.length) {
-          const j = order[i],
-            x = Math.floor(coords[j * 2] * size.width),
-            y = Math.floor(coords[j * 2 + 1] * size.height)
-          if (y >= end) break
-          const offset = ((y - band.y) * size.width + x) * 4
-          refs.set(band.pixels.subarray(offset, offset + 4), 4 * j)
-          i++
-        }
-        progress(end / size.height / 2)
-      }
-      if (i !== order.length) throw Error('材质采样不完整。')
-      expected = refs
-    } finally {
-      render.close()
-    }
-  }
-  const actual = await sample(output, coords, (v) => progress(binding ? v : 0.5 + v / 2), read)
-  return compare(mesh, expected, actual)
+  const paper = new Float64Array(target.probes.length + target.stitches.uv.length)
+  paper.set(target.probes)
+  paper.set(target.stitches.uv, target.probes.length)
+  // For vertex colours the original design has an exact point test.
+  // At the seam and on bitmap designs compare whole pixel footprints.
+  const refs = await referencePixels(
+    mesh,
+    source,
+    { ...target, probes: binding ? target.stitches.uv : paper },
+    size,
+    binding ? new Float64Array() : probes(mesh),
+    bary,
+    sample,
+    (v) => progress(v / 2),
+    binding,
+  )
+  const actual = await sample(output, paper, (v) => progress(binding ? v : 0.5 + v / 2), read)
+  const end = target.probes.length * 2
+  const expected = binding
+    ? originalColors(binding, target.probes.length / 2)
+    : refs.pixels.subarray(0, end)
+  const seamReference = binding ? refs.pixels : refs.pixels.subarray(end)
+  const stitches = compareStitches(target.stitches, seamReference, actual.subarray(end))
+  return compare(mesh, expected, actual.subarray(0, end), target, refs.points, stitches)
 }
 
 // Pair identical UV half-edges including both sides of a folded finger slit.

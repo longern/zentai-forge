@@ -24,6 +24,8 @@ export function bandStatus(key: string, extension: number) {
   if (extension <= screens.bandMax) return 'normal'
   return key === 'ankle' ? 'tightAnkle' : 'fail'
 }
+// Isotropic thin-sheet assumption, pending a cantilever test of the printed fabric.
+export const bendingRigidityMicroNm = 12
 export const materialSupport = {
   line: 180,
   backing: 1.5,

@@ -11,7 +11,14 @@ import { proveOpening } from './opening.ts'
 import { fabrics, type Fabric } from '../stitch.ts'
 import { type Pattern } from '../pattern.ts'
 
-import { bandStatus, scaleConflict, screens, materialSupport, type Support } from './criteria.ts'
+import {
+  bendingRigidityMicroNm,
+  bandStatus,
+  scaleConflict,
+  screens,
+  materialSupport,
+  type Support,
+} from './criteria.ts'
 export { screens } from './criteria.ts'
 
 export type Adjustment = {
@@ -188,6 +195,7 @@ export async function sew(
       fabric,
       ...(retained ? { fixedPaper: true } : {}),
       materialNPerM: fabrics[fabric],
+      bendingRigidityMicroNm,
       lineNPerMPerMm: support.line,
       backingKPaPerMm: support.backing,
       separator: support.separator ?? 'normal',

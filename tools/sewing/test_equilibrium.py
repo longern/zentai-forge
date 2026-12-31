@@ -182,6 +182,38 @@ class Linearization(unittest.TestCase):
             ) / (2 * eps)
             np.testing.assert_allclose(analytic, finite.reshape(-1, 6), atol=1.0e-6, rtol=1.0e-7)
 
+    def test_joint_change_of_sewn_load_and_stretch_uses_the_same_material_on_both_lips(self):
+        from relieve_load import Params, build
+        from verify import membrane_load
+
+        z, p = self.z, self.p
+        t, q = p.surface, p.xy[p.tri]
+        d = q[:, 1:] - q[:, :1]
+        gradient = np.linalg.solve(d, z[t[:, 1:]] - z[t[:, :1]])
+        n = normal(z - z.mean(0) + [0.5, 0.3, 2.2])
+        load = membrane_load(d, gradient, z, t, n, (395.0, 290.0))[0]
+        self.assertGreater(load.max(), 1.5)
+        case = dict(
+            closed=dict(xyz=z, normalLoadKPaPerNode=load),
+            contact=dict(placedXYZ=self.x, tangentNormals=n),
+            report=dict(backingKPaPerMm=1.5),
+        )
+        mask = np.array([1.0, 0.7, 0.85, 0.0])[p.weld]
+        trial = self.rng.normal(size=p.xy.shape) * 0.04
+        v = self.rng.normal(size=trial.shape)
+        for backing in (1.5, 0.0):
+            case["report"]["backingKPaPerMm"] = backing
+            value, metric = build(p, case, mask, Params())
+            s, ids, g = value(trial)
+            step = 1.0e-6
+            fd = (value(trial + step * v)[0] - value(trial - step * v)[0]) / (2 * step)
+            self.assertGreater(s, 0.0)
+            np.testing.assert_allclose(np.sum(g * v[ids]), fd, rtol=2e-7, atol=2e-7)
+            self.assertGreaterEqual(v.ravel() @ metric @ v.ravel(), -1.0e-9)
+        mask[-1] *= 0.5
+        with self.assertRaisesRegex(ValueError, "unequal weights"):
+            build(p, case, mask, Params())
+
     def test_signed_load_derivatives_include_current_area(self):
         q, z = self.p.xy, self.z
         n = normal(self.rng.normal(size=z.shape))

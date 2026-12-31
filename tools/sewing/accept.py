@@ -52,7 +52,7 @@ def full_run(args, folder, options, stage="standard", seed=None):
 def compare(a, b):
     require(a["measurementsCm"] == b["measurementsCm"], "inconsistent measurements")
     require(a["contact"] == b["contact"], "inconsistent registration")
-    for k in ("template", "mode", "fabric", "lineNPerMPerMm", "thresholds", "adjustment"):
+    for k in ("template", "mode", "fabric", "lineNPerMPerMm", "bendingRigidityMicroNm", "thresholds", "adjustment"):
         require(a["report"].get(k) == b["report"].get(k), "inconsistent pair: " + k)
     require(
         a["report"]["backingKPaPerMm"] == 1.5 and b["report"]["backingKPaPerMm"] == 0,
@@ -175,6 +175,7 @@ def suite(args):
                     and r["lineNPerMPerMm"] == support["line"],
                     name + " supports",
                 )
+                require(r.get("bendingRigidityMicroNm") == 12.0, name + " bending rigidity")
                 require(r["iterations"] == options.get("iterations", 1024), name + " iteration count")
                 require(r["customBody"] == bool(options.get("inputs")), name + " custom mandrel")
                 if not r["customBody"]:

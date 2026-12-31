@@ -14,6 +14,7 @@ type ReviewMesh = Pick<Trial, 'block' | 'points'> & {
     | 'mode'
     | 'fabric'
     | 'backingKPaPerMm'
+    | 'bendingRigidityMicroNm'
     | 'lineNPerMPerMm'
     | 'fixedPaper'
     | 'adjustment'
@@ -106,6 +107,7 @@ export function trialGLB({ block: b, points, report }: ReviewMesh) {
       mode: report.mode,
       fabric: report.fabric,
       backingKPaPerMm: report.backingKPaPerMm,
+      bendingRigidityMicroNm: report.bendingRigidityMicroNm,
       lineNPerMPerMm: report.lineNPerMPerMm,
       fixedPaper: !!report.fixedPaper,
       adjustment: report.adjustment,

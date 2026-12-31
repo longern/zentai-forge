@@ -13,12 +13,13 @@ type Header = {
   panels: string[]
   mmPerPixel: number
   topology: number
+  balancedBits?: 64
 }
 export type Seam = { key: string; points: Uint16Array }
 export type Block = Omit<Header, 'runs'> & {
   raw: Float32Array
   graded: Float32Array
-  balanced: Float32Array
+  balanced: Float32Array | Float64Array
   offset: Float32Array
   attachment: Float32Array
   triangles: Uint16Array
@@ -71,11 +72,15 @@ export function decodeBlock(compressed: Uint8Array): Block {
     check(x.every((v) => v < max))
     return x
   }
+  // A refined rest mesh keeps exact dyadic midpoints. Rounding a point
+  // in sheet space can change strain on a short edge far from the origin.
+  check(h.balancedBits === undefined || h.balancedBits === 64)
   const raw = floats(2 * u),
     graded = floats(2 * u),
-    balanced = floats(2 * u),
+    balanced = h.balancedBits === 64 ? new Float64Array(take(u * 16)) : floats(2 * u),
     offset = floats(3 * v),
     attachment = floats(3 * v)
+  if (h.balancedBits === 64) check(balanced.every(Number.isFinite))
   const triangles = ints(3 * f, u),
     weld = ints(u, v),
     sewn = Uint16Array.from(triangles, (i) => weld[i])

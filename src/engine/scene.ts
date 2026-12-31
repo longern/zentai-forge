@@ -76,7 +76,7 @@ export class Studio {
   private h = 1
   private started = 0
   private span = 1
-  private detail?: { line: number[][]; span: number }
+  private detail?: { line: number[][]; span: number; isolate?: boolean }
   private request = 0
   onChange?: () => void
   state: CameraState = { yaw: initialYaw, pitch: 0.045, zoom: 1, spin: false }
@@ -362,7 +362,13 @@ export class Studio {
     }
     this.refresh()
   }
-  frameBoundary(mesh: MeshData, edges?: number[], focus?: Float32Array) {
+  frameBoundary(
+    mesh: MeshData,
+    edges?: number[],
+    focus?: Float32Array,
+    isolate = false,
+    span = 12,
+  ) {
     if (focus?.length) {
       this.detail = {
         line: Array.from({ length: focus.length / 3 }, (_, i) => [
@@ -370,7 +376,8 @@ export class Studio {
           focus[3 * i + 1] * 100,
           focus[3 * i + 2] * 100,
         ]),
-        span: 12,
+        span,
+        isolate,
       }
     } else if (!edges) this.detail = undefined
     else {
@@ -397,12 +404,21 @@ export class Studio {
     const width = this.height * 0.91
     this.span = Math.max(height * margin, (width * this.h) / this.w) / zoom
     this.pivot.rotation.set(pitch, yaw, 0, 'XYZ')
+    this.camera.near = 0.1
+    this.camera.far = 20
     let cx = 0,
       cy = 0
     if (this.detail) {
       const points = this.detail.line.map(([x, y, z]) =>
         new Vector3(x / 100, y / 100 - height / 2, z / 100).applyEuler(this.pivot.rotation),
       )
+      // A close-up of the soles should not also show the torso behind
+      // them. Derive the two clip planes from the framed material points.
+      if (this.detail.isolate) {
+        const depths = points.map((p) => this.camera.position.z - p.z)
+        this.camera.near = Math.max(0.1, Math.min(...depths) - 0.055)
+        this.camera.far = Math.max(...depths) + 0.055
+      }
       const xs = points.map((p) => p.x),
         ys = points.map((p) => p.y)
       cx = (Math.min(...xs) + Math.max(...xs)) / 2

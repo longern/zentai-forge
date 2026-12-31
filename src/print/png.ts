@@ -43,7 +43,13 @@ async function* chunks(stream: ReadableStream<Bytes>) {
     await reader.cancel().catch(() => {})
   }
 }
-export async function* encode(width: number, height: number, ppm: number, bands: AsyncIterable<Bytes>) {
+export async function* encode(
+  width: number,
+  height: number,
+  ppm: number,
+  bands: AsyncIterable<Bytes>,
+  material = false,
+) {
   yield signature
   const header = new Uint8Array(13),
     hv = new DataView(header.buffer)
@@ -51,6 +57,7 @@ export async function* encode(width: number, height: number, ppm: number, bands:
   hv.setUint32(4, height)
   header.set([8, 6], 8)
   yield chunk('IHDR', header)
+  if (material) yield chunk('zfSP', new Uint8Array([1]))
   const phys = new Uint8Array(9),
     pv = new DataView(phys.buffer)
   pv.setUint32(0, ppm)
