@@ -174,10 +174,15 @@ export class Studio {
     shared?: number[],
   ) {
     this.height = height / 100
-    this.grid.dispose()
-    this.grid = new BufferGeometry()
+    const sameChart =
+      !!field?.print && !cut && this.grid.getAttribute('uv')?.array === field.print.uv
+    if (!sameChart) {
+      this.grid.dispose()
+      this.grid = new BufferGeometry()
+    }
     this.clearStitches()
-    this.model.material = field ? this.thermal : art?.readback ? this.printed : this.surface
+    this.model.material =
+      field && !field.print ? this.thermal : art?.readback ? this.printed : this.surface
     const coverage = art?.coverage
     this.surface.vertexColors = !!cut || !!art?.binding
     let segments = field?.lines?.slice()
@@ -214,8 +219,19 @@ export class Studio {
         }
       }
     } else if (field) {
-      this.grid.setAttribute('position', new BufferAttribute(field.positions.slice(), 3))
-      this.grid.setAttribute('color', new BufferAttribute(field.colors, 3))
+      if (sameChart && field.print) {
+        // Retain GPU buffers during playback. Translation below always
+        // starts from the new unshifted coordinates.
+        this.grid.getAttribute('position').array.set(field.positions)
+        this.grid.getAttribute('normal').array.set(field.print.normals)
+      } else {
+        this.grid.setAttribute('position', new BufferAttribute(field.positions.slice(), 3))
+        if (field.print) {
+          if (!art?.readback) throw Error('缺少本次印花的回读图')
+          this.grid.setAttribute('uv', new BufferAttribute(field.print.uv, 2))
+          this.grid.setAttribute('normal', new BufferAttribute(field.print.normals.slice(), 3))
+        } else this.grid.setAttribute('color', new BufferAttribute(field.colors, 3))
+      }
     } else if (art?.binding) {
       const { positions, normals, colors } = surfaceAttributes(
         data,
@@ -248,18 +264,22 @@ export class Studio {
     }
     if (segments && field?.focus) {
       for (let j = 1; j < segments.length; j += 3) segments[j] -= this.height * 0.5
-      const geometry=new LineSegmentsGeometry().setPositions(segments)
-      const paired=!!field.focus.paired
-      if(paired){
+      const geometry = new LineSegmentsGeometry().setPositions(segments)
+      const paired = !!field.focus.paired
+      if (paired) {
         // trialField emits two consecutive segments per material edge.
-        const shades=[new Color(0x49e2ff),new Color(0xff85c8)]
-        const rgb=new Float32Array(segments.length)
-        for(let j=0;j<rgb.length;j+=3)shades[Math.floor(j/6)%2].toArray(rgb,j)
+        const shades = [new Color(0x49e2ff), new Color(0xff85c8)]
+        const rgb = new Float32Array(segments.length)
+        for (let j = 0; j < rgb.length; j += 3) shades[Math.floor(j / 6) % 2].toArray(rgb, j)
         geometry.setColors(rgb)
       }
       this.stitches = new LineSegments2(
         geometry,
-        new Line2NodeMaterial({ color: paired?0xffffff:0xfff46d, linewidth: paired?2.6:3.5,vertexColors:paired }),
+        new Line2NodeMaterial({
+          color: paired ? 0xffffff : 0xfff46d,
+          linewidth: paired ? 2.6 : 3.5,
+          vertexColors: paired,
+        }),
       )
       this.model.add(this.stitches)
     } else if (segments) {
@@ -281,6 +301,13 @@ export class Studio {
     this.refresh()
   }
   setMaterial(id: number, art?: Artwork) {
+    // The field can update on every pointer event. Reusing the same file
+    // must not re-upload a multi-megapixel texture or rebuild its mipmaps.
+    if (art?.readback && art.readback === this.design?.readback) {
+      this.design = art
+      this.refresh()
+      return
+    }
     if (this.design !== art || !art) {
       this.design = art
       this.surface.map?.dispose()

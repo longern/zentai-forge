@@ -30,7 +30,15 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
           retest ? { ...materialSupport, backing: 0 } : materialSupport,
           retest,
         )
-    self.postMessage({ type: 'done', value })
+    // Transfer only the per-solve numerical arrays. The template stays
+    // intact in the worker. Paper and raw may alias at a fixed print width.
+    const transfer = new Set<ArrayBuffer>()
+    const trials = 'report' in value ? [value] : [value.supported, value.contact]
+    for (const trial of trials)
+      for (const array of Object.values(trial))
+        if (ArrayBuffer.isView(array) && array.buffer instanceof ArrayBuffer)
+          transfer.add(array.buffer)
+    self.postMessage({ type: 'done', value }, { transfer: [...transfer] })
   } catch (err) {
     self.postMessage({ type: 'error', message: err instanceof Error ? err.message : '试缝失败' })
   }

@@ -180,9 +180,13 @@ export default function Simulation({ mesh, m, expanded, expand, close, grip, exp
     const timer = window.setTimeout(() => {
       if (full) {
         const start = async () => {
-          if (!live && fabric === 'CL02' && sheetWidth === 'balanced') {
+          if (
+            !live &&
+            fabric === 'CL02' &&
+            (sheetWidth === 'balanced' || typeof sheetWidth === 'number')
+          ) {
             const pair = await import('../simulation/sewn/snapshot')
-              .then(({ recordedTrials }) => recordedTrials(p, controller.signal))
+              .then(({ recordedTrials }) => recordedTrials(p, controller.signal, sheetWidth))
               .catch(() => undefined)
             if (stopped) return
             if (pair) {

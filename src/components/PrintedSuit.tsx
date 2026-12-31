@@ -1,0 +1,325 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { Box, RotateCw } from 'lucide-preact'
+import { download, type Artwork } from '../engine/art'
+import type { MeshData } from '../engine/mesh'
+import type { Readback } from '../print/plan'
+import { checkPrintScale, sewnField, sewnPrintGLB, type PrintedLayer } from '../print/sewn'
+import { pattern } from '../simulation/pattern'
+import { type Field } from '../simulation/field'
+import { runTrial } from '../simulation/sewn/client'
+import { seamName } from '../simulation/sewn/labels'
+import { atClosure } from '../simulation/sewn/frames'
+import type { Trial } from '../simulation/sewn/trial'
+import type { Fabric } from '../simulation/stitch'
+
+export type PrintView = Artwork & { field?: Field }
+type Props = {
+  mesh: MeshData
+  cm: number
+  active: boolean
+  image: Artwork & { readback: Readback }
+  show: (view?: PrintView) => void
+  back: () => void
+  reveal: () => void
+}
+type Saved = { trial: Trial; recorded: boolean }
+const layers = { art: '印花', pieces: '缝片', stretch: '伸长', load: '载荷' } as const
+
+export default function PrintedSuit({ mesh, cm, active, image, show, reveal, back }: Props) {
+  const [fabric, setFabric] = useState<Fabric>('CL02')
+  const [graded, grade] = useState(false)
+  const [free, release] = useState(false)
+  const [layer, setLayer] = useState<PrintedLayer>('art')
+  const [seam, select] = useState(-2)
+  const [stage, seek] = useState(1)
+  const [version, rerun] = useState(0)
+  const [progress, setProgress] = useState('')
+  const [error, fail] = useState('')
+  const [saving, save] = useState(false)
+  const [problem, setProblem] = useState('')
+  const job = useRef<AbortController | undefined>(undefined)
+  const mode = graded ? 'balanced' : cm
+  // Geometry is independent of ink. Refuse reuse across mandrels, grades,
+  // materials and support conditions. Never cache a preview texture here.
+  const cache = useMemo(() => new Map<string, Saved>(), [mesh])
+  const live = useMemo(() => new Set<string>(), [mesh])
+  const p = useMemo(() => pattern(mesh), [mesh])
+  const key = mode + '-' + fabric
+  const id = key + (free ? '-free' : '-supported')
+  const [saved, setSaved] = useState<{ id: string; cache: typeof cache; value: Saved }>()
+  const current = saved?.cache === cache && saved.id === id ? saved.value : undefined
+  const trial = current?.trial
+  useEffect(() => {
+    if (!active) return
+    const controller = new AbortController()
+    const { signal } = controller
+    const report = (msg: string, n = 0) => {
+      if (!signal.aborted) setProgress(n ? msg + ' · ' + n + ' 步' : msg)
+    }
+    fail('')
+    setProgress('读取试缝纸样…')
+    const solve = async () => {
+      let value = cache.get(id)
+      if (!value && fabric === 'CL02' && !live.has(key)) {
+        const pair = await import('../simulation/sewn/snapshot')
+          .then(({ recordedTrials }) => recordedTrials(p, signal, mode))
+          .catch(() => undefined)
+        signal.throwIfAborted()
+        if (pair) {
+          cache.set(key + '-supported', { trial: pair.supported, recorded: true })
+          cache.set(key + '-free', { trial: pair.contact, recorded: true })
+          value = cache.get(id)
+        }
+      }
+      if (!value) {
+        let base = cache.get(key + '-supported')
+        if (!base) {
+          const trial = await runTrial(p, fabric, mode, signal, report)
+          signal.throwIfAborted()
+          checkPrintScale(trial, cm)
+          base = { trial, recorded: false }
+          cache.set(key + '-supported', base)
+        }
+        value = free
+          ? {
+              trial: await runTrial(p, fabric, mode, signal, report, base.trial.paper),
+              recorded: false,
+            }
+          : base
+      }
+      signal.throwIfAborted()
+      checkPrintScale(value.trial, cm)
+      cache.set(id, value)
+      setSaved({ id, cache, value })
+    }
+    solve().catch((e) => {
+      if (!signal.aborted)
+        fail(e instanceof Error && /[一-龥]/.test(e.message) ? e.message : '无法完成试缝，请重试。')
+    })
+    return () => controller.abort()
+  }, [active, cache, live, p, mode, cm, key, id, free, fabric, version])
+
+  useEffect(() => {
+    job.current?.abort()
+    setProblem('')
+    seek(1)
+    return () => job.current?.abort()
+  }, [trial, image.readback, active])
+
+  const frame = useMemo(() => {
+    if (!trial || layer !== 'art' || stage === 1) return
+    return atClosure(trial, stage * (trial.waypoint ? 3 : 2))
+  }, [trial, layer, stage])
+  const preview = useMemo(() => {
+    if (!active || !trial) return
+    try {
+      return { field: sewnField(trial, layer, seam !== -2, seam, frame) }
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : '无法匹配印花与缝片。' }
+    }
+  }, [active, trial, layer, seam, frame])
+  useLayoutEffect(() => {
+    if (!active) return
+    show(preview?.field ? { ...image, field: preview.field } : undefined)
+    return () => show()
+  }, [active, preview, image, show])
+
+  async function saveModel() {
+    if (!trial || saving) return
+    const controller = (job.current = new AbortController())
+    save(true)
+    setProblem('')
+    try {
+      const bytes = await sewnPrintGLB(trial, image.readback, cm, controller.signal)
+      if (!controller.signal.aborted)
+        download(
+          new Blob([bytes], { type: 'model/gltf-binary' }),
+          'Zentai-sewn-' + mode + '-' + fabric + '-review.glb',
+        )
+    } catch (e) {
+      if (!controller.signal.aborted)
+        setProblem(e instanceof Error ? e.message : '试缝模型导出失败')
+    } finally {
+      if (job.current === controller) save(false)
+    }
+  }
+  function repeat() {
+    const v = cache.get(id)
+    if (v?.recorded) {
+      live.add(key)
+      cache.delete(key + '-free')
+      cache.delete(key + '-supported')
+    } else cache.delete(id)
+    setSaved(undefined)
+    rerun(version + 1)
+  }
+  if (!active) return null
+  const r = trial?.report
+  const message = error || preview?.error
+  return (
+    <>
+      <div class="panel-scroll import print">
+        <section class="printed-suit" aria-label="本次印花的缝合成衣">
+          <div class="choices" role="group" aria-label="成衣显示">
+            {(Object.keys(layers) as PrintedLayer[]).map((k) => (
+              <button
+                key={k}
+                aria-pressed={layer === k}
+                onClick={() => {
+                  setLayer(k)
+                  seek(1)
+                  reveal()
+                }}
+              >
+                {layers[k]}
+              </button>
+            ))}
+          </div>
+          {message ? (
+            <div role="alert" class="suit-state warn">
+              {message} <button onClick={repeat}>重试</button>
+            </div>
+          ) : !r ? (
+            <div role="status" class="suit-state">
+              <i class="loader" />
+              {progress || '正在准备试缝…'}
+            </div>
+          ) : (
+            <div class={'suit-state ' + (r.digitalPass ? 'pass' : 'warn')} role="status">
+              <b>{r.digitalPass ? '当前站姿通过' : '当前试缝未通过'}</b>
+              <span>最大缝隙 {r.seams.gapMax.toFixed(2)} mm</span>
+              <span>峰值伸长 {(100 * r.closed.peak).toFixed(1)}%</span>
+            </div>
+          )}
+          <div class="suit-options">
+            <label>
+              纸样
+              <select
+                aria-label="成衣纸样"
+                value={graded ? 'balanced' : 'printed'}
+                onChange={(e) => {
+                  grade(e.currentTarget.value === 'balanced')
+                  reveal()
+                }}
+              >
+                <option value="printed">按印宽 · {cm} cm</option>
+                <option value="balanced">平衡放码</option>
+              </select>
+            </label>
+            <label>
+              缝线
+              <select
+                aria-label="成衣缝线"
+                value={String(seam)}
+                onChange={(e) => {
+                  select(+e.currentTarget.value)
+                  reveal()
+                }}
+              >
+                <option value="-2">隐藏</option>
+                <option value="-1">全部缝线</option>
+                {trial?.block.seams.map(({ key }, i) => (
+                  <option key={key} value={String(i)}>
+                    {String(i + 1).padStart(2, '0')} · {seamName(key)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {r && !message && (
+            <>
+              {layer === 'stretch' || layer === 'load' ? (
+                <p class="suit-key">
+                  <span>{layer === 'load' ? '估算载荷' : '主伸长'} 0</span>
+                  <i />
+                  <span>{layer === 'stretch' ? '≥ 50%' : '≥ 3 kPa'}</span>
+                </p>
+              ) : null}
+              {r.digitalPass && layer === 'art' && (
+                <label class="suit-scrub">
+                  <span>{frame?.label ?? '合缝'}</span>
+                  <input
+                    aria-label="印花合缝进度"
+                    type="range"
+                    min="0"
+                    max="1"
+                    step=".005"
+                    value={stage}
+                    onInput={(e) => seek(+e.currentTarget.value)}
+                  />
+                  <button onClick={() => seek(stage === 1 ? 0 : 1)}>
+                    {stage === 1 ? '分开' : '合缝'}
+                  </button>
+                </label>
+              )}
+              <p class="print-origin">
+                {image.name} ·{' '}
+                {graded ? '图案随纸样放码，当前印花文件未改动。' : '沿原净线取图，按本次印宽试缝。'}
+                {current?.recorded ? '使用同条件 WebGPU 试缝存档。' : '本机 WebGPU 试缝。'}
+              </p>
+              {!r.digitalPass && (
+                <p class="warn">
+                  {[
+                    ...new Set([
+                      ...r.failures,
+                      ...(!r.corePass ? ['躯干缩量超范围'] : []),
+                      ...(!r.bandPass ? ['颈部或四肢缩量超范围'] : []),
+                    ]),
+                  ].join('、')}
+                  。{!graded && '可切换到平衡放码对照。'}
+                </p>
+              )}
+            </>
+          )}
+          <div class="suit-options">
+            <label>
+              面料
+              <select
+                aria-label="成衣面料"
+                value={fabric}
+                onChange={(e) => setFabric(e.currentTarget.value as Fabric)}
+              >
+                <option value="CL02">CL02 · 氨纶 16%</option>
+                <option value="CL03">CL03 · 氨纶 15%</option>
+              </select>
+            </label>
+            <label>
+              人台
+              <select
+                aria-label="成衣人台约束"
+                value={free ? 'free' : 'supported'}
+                onChange={(e) => release(e.currentTarget.value === 'free')}
+              >
+                <option value="supported">弹性定位</option>
+                <option value="free">仅接触</option>
+              </select>
+            </label>
+          </div>
+          {r && !message && (
+            <button class="row-btn" disabled={saving} onClick={repeat}>
+              <RotateCw />
+              本机重新试缝
+            </button>
+          )}
+          {problem && (
+            <p class="error" role="alert">
+              {problem}
+            </p>
+          )}
+          <p>
+            使用本次印花文件的缩小回读图，模型只供复查。净线有推断段，未计缝份厚度和穿脱结构。实物合身度和压强需要打样确认。
+          </p>
+        </section>
+      </div>
+      <footer class="actions">
+        <button class="primary" disabled={!r || !!message || saving} onClick={saveModel}>
+          <Box />
+          {saving ? '正在打包模型…' : '下载带印花的试缝 GLB'}
+        </button>
+        <button class="reset" onClick={back}>
+          {!r && !message ? '取消试缝' : '返回平面版图'}
+        </button>
+      </footer>
+    </>
+  )
+}

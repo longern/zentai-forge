@@ -10,6 +10,15 @@ const jsonTag = 0x4e4f534a,
 const align = (n: number) => (n + 3) & ~3
 export const maxFile = 48 * 1024 * 1024
 export function writeGLB(mesh: MeshData, image: Uint8Array, mimeType = 'image/png') {
+  return texturedMesh(mesh, image, mimeType)
+}
+
+export function texturedMesh(
+  mesh: Pick<MeshData, 'positions' | 'normals' | 'uv' | 'index'>,
+  image: Uint8Array,
+  mimeType: string,
+  review?: Record<string, unknown>,
+) {
   const { positions, normals, uv, index } = mesh
   const chunks = [positions, normals, uv, index, image]
   let offset = 0
@@ -36,17 +45,18 @@ export function writeGLB(mesh: MeshData, image: Uint8Array, mimeType = 'image/pn
       copyright:
         'Derived from Google GNM Body v4.0 (Apache-2.0), modified garment mesh and UV by Zentai Forge',
       extras: {
-        profile,
+        profile: review ? undefined : profile,
         stance: 'standing-v1',
         license: 'https://www.apache.org/licenses/LICENSE-2.0',
       },
     },
     scene: 0,
     scenes: [{ nodes: [0] }],
-    nodes: [{ mesh: 0, name: 'Zentai' }],
+    nodes: [{ mesh: 0, name: review ? '印花试缝成衣' : 'Zentai' }],
+    extras: review,
     meshes: [
       {
-        name: profile,
+        name: review ? 'Sewn print preview' : profile,
         primitives: [
           { attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, material: 0 },
         ],

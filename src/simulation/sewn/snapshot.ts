@@ -52,7 +52,12 @@ export async function trialKey(p: Pattern, b: Block) {
   return digest(data)
 }
 
-export function decodeTrial(data: Uint8Array, block: Block, backing: number): Trial {
+export function decodeTrial(
+  data: Uint8Array,
+  block: Block,
+  backing: number,
+  mode: 'balanced' | number = 'balanced',
+): Trial {
   const raw = gunzipSync(data)
   function check(ok: boolean) {
     if (!ok) throw Error('试缝存档与当前条件不匹配')
@@ -62,16 +67,18 @@ export function decodeTrial(data: Uint8Array, block: Block, backing: number): Tr
   const meta: Pick<Trial, 'constraints' | 'report'> & { separated: boolean; staged: boolean } =
     JSON.parse(new TextDecoder().decode(raw.subarray(4, 4 + len)))
   const { report, constraints } = meta
+  const scale = typeof mode === 'number' ? mode / 120 : block.mmPerPixel
   check(
     report.template === block.id &&
-      report.mode === 'balanced' &&
+      report.mode === mode &&
+      (mode === 'balanced' ? report.digitalPass : mode > 0 && mode <= 1000) &&
       !report.customBody &&
       !report.adjustment &&
       report.fabric === 'CL02' &&
       report.backingKPaPerMm === backing &&
       report.lineNPerMPerMm === materialSupport.line &&
       report.iterations === 1024 &&
-      report.mmPerPixel === block.mmPerPixel &&
+      report.mmPerPixel === scale &&
       report.productionReady === false &&
       JSON.stringify(report.thresholds) === JSON.stringify(screens),
   )
@@ -98,8 +105,11 @@ export function decodeTrial(data: Uint8Array, block: Block, backing: number): Tr
     block,
     report,
     constraints,
-    paper: Float64Array.from(block.balanced),
-    raw: Float64Array.from(block.raw, (v) => v * block.mmPerPixel),
+    paper:
+      mode === 'balanced'
+        ? Float64Array.from(block.balanced)
+        : Float64Array.from(block.raw, (v) => v * scale),
+    raw: Float64Array.from(block.raw, (v) => v * scale),
     parted: meta.separated ? take64(3 * n) : null,
     waypoint: meta.staged ? take64(3 * m) : null,
     before: packed(m),
@@ -116,7 +126,11 @@ export function decodeTrial(data: Uint8Array, block: Block, backing: number): Tr
   return trial
 }
 
-export async function recordedTrials(p: Pattern, signal: AbortSignal) {
+export async function recordedTrials(
+  p: Pattern,
+  signal: AbortSignal,
+  mode: 'balanced' | number = 'balanced',
+) {
   const { mesh } = p
   const basis = mesh.block?.positions
   if (!globalThis.crypto?.subtle || (basis && basis.some((v, i) => v !== mesh.positions[i]))) return
@@ -127,6 +141,8 @@ export async function recordedTrials(p: Pattern, signal: AbortSignal) {
   if (!manifest.ok) return
   const info = await manifest.json()
   if (info.key !== key) return
+  const pair = mode === 'balanced' ? info : info.printed?.[String(mode)]
+  if (!pair?.supported || !pair?.contact) return
   const read = async (file: string, backing: number) => {
     if (!/^[a-f0-9]{64}$/.test(file)) throw Error('未找到试缝存档')
     const response = await fetch(url + file + '.zfr', { signal })
@@ -134,11 +150,11 @@ export async function recordedTrials(p: Pattern, signal: AbortSignal) {
     const data = new Uint8Array(await response.arrayBuffer())
     if ((await digest(data)) !== file) throw Error('试缝存档校验失败')
     signal.throwIfAborted()
-    return decodeTrial(data, block, backing)
+    return decodeTrial(data, block, backing, mode)
   }
   const [supported, contact] = await Promise.all([
-    read(info.supported, materialSupport.backing),
-    read(info.contact, 0),
+    read(pair.supported, materialSupport.backing),
+    read(pair.contact, 0),
   ])
   return { supported, contact }
 }

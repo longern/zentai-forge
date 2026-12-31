@@ -21,25 +21,53 @@ type Response =
   | { type: 'done'; value: Trial | Revision }
   | { type: 'unavailable' }
 
+// A second trial often follows the first immediately (e.g. releasing
+// backing on the same pattern). Keep one *idle* worker, not a queue:
+// parallel requests and cancelled jobs must never share a message port.
+let idle: { worker: Worker; timer: ReturnType<typeof setTimeout> } | undefined
+function acquire() {
+  if (!idle) return new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
+  const { worker, timer } = idle
+  idle = undefined
+  clearTimeout(timer)
+  return worker
+}
+
+function recycle(worker: Worker) {
+  worker.onmessage = null
+  worker.onerror = null
+  worker.onmessageerror = null
+  const timer = setTimeout(() => {
+    if (idle?.worker === worker) idle = undefined
+    worker.terminate()
+  }, 45000)
+  idle = { worker, timer }
+}
+
 async function workerRun(input: Request, signal: AbortSignal, onStep: Progress) {
-  const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
+  const worker = acquire()
+  let complete = false
   let abort: () => void
   try {
     return await new Promise<Trial | Revision | undefined>((resolve, reject) => {
       abort = () => reject(signal.reason)
       signal.addEventListener('abort', abort, { once: true })
       worker.onerror = (event) => reject(Error(event.message))
+      worker.onmessageerror = () => reject(Error('无法读取试缝计算结果。'))
       worker.onmessage = ({ data }: MessageEvent<Response>) => {
         if (data.type === 'progress') onStep(data.stage, data.steps)
-        else if (data.type === 'done') resolve(data.value)
-        else if (data.type === 'unavailable') resolve(undefined)
+        else if (data.type === 'done') {
+          complete = true
+          resolve(data.value)
+        } else if (data.type === 'unavailable') resolve(undefined)
         else reject(Error(data.message))
       }
       worker.postMessage(input)
     })
   } finally {
     signal.removeEventListener('abort', abort!)
-    worker.terminate()
+    if (complete && !signal.aborted && !idle) recycle(worker)
+    else worker.terminate()
   }
 }
 

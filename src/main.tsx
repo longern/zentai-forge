@@ -4,6 +4,7 @@ import type { Detent } from './components/sheet'
 import type { GuideMode } from './print/guides'
 import ArtworkViewer from './components/ArtworkViewer'
 import PrintPanel from './components/PrintPanel'
+import type { PrintView } from './components/PrintedSuit'
 import type { Controls } from './print/client'
 import Simulation from './components/Simulation'
 import { PatternGuide, useCutGuide } from './components/PatternGuide'
@@ -25,7 +26,7 @@ import { Inspector } from './components/Inspector'
 import StudioView, { type Unit } from './components/StudioView'
 import { loadMeasures, storageKey, type Key, type Inputs, keys } from './engine/measurements'
 import { createTemplate, type MeshData } from './engine/mesh'
-import { exportModel, hints, loadFile, exportGuide, type Artwork, type Design } from './engine/art'
+import { exportModel, hints, loadFile, exportGuide, type Design } from './engine/art'
 import './style.css'
 import './components/measurements.css'
 import './components/simulation.css'
@@ -80,6 +81,14 @@ function Details({ close }: { close: () => void }) {
           表示每英寸的像素数。位图最多按原尺寸导出。纯材质色和顶点色由 WebGPU
           按输出分辨率绘制。点「检查回贴」，从实际文件采样，对照原模型、回贴、色差和形变。通过后即可保存，修改输出设置需重检。分区
           ZIP 内的每张图与整图使用相同的印刷比例。
+        </p>
+        <h2>5　看带印花的试缝成衣</h2>
+        <p>
+          在「展开版图」顶部切到「缝合成衣」。回贴通过后，沿净线读取本次文件的图案。选择「按印宽」按当前比例试缝，或切到「平衡放码」看图案随裁片调整的效果。切换纸样不会改写印花文件。
+        </p>
+        <p>
+          在「缝线」选一段可以转到对应位置。拉合间隙量的是两侧缝边合并前的最大距离。伸长和载荷按合缝后的网格计算。试缝
+          GLB 使用预览纹理，仅供复查，不能据此判断实物压强或穿着安全。
         </p>
         <h2>哈士奇示例</h2>
         <p>
@@ -296,7 +305,8 @@ function App({
   }, [reset, help, expanded, guide, lab, sheet, focus, selected, step])
   const grip = <SheetGrip value={sheet} change={setSheet} canPeek={measuring} />
   const cuts = useCutGuide(guide, mesh, toast)
-  const [proofArt, setProofArt] = useState<Artwork>()
+  const [proofArt, setProofArt] = useState<PrintView>()
+  const drape = !guide && step === 2 ? proofArt?.field : undefined
   const display = guide || step === 0 ? undefined : step === 2 ? proofArt : art
   const render3D = guide || step !== 2 || !art || !!proofArt
   return (
@@ -346,6 +356,8 @@ function App({
                   m={viewMesh.values}
                   mesh={viewMesh}
                   art={display}
+                  field={drape}
+                  simulation={!!drape}
                   guide={guide ? cuts.active : undefined}
                   onSurfacePick={(point) => cuts.select(point, true)}
                   unit={unit}
@@ -587,6 +599,7 @@ function App({
                     <PrintPanel
                       mesh={mesh}
                       show={setProofArt}
+                      reveal={() => setSheet('medium')}
                       art={art}
                       lines={lines}
                       setLines={setLines}

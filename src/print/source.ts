@@ -1,5 +1,7 @@
+import { mask } from './coverage.ts'
+export { mask } from './coverage.ts'
 import { Unzip, UnzipInflate } from 'fflate'
-import { boxes, checkPack, maxImage, validateSize, type Source, type Layer, type Rect } from './plan.ts'
+import { checkPack, maxImage, validateSize, type Source, type Layer, type Rect } from './plan.ts'
 import { signature, decode, type Bytes } from './png.ts'
 import regions from '../engine/regions.json' with { type: 'json' }
 
@@ -104,7 +106,8 @@ async function layer(blob: Blob, key?: string, rect?: Rect): Promise<Layer> {
     bitmap.close()
   }
   if (rect) {
-    if (rect.width !== width || rect.height !== height) throw Error(key + ' 分区像素尺寸与清单不符。')
+    if (rect.width !== width || rect.height !== height)
+      throw Error(key + ' 分区像素尺寸与清单不符。')
   } else validateSize(width, height)
   if (!channels && width * height > nativeLimit) throw Error(largeImageError)
   return { x: rect?.x ?? 0, y: rect?.y ?? 0, width, height, blob, channels, key }
@@ -134,60 +137,6 @@ async function* rows(layer: Layer) {
   } finally {
     image.close()
   }
-}
-
-// Snap every mask to a common atlas grid. A canvas can approximate a
-// Bezier slightly differently when the clipping window changes. Anchoring
-// each cell globally keeps transparency identical in a panel and the atlas.
-const pathsCache = new Map<string, Path2D>()
-const boundsCache = new Map<string, Rect>()
-export function mask(
-  paths: string[],
-  rect: Rect,
-  size: { width: number; height: number },
-  owners?: Uint8Array,
-  ids?: number[],
-) {
-  const tw = 1024,
-    th = 128
-  const canvas = new OffscreenCanvas(tw, th)
-  const g = canvas.getContext('2d', { willReadFrequently: true })!
-  const alpha = new Uint8Array(Math.ceil((rect.width * rect.height) / 4) * 4)
-  for (const [id, path] of paths.entries()) {
-    const key = size.width + 'x' + size.height + path
-    if (!boundsCache.has(key)) boundsCache.set(key, boxes(size, { piece: path }).piece)
-    if (!pathsCache.has(path)) pathsCache.set(path, new Path2D(path))
-    const b = boundsCache.get(key)!
-    const x0 = Math.max(rect.x, b.x),
-      y0 = Math.max(rect.y, b.y)
-    const right = Math.min(rect.x + rect.width, b.x + b.width),
-      bottom = Math.min(rect.y + rect.height, b.y + b.height)
-    if (right <= x0 || bottom <= y0) continue
-    for (let y = y0 - (y0 % th); y < bottom; y += th)
-      for (let x = x0 - (x0 % tw); x < right; x += tw) {
-        g.resetTransform()
-        g.clearRect(0, 0, tw, th)
-        g.setTransform(size.width / 1200, 0, 0, size.height / 1600, -x, -y)
-        g.fill(pathsCache.get(path)!)
-        const left = Math.max(x0, x),
-          top = Math.max(y0, y)
-        const w = Math.min(right, x + tw) - left,
-          h = Math.min(bottom, y + th) - top
-        const p = g.getImageData(left - x, top - y, w, h).data
-        for (let j = 0; j < h; j++) {
-          let dest = (top - rect.y + j) * rect.width + left - rect.x
-          for (let i = 0; i < w; i++, dest++) {
-            const a = p[(j * w + i) * 4 + 3]
-            if (a > alpha[dest]) {
-              alpha[dest] = a
-              if (owners) owners[dest] = ids?.[id] ?? id + 1
-            }
-          }
-        }
-      }
-  }
-  canvas.width = 1
-  return alpha
 }
 
 // A forward-only reader can retain a few rows of overlap for interpolation.

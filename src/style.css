@@ -1653,3 +1653,151 @@ a.row-btn {
 .proof-result .choices button {
   padding-inline: 2px;
 }
+
+.print-title h1 {
+  font-size: 22px;
+}
+.print-title .choices {
+  display: flex;
+  background: #eef0f5;
+  padding: 3px;
+  border-radius: 13px;
+}
+.print-title .choices button {
+  height: 34px;
+  padding: 0 12px;
+}
+.printed-suit {
+  flex: none;
+  min-width: 0;
+  margin: 4px 0 16px;
+  font-variant-numeric: tabular-nums;
+}
+.printed-suit > .choices {
+  margin-bottom: 8px;
+}
+.suit-options label,
+.suit-scrub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 46px;
+  gap: 8px;
+  font-size: 15px;
+  border-bottom: 1px solid var(--line);
+}
+.suit-options select {
+  max-width: 77%;
+  border: 0;
+  color: var(--blue);
+  font: inherit;
+  background: transparent;
+  padding: 9px 3px;
+  text-align: right;
+  text-align-last: right;
+}
+.suit-options label:last-child {
+  border-bottom: 0;
+}
+.suit-scrub input {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--blue);
+}
+.suit-scrub button,
+.suit-state button {
+  color: var(--blue);
+  min-height: 36px;
+}
+.suit-scrub span {
+  font-size: 13px;
+  min-width: 40px;
+}
+.printed-suit .row-btn {
+  width: 100%;
+}
+.printed-suit .row-btn svg {
+  flex: none;
+  width: 19px;
+  height: 19px;
+  margin-right: 4px;
+}
+.printed-suit .suit-state {
+  display: flex;
+  align-items: center;
+  gap: 5px 14px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+  font-size: 13px;
+  padding: 12px 14px;
+  background: #f0f5fc;
+  color: #25436a;
+  border-radius: 15px;
+}
+.printed-suit .suit-state b {
+  width: 100%;
+  font-size: 15px;
+}
+.printed-suit .suit-state.pass {
+  background: #eaf7f0;
+  color: #196441;
+}
+.printed-suit .suit-state .loader {
+  width: 17px;
+  height: 17px;
+}
+.printed-suit .warn,
+.printed-suit .suit-state.warn {
+  color: #93431c;
+}
+.printed-suit .suit-state.warn {
+  background: #fff3e6;
+}
+.print .printed-suit p {
+  margin: 10px 0;
+}
+.printed-suit .suit-key {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.suit-key i {
+  flex: 1;
+  height: 7px;
+  border-radius: 5px;
+  background: linear-gradient(to right, #22358b, #197de1, #17c7ca, #fac947, #ff7b39, #db2749);
+}
+@media (max-width: 800px) {
+  .panel-title.print-title {
+    height: 52px;
+    padding-bottom: 5px;
+  }
+  .print-title .choices button {
+    height: 32px;
+    padding: 0 11px;
+  }
+  .printed-suit .choices button {
+    height: 31px;
+  }
+  .printed-suit {
+    margin-top: 1px;
+  }
+  .suit-options label {
+    min-height: 41px;
+  }
+  .printed-suit .suit-state {
+    padding: 9px 12px;
+  }
+}
+@media (max-width: 374px) {
+  .panel-title.print-title h1 span {
+    display: none;
+  }
+  .print-title .choices button {
+    font-size: 13px;
+    padding: 0 9px;
+  }
+  .printed-suit .suit-state {
+    font-size: 12px;
+  }
+}

@@ -21,6 +21,9 @@ const linear = palette.map((hex) =>
 export interface Field {
   positions: Float32Array
   colors: Float32Array
+  // One material address per face corner. Sewing welds the positions,
+  // never the addresses on opposite sides of a seam.
+  print?: { uv: Float32Array; normals: Float32Array }
   lines?: Float32Array
   focus?: { segments: Float32Array; seam: number; yaw: number; pitch: number; paired?: boolean }
   sample: (face: number) => string
@@ -88,7 +91,14 @@ export const trialViews = { pieces: '缝片', open: '拉合', stretch: '伸长',
 export type TrialView = keyof typeof trialViews
 
 const directions = new WeakMap<Trial, Map<number, ReturnType<typeof seamView>>>()
-export function trialField(result: Trial, selected: number, mode: TrialView, frame?: Frame): Field {
+export function trialField(
+  result: Trial,
+  selected: number,
+  mode: TrialView,
+  frame?: Frame,
+  uv?: Float32Array,
+  showSeams = true,
+): Field {
   const { block: b, points, loose, strain, load } = result
   const shown = mode === 'open' ? frame : undefined
   const open = shown?.separate ?? mode === 'open',
@@ -96,7 +106,8 @@ export function trialField(result: Trial, selected: number, mode: TrialView, fra
   const src = shown?.src ?? (open ? loose : points)
   const ids = open ? b.triangles : b.sewn
   const positions = new Float32Array(ids.length * 3),
-    colors = positions.slice()
+    colors = uv ? new Float32Array(0) : new Float32Array(positions.length)
+  const print = uv ? { uv, normals: new Float32Array(positions.length) } : undefined
   const maximum = mode === 'load' ? 3 : 50
   const swatches = b.panels.map((key) => {
     const hex = pieceColor[key[0]]
@@ -106,6 +117,13 @@ export function trialField(result: Trial, selected: number, mode: TrialView, fra
   ids.forEach((id, i) => {
     const j = 4 * id,
       f = Math.floor(i / 3)
+    if (print) {
+      for (let d = 0; d < 3; d++) {
+        positions[3 * i + d] = src[j + d] * 0.001
+        print.normals[3 * i + d] = normals[j + d]
+      }
+      return
+    }
     const n = paper
       ? 0.66 + 0.32 * (0.66 * Math.abs(normals[j + 2]) + 0.43 * normals[j + 1] - 0.21 * normals[j])
       : 1
@@ -129,20 +147,21 @@ export function trialField(result: Trial, selected: number, mode: TrialView, fra
       if (selected >= 0) outward.push(normals[at + d])
     }
   }
-  b.seams.forEach(({ points: q }, i) => {
-    if (selected >= 0 && i !== selected) return
-    for (let j = 2; j < q.length; j += 2) {
-      add(q[j - 2])
-      add(q[j])
-      if (open) {
-        add(q[j - 1])
-        add(q[j + 1])
+  if (showSeams)
+    b.seams.forEach(({ points: q }, i) => {
+      if (selected >= 0 && i !== selected) return
+      for (let j = 2; j < q.length; j += 2) {
+        add(q[j - 2])
+        add(q[j])
+        if (open) {
+          add(q[j - 1])
+          add(q[j + 1])
+        }
       }
-    }
-  })
+    })
   const lines = new Float32Array(segments)
   const focus = () => {
-    if (selected < 0) return
+    if (!showSeams || selected < 0) return
     let cache = directions.get(result)
     if (!cache) {
       cache = new Map()
@@ -158,13 +177,15 @@ export function trialField(result: Trial, selected: number, mode: TrialView, fra
   return {
     positions,
     colors,
-    lines,
+    print,
+    lines: showSeams ? lines : undefined,
     focus: focus(),
     maximum,
     unit: mode === 'load' ? 'kPa' : '%',
     sample: (f) => {
       const key = b.panels[b.panel[f]]
       const label = key + ' · ' + panelNames[key[0]]
+      if (print && !shown) return label + ' · 伸长 ' + (strain[f] * 100).toFixed(1) + '%'
       if (paper) return label
       const pressure = (load[ids[3 * f]] + load[ids[3 * f + 1]] + load[ids[3 * f + 2]]) / 3
       return (

@@ -15,7 +15,7 @@ import { decodeTrial, digest, trialKey } from '../../src/simulation/sewn/snapsho
 import { trialGLB } from '../../src/simulation/sewn/glb.ts'
 
 const root = fileURLToPath(new URL('../../public/', import.meta.url))
-const [folder, output = join(root, 'examples/sewn')] = process.argv.slice(2)
+const [folder, output = join(root, 'examples/sewn'), ...printed] = process.argv.slice(2)
 if (!folder) throw Error('Expected a directory with balanced and free trials')
 const make = await createTemplate(new Uint8Array(readFileSync(join(root, 'garment.bin'))).buffer)
 const p = pattern(await make(defaults))
@@ -58,13 +58,24 @@ function pack(source) {
     ),
   )
 }
-async function record(name, backing) {
-  const source = JSON.parse(readFileSync(join(folder, name + '.trial.json'), 'utf8'))
+async function record(prefix, backing, diagnostic = false) {
+  const name = diagnostic ? prefix : join(folder, prefix)
+  const source = JSON.parse(readFileSync(name + '.trial.json', 'utf8'))
   assert.equal(source.format, trialFormat)
-  assert.equal(source.report.digitalPass, true)
+  const mode = source.report.mode
+  if (diagnostic) {
+    assert.equal(typeof mode, 'number')
+    const audit = JSON.parse(readFileSync(name + '.verify.json', 'utf8'))
+    assert.ok(audit.blockMatched && audit.glbMaxDeltaMm < 0.001)
+    assert.equal(audit.digitalPass, source.report.digitalPass)
+    assert.ok(Math.abs(audit.maxGapMm - source.report.seams.gapMax) < 0.001)
+  } else {
+    assert.equal(mode, 'balanced')
+    assert.equal(source.report.digitalPass, true)
+  }
   assert.equal(source.report.productionReady, false)
   const bytes = pack(source)
-  const clone = decodeTrial(bytes, block, backing)
+  const clone = decodeTrial(bytes, block, backing, mode)
   const check = trialFile(p, clone)
   // Compare the entire JSON and GLB. No reconstructed samples or
   // measurements may be silently substituted.
@@ -75,21 +86,36 @@ async function record(name, backing) {
       'Changed ' + name + '.' + field,
     )
   assert.equal(
-    Buffer.from(trialGLB(clone)).equals(readFileSync(join(folder, name + '.glb'))),
+    Buffer.from(trialGLB(clone)).equals(readFileSync(name + '.glb')),
     true,
     'Changed mesh',
   )
   const hash = await digest(bytes)
-  return { name, bytes, hash }
+  return { name, bytes, hash, mode }
 }
 const a = await record('balanced', materialSupport.backing)
 const b = await record('free', 0)
 mkdirSync(output, { recursive: true })
-for (const { name, bytes, hash } of [a, b]) {
+const files = [a, b]
+const widths = {}
+assert.equal(printed.length % 2, 0, 'Expected pairs of raw-width prefixes, supported then contact')
+for (let i = 0; i < printed.length; i += 2) {
+  const c = await record(printed[i], materialSupport.backing, true)
+  const d = await record(printed[i + 1], 0, true)
+  assert.equal(c.mode, d.mode)
+  assert.ok(!widths[c.mode])
+  widths[c.mode] = { supported: c.hash, contact: d.hash }
+  files.push(c, d)
+}
+for (const { name, bytes, hash } of files) {
   writeFileSync(join(output, hash + '.zfr'), bytes)
   console.log(name, bytes.length, hash)
 }
 writeFileSync(
   join(output, 'index.json'),
-  JSON.stringify({ key, supported: a.hash, contact: b.hash }, null, 2) + '\n',
+  JSON.stringify(
+    { key, supported: a.hash, contact: b.hash, printed: printed.length ? widths : undefined },
+    null,
+    2,
+  ) + '\n',
 )

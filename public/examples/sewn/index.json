@@ -1,5 +1,11 @@
 {
   "key": "1107f67dc7feb3fed77fe3b49f209162ad274effbb596ee6e5705bf840a88e7c",
   "supported": "cb5a75e8d067defe7145c5b3268cfa30fd0316069325a17fd0c37992a3fc363b",
-  "contact": "c1290acc17a415fbf355d7e0110739596699933acd1c2c6e7412ace9f41ea79d"
+  "contact": "c1290acc17a415fbf355d7e0110739596699933acd1c2c6e7412ace9f41ea79d",
+  "printed": {
+    "150": {
+      "supported": "6bb1a7dfe714638521fa27e54967037a879bef6fec0f2a7f87921826e96121d3",
+      "contact": "efb799dd55692c728ecc06541a461e983f07679ddb76940ebd0e747edd0d9a15"
+    }
+  }
 }
