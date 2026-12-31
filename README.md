@@ -17,6 +17,8 @@ npm run build
 npm run preview
 ```
 
+可选的移动端回归检查需要 Python、Playwright、Pillow 和对应的测试浏览器。构建后运行 `python tools/check_mobile.py --browser webkit` 或 `python tools/check_mobile.py --browser chromium`。脚本只读取本地 `dist`，检查竖屏与横屏下量体示意图是否真正可见、标准模型下载和刷新后的尺寸保留。
+
 ## 操作
 
 1. 在「身体尺寸」填写已知的净尺寸，未填的项目以 ≈ 标记。手机竖屏左侧显示人体和选中的量法，右侧列表可单独滚动。轻点一项查看示意图并输入数值。支持 cm 和 in。

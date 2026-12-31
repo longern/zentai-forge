@@ -83,7 +83,22 @@ export class Studio {
   portrait = false
   state: CameraState = { yaw: initialYaw, pitch: 0.045, zoom: 1, spin: false }
   constructor(el: HTMLCanvasElement, fail: () => void) {
-    this.renderer = new WebGPURenderer({ canvas: el, device, alpha: true, antialias: true })
+    // The viewer draws on demand. On WebKit the WebGL fallback can lose
+    // the last static frame when the editor sheet moves or a canvas resizes.
+    // Retain it there, without claiming the canvas before WebGPU can use it.
+    const context =
+      device || globalThis.navigator?.gpu
+        ? undefined
+        : (el.getContext('webgl2', { alpha: true, antialias: true, preserveDrawingBuffer: true }) ??
+          undefined)
+    this.renderer = new WebGPURenderer({
+      canvas: el,
+      device,
+      alpha: true,
+      antialias: true,
+      context,
+      forceWebGL: !!context,
+    })
     this.renderer.setPixelRatio(Math.min(2.25, window.devicePixelRatio || 1))
     this.pin.visible = false
     this.pivot.add(this.model, this.pin)
