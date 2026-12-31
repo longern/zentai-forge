@@ -41,8 +41,14 @@ def check_turntable(page):
     stage = page.locator(".viewport")
     canvas = stage.locator("canvas[data-renderer]")
     box = canvas.bounding_box()
-    assert box["width"] >= page.viewport_size["width"] * 0.95
-    assert box["y"] + box["height"] <= page.locator(".panel").bounding_box()["y"] + 1
+    row = page.locator(".measure-scroll").bounding_box()
+    inline = page.locator(".measure-editor.inline").bounding_box()
+    assert box["width"] >= page.viewport_size["width"] * 0.45
+    assert box["x"] + box["width"] <= row["x"]
+    assert box["y"] + box["height"] <= inline["y"]
+    assert row["y"] + row["height"] <= inline["y"]
+    assert inline["width"] == page.viewport_size["width"]
+    page.wait_for_timeout(500)
     x, y = box["x"] + box["width"] / 2 - 72, box["y"] + box["height"] * 0.5
     heights, widths, projected = [], [], []
     for i in range(5):
@@ -146,7 +152,9 @@ def check(page, proof=False):
         else:
             route.abort()
 
-    page.route("**/*", serve)
+    # A dedicated worker can fetch its script outside the page's frame.
+    # Intercept the entire isolated test context, including that worker.
+    page.context.route("**/*", serve)
     errors = []
     page.on("pageerror", lambda error: errors.append(error))
     values = {"height": 174, "chest": 94, "waist": 81, "hip": 99}
@@ -162,21 +170,30 @@ def check(page, proof=False):
     page.goto(site)
     page.locator(".viewport.ready").wait_for()
     check_turntable(page)
-    click("展开面板")
-    click("收起面板")
-    page.locator(".grip").press("ArrowDown")
-    click("展开身体尺寸")
+    assert page.locator(".measure-row").count() == 8
     click("已填 4")
     assert page.locator(".measure-row").count() == len(values)
     click("腰围，已填写81 cm")
-    visible_body(page)
+    assert page.locator(".measure-editor h2").inner_text() == "腰围"
     ruler = page.get_by_role("slider", name="滑动调整腰围")
     ruler.press("ArrowRight")
     assert page.locator(".entry input").input_value() == "81.5"
+    assert page.get_by_role("button", name="确认并下载标准 GLB").is_disabled()
     assert page.evaluate("JSON.parse(localStorage.getItem('zf-measures-v2'))") == values
     click("取消")
-    click("腰围，已填写81 cm")
     assert page.locator(".entry input").input_value() == "81"
+    # Rotating mid-edit should carry the draft into the detail view.
+    # Cancelling there also resets the inline value on return.
+    ruler.press("ArrowRight")
+    page.set_viewport_size({"width": 844, "height": 390})
+    page.locator(".measure-diagram").wait_for()
+    assert page.locator(".entry input").input_value() == "81.5"
+    page.set_viewport_size({"width": 390, "height": 750})
+    click("取消")
+    page.locator(".measure-editor.inline").wait_for()
+    assert page.locator(".entry input").input_value() == "81"
+    assert page.evaluate("JSON.parse(localStorage.getItem('zf-measures-v2'))") == values
+    click("量法")
     visible_body(page)
     click("下一项")
     assert page.locator(".measure-editor h2").inner_text() == "臀围"
@@ -193,6 +210,11 @@ def check(page, proof=False):
     if proof:
         check_proof(page, save.value.path().read_bytes())
         page.on("worker", lambda worker: workers.append(worker.url))
+    else:
+        # The measurement-only test reloads immediately after download.
+        # Let the background fitting worker finish loading first. WebKit
+        # reports a resource error if navigation cancels that script.
+        page.wait_for_load_state("networkidle")
     page.reload()
     page.locator(".design-file").wait_for()
     if proof:

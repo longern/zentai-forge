@@ -180,9 +180,12 @@ export default function StudioView({
     const { mesh, m, focus, compact } = details.current
     const w = host.clientWidth,
       h = host.clientHeight
+    // A narrow measuring pane only draws the selected tape, with its
+    // label and value shown in the editor outside the viewport.
+    const tapeOnly = compact && focus && host.closest('.split')
     const hide =
-      h < 160 ||
-      w < 200 ||
+      h < (tapeOnly ? 90 : 160) ||
+      w < (tapeOnly ? 120 : 200) ||
       (!focus && (s.state.spin || s.state.zoom > 1.2 || Math.abs(s.state.pitch) > 0.5))
     host.classList.toggle('turning', hide)
     host.classList.add('ready')

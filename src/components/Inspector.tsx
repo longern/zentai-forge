@@ -10,6 +10,7 @@ import {
   Search,
   CircleX,
   Ruler,
+  Info,
 } from 'lucide-preact'
 import {
   common,
@@ -30,6 +31,9 @@ import MeasurementDiagram from './MeasurementDiagram'
 
 interface Props {
   mobile: boolean
+  split: boolean
+  drafting: boolean
+  setDrafting: (key?: Key) => void
   sheet: Detent
   setSheet: (value: Detent) => void
   reset: boolean
@@ -54,6 +58,8 @@ interface Props {
 }
 
 function Editor({
+  inline = false,
+  setDrafting,
   warning,
   mobile,
   setSheet,
@@ -68,11 +74,13 @@ function Editor({
   change,
   fitting,
   order,
-}: Props & { focus: Key; order: Key[] }) {
+}: Props & { focus: Key; order: Key[]; inline?: boolean }) {
   const [name, min, max, tip] = fields[focus]
   const index = order.indexOf(focus)
   const input = useRef<HTMLInputElement>(null)
   const [draft, setDraft] = useState<string>()
+  const [typing, setTyping] = useState(false)
+  const active = draft !== undefined || typing
   const [error, setError] = useState('')
   const estimate = amount(mesh.values[focus], unit)
   const saved = inputs[focus]
@@ -81,11 +89,12 @@ function Editor({
   const numeric = Number(value.trim().replace(',', '.'))
   const step = unit === 'cm' ? 0.5 : 0.1
 
+  // A portrait draft can move into the full editor on rotation. On
+  // exit (Done, Cancel or Escape), resume the row's saved value.
+  useLayoutEffect(discard, [focus])
   useLayoutEffect(() => {
-    setDraft(undefined)
-    setError('')
-    input.current?.blur()
-  }, [focus])
+    if (inline) discard()
+  }, [inline])
 
   const parsed = /^\d*([.,]\d*)?$/.test(value.trim()) && Number.isFinite(numeric)
   const inRange = parsed && numeric >= amount(min, unit) && numeric <= amount(max, unit)
@@ -99,6 +108,17 @@ function Editor({
     return () => preview(undefined)
   }, [draft, focus, inputs, preview])
 
+  useLayoutEffect(() => {
+    if (!inline || !active) return
+    setDrafting(focus)
+    return () => setDrafting()
+  }, [inline, focus, active])
+  function discard() {
+    setTyping(false)
+    setDraft(undefined)
+    setError('')
+    input.current?.blur()
+  }
   function edit(text: string) {
     setDraft(text)
     setError('')
@@ -136,21 +156,43 @@ function Editor({
       pin(focus)
       if (mobile) setSheet('medium')
     }
-    pick(next)
+    if (inline) discard()
+    else pick(next)
   }
   return (
-    <div class="measure-editor">
-      <header>
-        <button onClick={() => pick()} disabled={fitting}>
-          取消
-        </button>
-        <h2>{name}</h2>
-        <button onClick={() => finish()} disabled={fitting}>
-          完成
-        </button>
-      </header>
+    <div
+      class={inline ? 'measure-editor inline' : 'measure-editor'}
+      onKeyDown={(event) => {
+        if (inline && active && !fitting && event.key === 'Escape') {
+          event.stopPropagation()
+          discard()
+        }
+      }}
+    >
+      {inline && !active ? (
+        <header class="sizing-title">
+          <h2>
+            <MeasureIcon name={focus} />
+            {name}
+          </h2>
+          <button onClick={() => pick(focus)}>
+            <Info size={17} />
+            量法
+          </button>
+        </header>
+      ) : (
+        <header>
+          <button onClick={() => (inline ? discard() : pick())} disabled={fitting}>
+            取消
+          </button>
+          <h2>{name}</h2>
+          <button onClick={() => finish()} disabled={fitting}>
+            完成
+          </button>
+        </header>
+      )}
       <div class="panel-scroll">
-        <MeasurementDiagram name={focus} mesh={mesh} showBody={showBody} />
+        {!inline && <MeasurementDiagram name={focus} mesh={mesh} showBody={showBody} />}
         <p class="measure-tip">{tip}</p>
         <div class="entry-block">
           <div class="entry">
@@ -171,7 +213,10 @@ function Editor({
                 spellcheck={false}
                 value={value}
                 placeholder={'≈ ' + estimate}
-                onFocus={(e) => e.currentTarget.select()}
+                onFocus={(e) => {
+                  if (inline) setTyping(true)
+                  e.currentTarget.select()
+                }}
                 onInput={(e) => edit(e.currentTarget.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
@@ -203,14 +248,15 @@ function Editor({
               {error}
             </p>
           )}
-          {saved === undefined ? (
-            <p class="estimate-note">留空时根据其他尺寸自动估算</p>
-          ) : (
-            <button class="automatic" disabled={fitting} onClick={() => finish(undefined, true)}>
-              <RotateCcw size={15} />
-              恢复自动估算
-            </button>
-          )}
+          {!inline &&
+            (saved === undefined ? (
+              <p class="estimate-note">留空时根据其他尺寸自动估算</p>
+            ) : (
+              <button class="automatic" disabled={fitting} onClick={() => finish(undefined, true)}>
+                <RotateCcw size={15} />
+                恢复自动估算
+              </button>
+            ))}
         </div>
       </div>
       {order.length > 1 && (
@@ -254,6 +300,19 @@ export function Inspector(props: Props) {
         ? matchingSizes(search)
         : groups.map(([title, items]) => [title, items.filter((k) => inputs[k] !== undefined)])
   const order = sections.flatMap(([, items]) => items)
+  const editor = focus ?? (props.split ? props.selected : undefined)
+  const highlighted = props.selected
+  useLayoutEffect(() => {
+    if (
+      props.split &&
+      !focus &&
+      !props.drafting &&
+      order.length &&
+      (!highlighted || !order.includes(highlighted))
+    ) {
+      props.pin(order[0])
+    }
+  }, [props.split, focus, props.drafting, highlighted, tab, search, inputs])
   // Keep the list mounted to preserve the scroll position when returning.
   const list = useRef<HTMLDivElement>(null)
   // Keep the selected row visible after Done. Use the
@@ -307,7 +366,7 @@ export function Inspector(props: Props) {
   }
   return (
     <>
-      <div class="measure-list" hidden={!!focus}>
+      <div class="measure-list" hidden={!!focus} inert={props.split && props.drafting}>
         {!mobile && (
           <header class="panel-title">
             <h1>身体尺寸</h1>
@@ -358,9 +417,9 @@ export function Inspector(props: Props) {
                   e.currentTarget.blur()
                 }
               }}
-              placeholder="搜索尺寸或部位"
+              placeholder={props.split ? '搜索' : '搜索尺寸或部位'}
               value={search}
-              onFocus={() => mobile && props.setSheet('full')}
+              onFocus={() => mobile && !props.split && props.setSheet('full')}
               onInput={(e) => {
                 const text = e.currentTarget.value
                 searchFor(text)
@@ -397,7 +456,12 @@ export function Inspector(props: Props) {
                         class="measure-row"
                         aria-current={props.selected === k ? 'true' : undefined}
                         key={k}
-                        onClick={() => pick(k)}
+                        onClick={() => {
+                          if (props.split) {
+                            props.pin(k)
+                            list.current?.parentElement?.querySelector('input')?.blur()
+                          } else pick(k)
+                        }}
                         disabled={busy}
                         aria-label={
                           label + '，' + (auto ? '自动估算' : '已填写') + shown + ' ' + unit
@@ -457,7 +521,14 @@ export function Inspector(props: Props) {
           </footer>
         )}
       </div>
-      {focus && <Editor {...props} focus={focus} order={order.includes(focus) ? order : common} />}
+      {editor && (
+        <Editor
+          {...props}
+          inline={!focus}
+          focus={editor}
+          order={focus ? (order.includes(focus) ? order : common) : []}
+        />
+      )}
       {reset && (
         <div class="shade" onClick={() => setReset(false)}>
           <div

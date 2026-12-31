@@ -33,7 +33,9 @@ import './components/measurements.css'
 import './components/simulation.css'
 import './components/flow.css'
 import './components/compact.css'
+import './components/side.css'
 
+const sideLayout = matchMedia('(max-width: 549px) and (min-height: 555px)')
 const mobileLayout = matchMedia('(max-width: 800px), (max-height: 550px)')
 const entry = new URLSearchParams(location.search).get('view')
 
@@ -54,7 +56,10 @@ function Details({ close }: { close: () => void }) {
           </button>
         </header>
         <h2>填写身体尺寸</h2>
-        <p>填入测过的尺寸即可。带「≈」的数值由模型估算。点一项看量法，拖动人台可旋转，双击复位。</p>
+        <p>
+          只填量过的尺寸，带「≈」的数值由模型估算。选中一项，滑动刻度尺或直接输入数值，点「完成」保存。
+          手机分栏时，点「量法」查看局部示意。拖动人台可旋转，双击复位。
+        </p>
         <p>
           确认时会下载标准
           GLB，并在本机准备版型。再次打开可以继续上传。要删除保存的记录，在尺寸页的「更多」里选择「清空尺寸和版型」。
@@ -106,6 +111,17 @@ function App({
   const [example, setExample] = useState<MeshData>()
   const [focus, setFocus] = useState<Key>(),
     [selected, setPinned] = useState<Key>()
+  const [phonePortrait, setPhonePortrait] = useState(sideLayout.matches)
+  const [drafting, setDrafting] = useState<Key>()
+  useEffect(() => {
+    const resize = () => {
+      // Keep the same editor mounted if a phone is turned during entry.
+      if (!sideLayout.matches && drafting) setFocus(drafting)
+      setPhonePortrait(sideLayout.matches)
+    }
+    sideLayout.addEventListener('change', resize)
+    return () => sideLayout.removeEventListener('change', resize)
+  }, [drafting])
   const [mobile, setMobile] = useState(mobileLayout.matches)
   const [reset, setReset] = useState(false)
   useEffect(() => {
@@ -138,6 +154,9 @@ function App({
     leave,
   )
   const measuring = !lab && !guide && page === 'body'
+  const split = phonePortrait && measuring && !warning
+  const pinned = split ? (selected ?? 'chest') : selected
+  const editKey = focus ?? (split ? pinned : undefined)
   const review = page === 'review' && !lab && !guide
   const checkSize = useRef<Key | undefined>(undefined)
   function checkMeasurements(key?: Key) {
@@ -190,7 +209,7 @@ function App({
   const [trial, setTrial] = useState<Inputs>()
   const [preview, setPreview] = useState<{ inputs: Inputs; mesh: MeshData }>()
   useEffect(() => {
-    if (!focus || !trial) {
+    if (!editKey || !trial) {
       setPreview(undefined)
       return
     }
@@ -207,8 +226,8 @@ function App({
       current = false
       clearTimeout(timer)
     }
-  }, [focus, trial, makeSuit])
-  const live = focus && trial && preview?.inputs === trial ? preview : undefined
+  }, [editKey, trial, makeSuit])
+  const live = editKey && trial && preview?.inputs === trial ? preview : undefined
   const viewMesh = live?.mesh ?? wearer
   function toast(msg: string) {
     setNotice(msg)
@@ -377,9 +396,10 @@ function App({
           page +
           ' ' +
           (expanded ? 'expanded ' : '') +
-          (sheet === 'full' || focus ? 'pulled ' : '') +
-          (measuring && sheet === 'peek' && !focus ? 'peek ' : '') +
+          ((!split && sheet === 'full') || focus ? 'pulled ' : '') +
+          (measuring && !split && sheet === 'peek' && !focus ? 'peek ' : '') +
           (measuring ? 'measuring ' : '') +
+          (split && !focus ? 'split ' : '') +
           (focus ? 'editing ' : '') +
           (guide ? 'show-guide' : lab ? 'show-guide sim-open' : '')
         }
@@ -390,7 +410,7 @@ function App({
           previous={previous}
           lab={lab}
           guide={guide}
-          busy={busy || fitting}
+          busy={busy || fitting || !!drafting}
           confirmed={confirmed}
           download={measuring && !warning ? downloadStandard : undefined}
           back={previousPage}
@@ -438,8 +458,10 @@ function App({
                   guide={guide ? cuts.active : undefined}
                   onSurfacePick={(point) => cuts.select(point, true)}
                   unit={unit}
-                  focus={measuring ? (focus ?? selected) : undefined}
-                  editing={!!focus}
+                  focus={
+                    measuring ? (focus ?? (expanded && !drafting ? selected : pinned)) : undefined
+                  }
+                  editing={!!focus || !!drafting}
                   select={setPinned}
                   inputs={measuring ? (live?.inputs ?? (warning ? undefined : inputs)) : undefined}
                   onPick={setFocus}
@@ -455,7 +477,7 @@ function App({
                 />
               )}
               <aside key={measuring ? 'measure' : 'project'} class="panel">
-                {!focus && grip}
+                {!focus && !split && grip}
                 <div key={guide ? 'guide' : page} class="panel-inner">
                   {guide ? (
                     <PatternGuide cuts={cuts} mesh={wearer} toast={toast} close={() => tools()} />
@@ -470,7 +492,10 @@ function App({
                       setReset={setReset}
                       clear={clear}
                       preview={setTrial}
-                      selected={selected}
+                      split={split}
+                      drafting={!!drafting}
+                      setDrafting={setDrafting}
+                      selected={pinned}
                       pin={setPinned}
                       showBody={() => setExpanded(true)}
                       inputs={inputs}
