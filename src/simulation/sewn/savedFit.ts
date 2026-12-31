@@ -121,6 +121,7 @@ export async function restoreFit(
     const r = t.report
     return (
       r.digitalPass &&
+      r.routes?.passed &&
       r.mode === 'balanced' &&
       r.template === block.id &&
       r.fabric === fabric &&

@@ -1,19 +1,20 @@
 import { useLayoutEffect, useMemo, useState, useEffect } from 'preact/hooks'
-import { ChevronDown, Focus, Scan, ScanLine, Shirt, StretchHorizontal } from 'lucide-preact'
+import { ChevronDown, Focus, Scan, Shirt, Spline, StretchHorizontal } from 'lucide-preact'
 import type { Artwork, Design } from '../engine/art'
 import type { Readback } from '../print/plan'
 import { sewnField, type PrintedLayer } from '../print/sewn'
 import {
   locateLoad,
   locateStretch,
+  stretchCaption,
   stretchDetail,
   tightestStep,
   type StretchTarget,
 } from '../print/stretch'
 import StretchReview from './StretchReview'
 import type { ComponentChildren } from 'preact'
-import type { Field } from '../simulation/field'
-import { wornSeam } from '../simulation/sewn/labels'
+import { seamOverlay, type Field } from '../simulation/field'
+import { seamPlacement, wornSeam } from '../simulation/sewn/labels'
 import { atClosure } from '../simulation/sewn/frames'
 import type { Trial } from '../simulation/sewn/trial'
 import { overlay, type Proof } from '../print/proof'
@@ -41,6 +42,16 @@ const parts = {
   chest: '胸前',
   back: '后背',
 }
+function seamGroup(key: string) {
+  if (/^(crown|hoodDart|neck)-/.test(key)) return '头颈'
+  if (/^(frontArm|backArm|sleeve)-/.test(key)) return '肩膀和手臂'
+  if (/^(cuff|thumb)/.test(key)) return '手掌和拇指'
+  if (key.startsWith('finger')) return '四指'
+  if (/^(foot|heel)/.test(key)) return '脚掌和脚跟'
+  if (key.startsWith('inseam-')) return '裤腿'
+  return '躯干和后裆'
+}
+
 type Part = keyof typeof parts
 const layers = { art: '图案', pieces: '裁片', stretch: '拉伸', load: '压力' }
 type Layer = PrintedLayer | 'errors' | 'distortion' | 'source'
@@ -104,7 +115,11 @@ export default function PrintedSuit({
       : 'source'
   const compare = layer === 'source' || layer === 'errors' || layer === 'distortion'
   const pressure = layer === 'load' && spot ? trial.report.load : undefined
-  const close = useMemo(() => framePart(part, trial), [part, trial])
+  const reference = compare && seam >= 0
+  const close = useMemo(
+    () => (reference ? seamOverlay(trial, seam).focus : framePart(part, trial)),
+    [part, trial, reference, seam],
+  )
   const frame = useMemo(() => {
     if (layer !== 'art' || stage === 1) return
     return atClosure(trial, stage * (trial.waypoint ? 3 : 2))
@@ -147,7 +162,7 @@ export default function PrintedSuit({
     styleAs(next)
     locate(undefined)
     seek(1)
-    if (seam >= 0) select(-2)
+    if (detail?.row) select(detail.row.seam)
     reveal()
   }
   function review(where?: StretchTarget) {
@@ -170,13 +185,62 @@ export default function PrintedSuit({
       select(-2)
     }
   }, [reset])
+  const groups = useMemo(() => {
+    const groups: Record<string, { key: string; i: number }[]> = {}
+    trial.block.seams.forEach(({ key }, i) => {
+      const group = seamGroup(key)
+      const items = (groups[group] ??= [])
+      items.push({ key, i })
+    })
+    return groups
+  }, [trial.block])
+  const interval = detail?.row
+  const current = compare ? -2 : (interval?.seam ?? seam)
+  const showSeams = current !== -2
+  const focused = current >= 0
+  const currentSeam = focused
+    ? wornSeam(trial.block.seams[current].key)
+    : showSeams
+      ? '全部缝线'
+      : '查看缝线'
+  const chooser = (
+    <label class="pocket">
+      {currentSeam} <ChevronDown size={14} />
+      <select
+        aria-label="成衣缝线"
+        value={String(current)}
+        onChange={(e) => {
+          const next = +e.currentTarget.value
+          locatePressure(false)
+          if (layer === 'stretch' && next >= 0) return review(tightestStep(trial, next))
+          if (compare) change(ink ? 'art' : 'pieces')
+          zoom('all')
+          locate(undefined)
+          select(next)
+          reveal()
+        }}
+      >
+        <option value="-2">隐藏缝线</option>
+        <option value="-1">全部缝线</option>
+        {Object.entries(groups).map(([title, items]) => (
+          <optgroup key={title} label={title}>
+            {items.map(({ key, i }) => (
+              <option key={key} value={i}>
+                {wornSeam(key)}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+    </label>
+  )
   return (
     <section class="garment" aria-label="缝合检查">
       <div class="fit-tabs" role="group" aria-label="对照图案">
-        <button aria-pressed={layer === 'source'} onClick={() => change('source')}>
+        <button aria-pressed={compare} onClick={() => change('source')}>
           原设计
         </button>
-        <button aria-pressed={layer === 'art'} disabled={!ink} onClick={() => change('art')}>
+        <button aria-pressed={!compare} disabled={!ink} onClick={() => change('art')}>
           缝合后
         </button>
       </div>
@@ -188,12 +252,17 @@ export default function PrintedSuit({
       <div class="inspect-tools">
         <label class="pocket">
           <Scan size={17} />
-          {parts[part]} <ChevronDown size={14} />
+          {focused || reference ? '查看部位' : parts[part]} <ChevronDown size={14} />
           <select
             aria-label="查看部位"
-            value={part}
+            value={focused || reference ? '' : part}
             onChange={(e) => choosePart(e.currentTarget.value as Part)}
           >
+            {(focused || reference) && (
+              <option value="" disabled hidden>
+                查看部位
+              </option>
+            )}
             {Object.entries(parts).map(([id, label]) => (
               <option key={id} value={id}>
                 {label}
@@ -203,17 +272,45 @@ export default function PrintedSuit({
         </label>
         <button
           class="quick-seams"
-          aria-pressed={!compare && seam !== -2}
+          aria-pressed={showSeams}
           onClick={() => {
-            if (compare || layer !== 'art') change('art')
-            select(!compare && seam !== -2 ? -2 : -1)
+            if (compare || layer !== 'art') change(ink ? 'art' : 'pieces')
+            select(showSeams ? -2 : reference ? seam : -1)
             reveal()
           }}
         >
-          <ScanLine size={17} />
-          {!compare && seam !== -2 ? '隐藏缝线' : '显示缝线'}
+          <Spline size={17} />
+          {showSeams ? '隐藏缝线' : '显示缝线'}
         </button>
       </div>
+      {showSeams && (
+        <>
+          <div class="inspect-tools">
+            {chooser}
+            {focused ? (
+              <button
+                onClick={() => {
+                  if (!interval) return review(tightestStep(trial, current))
+                  change(ink ? 'art' : 'pieces')
+                  select(current)
+                }}
+              >
+                {interval ? <Shirt size={16} /> : <StretchHorizontal size={16} />}
+                {interval ? (ink ? '看图案' : '看裁片') : '看拉伸'}
+              </button>
+            ) : (
+              stage === 1 && (
+                <span class="expert-caption">{seamPlacement(trial.report.routes, -1)}</span>
+              )
+            )}
+          </div>
+          {focused && stage === 1 && (
+            <p class="review-note" aria-live="polite">
+              {interval ? stretchCaption(interval) : seamPlacement(trial.report.routes, current)}
+            </p>
+          )}
+        </>
+      )}
       <details
         class="readings expert-check"
         onToggle={(e) => {
@@ -351,43 +448,8 @@ export default function PrintedSuit({
               {detail?.peak ? '已定位' : '查看最紧处'}
             </button>
           )}
-          <label class="pocket">
-            <ScanLine size={16} />
-            {!compare && (seam !== -2 || detail?.row) ? '已显示缝线' : '查看缝线'}{' '}
-            <ChevronDown size={14} />
-            <select
-              aria-label="成衣缝线"
-              value={String(compare ? -2 : (detail?.row?.seam ?? seam))}
-              onChange={(e) => {
-                const next = +e.currentTarget.value
-                locatePressure(false)
-                if (layer === 'stretch' && next >= 0) return review(tightestStep(trial, next))
-                if (compare) change(ink ? 'art' : 'pieces')
-                zoom('all')
-                locate(undefined)
-                select(next)
-                reveal()
-              }}
-            >
-              <option value="-2">隐藏缝线</option>
-              <option value="-1">全部缝线</option>
-              {trial.block.seams.map(({ key }, i) => (
-                <option key={key} value={i}>
-                  {wornSeam(key)}
-                </option>
-              ))}
-            </select>
-          </label>
+          {!showSeams && chooser}
         </div>
-        {!compare && !detail && seam >= 0 && (
-          <div class="fit-row">
-            <span>{wornSeam(trial.block.seams[seam].key)}</span>
-            <button onClick={() => review(tightestStep(trial, seam))}>
-              <Focus size={16} />
-              看拉伸
-            </button>
-          </div>
-        )}
         {children}
       </details>
     </section>

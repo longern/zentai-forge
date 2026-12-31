@@ -293,10 +293,11 @@ export class Studio {
         this.model.material = [this.surface, this.mannequin]
       } else this.grid.setIndex(new BufferAttribute(data.index, 1))
     }
-    if (segments && field?.focus) {
+    if (segments && (field?.focus || (field?.print && !cut))) {
       for (let j = 1; j < segments.length; j += 3) segments[j] -= this.height * 0.5
       const geometry = new LineSegmentsGeometry().setPositions(segments)
-      const paired = !!field.focus.paired
+      const focused = !!field.focus
+      const paired = !!field.focus?.paired
       if (paired) {
         // trialField emits two consecutive segments per material edge.
         const shades = [new Color(0x49e2ff), new Color(0xff85c8)]
@@ -307,16 +308,21 @@ export class Studio {
       this.stitches = new LineSegments2(
         geometry,
         new Line2NodeMaterial({
-          color: paired ? 0xffffff : 0xfff46d,
-          linewidth: paired ? 2.6 : 3.5,
+          color: focused && !paired ? 0xfff46d : 0xffffff,
+          linewidth: paired ? 2.6 : focused ? 3.5 : 1.45,
           vertexColors: paired,
         }),
       )
-      if (field.locator) {
-        // Keep the indicator visible on the yellow band of the strain map.
+      if (field.locator || !paired) {
+        // A slim contrasting edge keeps seams visible over light fabric.
+        // Depth testing still hides stitches on the far side of the suit.
         this.stitchOutline = new LineSegments2(
           geometry,
-          new Line2NodeMaterial({ color: 0x182948, linewidth: 6.5, depthWrite: false }),
+          new Line2NodeMaterial({
+            color: 0x182948,
+            linewidth: field.locator ? 6.5 : focused ? 5.75 : 2.9,
+            depthWrite: false,
+          }),
         )
         this.stitchOutline.renderOrder = 1
         this.stitches.renderOrder = 2

@@ -6,6 +6,8 @@ import { fabrics } from '../stitch.ts'
 import { bendingRigidityMicroNm, materialSupport, screens, trialFormat } from './criteria.ts'
 import { loadBlock, type Block } from './template.ts'
 import type { Trial } from './trial.ts'
+import { routeLimits } from './routes.ts'
+import { junctions } from './junctions.ts'
 import { digest } from '../../engine/digest.ts'
 
 export { digest }
@@ -14,7 +16,10 @@ export async function trialKey(p: Pattern, b: Block) {
   const schema = new TextEncoder().encode(
     JSON.stringify({
       format: trialFormat,
+      contactOrder: 'body-first-in-local-ring',
       screens,
+      routeLimits,
+      endpoints: junctions(b.seams.some((s) => s.key === 'heel-L')),
       materialSupport,
       bendingRigidityMicroNm,
       fabrics,
@@ -70,7 +75,10 @@ export function decodeTrial(
   check(
     report.template === block.id &&
       report.mode === mode &&
-      (mode === 'balanced' ? report.digitalPass : mode > 0 && mode <= 1000) &&
+      report.routes?.runs?.length === block.seams.length &&
+      (mode === 'balanced'
+        ? report.digitalPass && report.routes.passed
+        : mode > 0 && mode <= 1000) &&
       !report.customBody &&
       !report.adjustment &&
       report.fabric === 'CL02' &&

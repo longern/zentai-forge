@@ -18,6 +18,7 @@ type ReviewMesh = Pick<Trial, 'block' | 'points'> & {
     | 'lineNPerMPerMm'
     | 'fixedPaper'
     | 'adjustment'
+    | 'routes'
     | 'digitalPass'
     | 'bandPass'
     | 'tightAnkles'
@@ -83,7 +84,8 @@ export function trialGLB({ block: b, points, report }: ReviewMesh) {
     material: i,
     indices: i + 2,
   }))
-  const seams = b.seams.map(({ key, points: q }) => ({
+  const seams = b.seams.map(({ key, points: q }, i) => ({
+    route: report.routes.runs[i],
     key,
     name: seamName(key),
     vertices: Array.from({ length: q.length / 2 }, (_, i) => b.weld[q[2 * i]]),
@@ -113,6 +115,7 @@ export function trialGLB({ block: b, points, report }: ReviewMesh) {
       adjustment: report.adjustment,
       digitalPass: report.digitalPass,
       bandPass: report.bandPass,
+      routePass: report.routes.passed,
       tightAnkles: report.tightAnkles,
       seams,
     },

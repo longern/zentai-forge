@@ -406,9 +406,15 @@ def glb_check(path, points, t, panel, paths, report, names, format_id):
     meta = doc["extras"]
     require(meta["digitalPass"] is report["digitalPass"], "GLB screening result")
     require(meta["units"] == "m" and meta["format"] == format_id, "GLB units")
-    if format_id in ("ZF-SEWN-2", "ZF-SEWN-3"):
+    if format_id in ("ZF-SEWN-2", "ZF-SEWN-3", "ZF-SEWN-4"):
         require(meta.get("bandPass") is report["bandPass"], "GLB limb screen")
-    if format_id == "ZF-SEWN-3":
+    if format_id == "ZF-SEWN-4":
+        require(meta.get("routePass") is report["routes"]["passed"], "GLB route summary")
+        require(
+            [q.get("route") for q in meta["seams"]] == report["routes"]["runs"],
+            "GLB route placement",
+        )
+    if format_id in ("ZF-SEWN-3", "ZF-SEWN-4"):
         require(meta.get("tightAnkles") == report["tightAnkles"], "GLB ankle exception")
     for key in ("template", "mode", "fabric", "lineNPerMPerMm", "backingKPaPerMm", "bendingRigidityMicroNm"):
         if key == "bendingRigidityMicroNm" and key not in report:
@@ -508,9 +514,9 @@ def contact_residual(stage, meta, delta, normals, faces):
 
 def audit(data, lib, glb=None, block=None, default_cm=None):
     require(
-        data["format"] in ("ZF-SEWN-1", "ZF-SEWN-2", "ZF-SEWN-3") and data["units"] == "mm", "units"
+        data["format"] in ("ZF-SEWN-1", "ZF-SEWN-2", "ZF-SEWN-3", "ZF-SEWN-4") and data["units"] == "mm", "units"
     )
-    extended = data["format"] in ("ZF-SEWN-2", "ZF-SEWN-3")
+    extended = data["format"] in ("ZF-SEWN-2", "ZF-SEWN-3", "ZF-SEWN-4")
     require(data["strain"] == "engineering", "strain units")
     require(data["productionReady"] is False, "release state")
     r = data["report"]
@@ -885,13 +891,29 @@ def audit(data, lib, glb=None, block=None, default_cm=None):
         from sections import measure
 
         report["bands"] = measure(data, brief=True)
+    routed = data["format"] == "ZF-SEWN-4"
+    if routed:
+        from route_audit import seam_bends, seam_clearance, verify_routes
+
+        report["routes"] = verify_routes(body.x, joined, ids, paths, r["routes"])
+        report["routes"]["seamClearance"] = seam_clearance(body, joined, paths)
+        report["routes"]["bends"] = seam_bends(p, joined, ids, paths)
     report.update(
         mechanicalPass=mechanical,
         corePass=core,
-        digitalPass=mechanical and core and (not extended or report["bands"]["passed"]),
+        digitalPass=mechanical and core and (not extended or report["bands"]["passed"])
+        and (not routed or report["routes"]["passed"]),
     )
     for k in ("mechanicalPass", "corePass", "digitalPass"):
         require(report[k] == r[k], k + " disagrees with measurements")
+    if routed and report["digitalPass"]:
+        # A short return between the 1% sections can still catch a needle
+        # under the arch. Bound every interval on the exact welded mesh.
+        from foot_path import certify
+
+        bounds = certify(body.x, joined, ids, paths)
+        require(all(v["passed"] for v in bounds.values()), "uncertified foot side interval")
+        report["routes"]["continuousSides"] = bounds
     if glb:
         report["glbMaxDeltaMm"] = glb_check(
             glb, joined, ids, face_group, paths, r, p["panels"], data["format"]

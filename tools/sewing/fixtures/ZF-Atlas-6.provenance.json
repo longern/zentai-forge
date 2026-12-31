@@ -1,20 +1,20 @@
 {
   "branch": "primary",
   "id": "ZF-Atlas-6",
-  "seedSHA256": "71db10f0dad64bf03fbe997e017a92bd99c21dff9ec4854322fcf7d0643aeccb",
-  "finalSHA256": "aa10835da2f9b8ec4c8da2995d11cd6243c43a6c372c6f2a1ccdd17b4755dd33",
-  "candidateSHA256": "2523690f0d05f42f4b79952e98980e1deb1d21d7a6cd07f167f416f1c9979365",
-  "candidateId": "ZF-Atlas-6-relieved",
+  "seedSHA256": "c1c2d0460bfd3639fb2e2efa872527da958891a10f82469e167bcada5b119ff3",
+  "finalSHA256": "08a8799da5443675deddd973a0c82795a134831d0c071c8ec8ba4963803246c0",
+  "candidateSHA256": "08a8799da5443675deddd973a0c82795a134831d0c071c8ec8ba4963803246c0",
+  "candidateId": "ZF-Atlas-6",
   "registeredDraftMatchesReference": true,
   "archivedSeedIdentical": true,
-  "areaMm2": 1652790.8287346978,
-  "maxFeed": 0.10621164918658699,
+  "areaMm2": 1648123.6664236283,
+  "maxFeed": 0.037078885688028196,
   "immutable": {
     "header": "884e251593d592ae34b4f9bdb4d63811104e435ca0cc972f4cd3d584a1bd0ec8",
     "referencePx": "c92b76777cf8dfafac9ac773f79d48361d406720ebe1a9ed169b294e63eaeaef",
     "local": "f0fcc0873b8efb0f2129f2b528b7a9ef5b7e2b1653814ac34228b413cca48250",
-    "triangleAndWeights": "69533807594af34e507060e6034affa8e9e8d5dfadc2802ceedcd4193b44391f",
-    "offsetXYZ": "a1b6991baff0c68757954b0f578c36b48e37e87c20048ef8f6298ce6c6ff1826",
+    "triangleAndWeights": "93017a2db29e3721e9435fc5b3b838d8d2a9982775936732bac111aed0cb7ded",
+    "offsetXYZ": "77ea034056266f53cec74a2f6791590a1f657b7110d6ab01de3f81230889459e",
     "index": "73b9528c18d3398409ccae0093592212ea184a99441396791e185a7fcb53ebeb",
     "paperToSewn": "899c01e640acd066a8317ce66df05d26a4b25942ce89440be4915ce0ecbfc6bb",
     "panelPerFace": "c245936e6217469f0891ed94cdf3f86bf8fb9834790b6504fd8fe2f30430129c",
@@ -25,5 +25,13 @@
     "between": 0
   },
   "digitalPass": null,
-  "productionReady": false
+  "productionReady": false,
+  "parentSHA256": "aa10835da2f9b8ec4c8da2995d11cd6243c43a6c372c6f2a1ccdd17b4755dd33",
+  "archivedParentIdentical": true,
+  "parentRegistration": {
+    "offsetXYZ": "a1b6991baff0c68757954b0f578c36b48e37e87c20048ef8f6298ce6c6ff1826",
+    "triangleAndWeights": "69533807594af34e507060e6034affa8e9e8d5dfadc2802ceedcd4193b44391f"
+  },
+  "stage": "side-placement",
+  "referenceAndPairsRetained": true
 }

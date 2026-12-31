@@ -66,8 +66,16 @@ def run(prefix, block, layer=None):
         # For seam damage, check whether intrinsic mesh constraints also
         # detect it when there is no trusted sewing block.
         ids = p["seams"][3]["pairedPaperIds"]
+        routes = r["routes"]
+        stations = routes["profiles"][0]["sections"]
         for label, target, key, value in [
             ("obsolete screening record", case, "format", "ZF-SEWN-1"),
+            ("incorrect placement label", routes["runs"][0], "rule", "footSide"),
+            ("unreported seam", routes, "runs", routes["runs"][:-1]),
+            ("incorrect placement flag", routes, "passed", False),
+            ("unmeasured section", routes["profiles"][0], "sections", stations[1:]),
+            ("misplaced side seam", stations[0], "insetMm", 70.0),
+            ("sole height", stations[0], "riseMm", 0.0),
             ("seam", ids, 3, ids[5]),
             ("missing", p, "seams", p["seams"][:-1]),
             ("winding", p, "index", p["index"][1::-1] + p["index"][2:]),

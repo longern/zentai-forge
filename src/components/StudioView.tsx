@@ -321,7 +321,7 @@ export default function StudioView({
       mesh,
       run?.edges,
       closeUp?.segments,
-      !!detailView && !field?.focus,
+      !!detailView && detailView.seam < 0 && !field?.focus,
       field?.locator ? 32 : 12,
     )
   }, [mesh, run, closeUp, detailView, field?.focus])

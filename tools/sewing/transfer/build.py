@@ -103,7 +103,16 @@ def generate(folder, block):
     u, z = optimize(x, t, y, h, u, z, hits, loss)
     audit(u, t)
     audit(z, h)
-    header = struct.pack("<8s4I", b"ZFMAP1  ", len(x), len(y), topology(t), topology(h))
+    header = struct.pack(
+        "<8s6I",
+        b"ZFMAP2  ",
+        len(x),
+        len(y),
+        topology(t),
+        topology(h),
+        topology(block["triangleAndWeights"].astype("<f4").view("<u4")),
+        topology(block["offsetXYZ"].astype("<f4").view("<u4")),
+    )
     payload = header + np.vstack([u, z]).astype("<f8").tobytes()
     return gzip.compress(payload, compresslevel=9, mtime=0)
 

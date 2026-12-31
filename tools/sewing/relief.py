@@ -88,8 +88,13 @@ def transfer(block, directories):
         require(edges.min() >= 0 and edges.max() < p.shape[0], "parent edge")
         src = parent["balanced"].reshape(-1, 2)
         dst = refined["balanced"].reshape(-1, 2)
+        # Current refinements retain exact dyadic midpoints in float64.
+        # Rounding these to parent precision changes strains at narrow webs.
+        expected = np.vstack((src, src[edges].mean(1)))
+        if not refined["header"].get("balancedBits"):
+            expected = expected.astype(np.float32)
         require(
-            np.array_equal(dst, np.vstack((src, src[edges].mean(1))).astype(np.float32)),
+            np.array_equal(dst, expected),
             "changed grade",
         )
         l = np.arange(len(edges)).repeat(2)
@@ -106,6 +111,26 @@ def constraints(ids, g, size):
     col = ids[:, :, None].astype(int) * 2 + np.arange(2)
     row = np.arange(len(ids)).repeat(ids.shape[1] * 2)
     return coo_matrix((g.ravel(), (row, col.ravel())), shape=(len(ids), size * 2)).tocsr()
+
+
+def stretch_rows(mesh, t, surfaces, limit, lift=None):
+    """Linearise the required additional length in a principal direction."""
+    inv = np.linalg.inv(mesh[t[:, 1:]] - mesh[t[:, :1]])
+    for y in surfaces:
+        F = inv @ y
+        M = F @ F.transpose(0, 2, 1)
+        hi = np.sqrt(
+            0.5 * (M[:, 0, 0] + M[:, 1, 1] + np.hypot(M[:, 0, 0] - M[:, 1, 1], 2 * M[:, 0, 1]))
+        )
+        bad = np.flatnonzero(hi > limit + 1.0e-5)
+        if not len(bad):
+            continue
+        G = inv[bad].transpose(0, 2, 1)
+        G = np.concatenate([-G.sum(1, keepdims=True), G], 1)
+        u = np.linalg.eigh(M[bad])[1][:, :, 1]
+        g = np.einsum("ni,nji->nj", u, G)[:, :, None] * u[:, None, :]
+        A = constraints(t[bad], g, len(mesh))
+        yield (A @ lift if lift is not None else A), hi[bad] / limit - 1
 
 
 class Inverse:
@@ -147,23 +172,7 @@ class Inverse:
                 self.surfaces.append(y[:, 1:] - y[:, :1])
 
     def stretch(self, mesh, t, surfaces, limit, fine=True):
-        """Linearise the required additional length in a principal direction."""
-        inv = np.linalg.inv(mesh[t[:, 1:]] - mesh[t[:, :1]])
-        for y in surfaces:
-            F = inv @ y
-            M = F @ F.transpose(0, 2, 1)
-            hi = np.sqrt(
-                0.5 * (M[:, 0, 0] + M[:, 1, 1] + np.hypot(M[:, 0, 0] - M[:, 1, 1], 2 * M[:, 0, 1]))
-            )
-            bad = np.flatnonzero(hi > limit + 1.0e-5)
-            if not len(bad):
-                continue
-            G = inv[bad].transpose(0, 2, 1)
-            G = np.concatenate([-G.sum(1, keepdims=True), G], 1)
-            u = np.linalg.eigh(M[bad])[1][:, :, 1]
-            g = np.einsum("ni,nji->nj", u, G)[:, :, None] * u[:, None, :]
-            A = constraints(t[bad], g, len(mesh))
-            yield (A @ self.P2 if fine else A), hi[bad] / limit - 1
+        return stretch_rows(mesh, t, surfaces, limit, self.P2 if fine else None)
 
     def feed(self, p, target):
         """Derivative of log(length A/length B) for every paired interval."""

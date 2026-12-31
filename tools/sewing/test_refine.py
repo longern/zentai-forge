@@ -9,9 +9,10 @@ import numpy as np
 from scipy.sparse import eye
 
 from ambiguity import minimax
+from graded_study import subdivide as subdivide_grade, unchanged
 from block import decode
 from refine import fan_angles, split, subdivide, validate
-from relief import Inverse, jacobian, wedge_opening
+from relief import Inverse, jacobian, transfer, wedge_opening
 from ring_load import moving_arcs, tension
 from verify import section_segments
 
@@ -115,11 +116,33 @@ class Refine(unittest.TestCase):
         buf, parents, ends, edges = subdivide(block, body, shell, [0], 2)
         self.assertEqual((len(ends), len(edges)), (12, 6))
         with tempfile.TemporaryDirectory() as folder:
-            f = Path(folder) / "tetra.zfsew"
+            f = Path(folder) / "refined.zfsew"
             f.write_bytes(buf)
             child = decode(f)
+            np.savez(Path(folder) / "correspondence.npz", parent=parents, paperEdges=ends)
+            _, projection, _ = transfer(block, [Path(folder)])
+            np.testing.assert_array_equal(
+                projection @ paper.reshape(-1, 2), child["balanced"].reshape(-1, 2)
+            )
         check = validate(block, child, body, parents, ends, edges)
         self.assertEqual(check["faces"], 16)
+        changed = paper.reshape(-1, 2) * [0.97, 1.06]
+        placed = shell + [118, 1583, -71]
+        parted = placed[w].copy()
+        parted[:, 1] += np.arange(len(w)) * 0.125
+        mapping = {"parent": parents, "paperEdges": ends, "sewnEdges": edges}
+        flat, rest, opening = subdivide_grade(block, child, mapping, body, changed, placed, parted)
+        np.testing.assert_array_equal(flat[12:], changed[ends].mean(1))
+        np.testing.assert_array_equal(rest[4:], placed[edges].mean(1))
+        np.testing.assert_array_equal(opening[12:], parted[ends].mean(1))
+        self.assertEqual(unchanged(opening, opening.copy(), 12), 0)
+        shifted = opening.copy()
+        shifted[-1, 1] += 0.02
+        with self.assertRaisesRegex(ValueError, "child vertex"):
+            unchanged(opening, shifted, 12)
+        shifted[1, 0] += 1e-6
+        with self.assertRaisesRegex(ValueError, "original vertex"):
+            unchanged(opening, shifted, 12)
         expected = paper.reshape(-1, 2)[ends].mean(1)
         self.assertFalse(np.array_equal(expected, expected.astype(np.float32)))
         np.testing.assert_array_equal(child["balanced"][24:].reshape(-1, 2), expected)

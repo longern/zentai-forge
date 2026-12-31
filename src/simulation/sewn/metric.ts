@@ -265,7 +265,27 @@ export function gradeToBody(
   return Float64Array.from(base, (v, i) => v + change[i])
 }
 
-function adjustFeed(b: Block, p: Float64Array, rhs: Float64Array) {
+// Preserve the ease of each interval when grading or revising. The same
+// global tolerance can otherwise erase all the work of balancing a seam on
+// the parent, especially along a curved finger or heel. This is a shaping
+// objective only. The forward trial still measures each pair independently.
+export function gradingEase(b: Pick<Block, 'seams'>, standard: Float64Array) {
+  const limits = numbers(b.seams.reduce((n, s) => n + s.points.length / 2 - 1, 0))
+  let i = 0
+  for (const { points: q } of b.seams) {
+    for (let j = 2; j < q.length; j += 2) {
+      const x = length(standard, q[j - 2], q[j]),
+        y = length(standard, q[j - 1], q[j + 1])
+      // Keep a 4% working range. An intentionally longer side may retain
+      // its own parent ratio, subject to the former 9.5% relief target.
+      limits[i++] = Math.min(1.095, Math.max(1.04, Math.max(x, y) / Math.min(x, y)))
+    }
+  }
+  return limits
+}
+
+function adjustFeed(b: Block, p: Float64Array, rhs: Float64Array, limits: Float64Array) {
+  let pair = 0
   for (const { points: q } of b.seams)
     for (let j = 2; j < q.length; j += 2) {
       const a = q[j - 2],
@@ -274,7 +294,7 @@ function adjustFeed(b: Block, p: Float64Array, rhs: Float64Array) {
         e = q[j + 1]
       const x = length(p, a, d),
         y = length(p, c, e)
-      const diff = Math.max(x, y) - 1.095 * Math.min(x, y)
+      const diff = Math.max(x, y) - limits[pair++] * Math.min(x, y)
       if (diff <= 0) continue
       function move(u: number, v: number, f: number) {
         for (let k = 0; k < 2; k++) {
@@ -306,6 +326,7 @@ export function relieve(
   const p = base.slice(),
     t = b.triangles
   const repel = rimSpacing(b, originalPaper, base)
+  const ease = gradingEase(b, originalPaper)
   const { g: original, solve } = sheetSystem(b, p, loads.length ? reliefMm : 18, 0)
   // Project every relief step back onto the measured circumferences. The
   // inverse Laplacian spreads a correction over both sides of the section.
@@ -368,7 +389,7 @@ export function relieve(
         rhs[first + 1] -= v * d
       }
     }
-    adjustFeed(b, p, rhs)
+    adjustFeed(b, p, rhs, ease)
     repel(p, rhs)
     updateDarts?.(p, rhs)
     const step = solve(rhs, 9)

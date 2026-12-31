@@ -1,3 +1,5 @@
+import { inspectRoutes } from './routes.ts'
+import { wornSeam } from './labels.ts'
 import { prepare, type FitMode } from './fit.ts'
 import { merge, pack, supportRecords } from './assemble.ts'
 import { phase, type Progress } from './relax.ts'
@@ -188,6 +190,8 @@ export async function sew(
         if (!opening) failures.push('无法验证整段缝边从分开到拉合的路径')
       }
     }
+    const routes = inspectRoutes(b, body.points, closed.surface.points)
+    const missed = routes.runs.filter((r) => !r.passed)
     const report = {
       adjustment: undefined as Adjustment | undefined,
       template: b.id,
@@ -226,10 +230,12 @@ export async function sew(
       originalScaleConflict,
       path: path?.report ?? null,
       opening: opening?.report ?? null,
-      failures,
+      routes,
+      failures: [...failures, ...missed.map((r) => wornSeam(r.key) + '的缝线偏离预定位置')],
       mechanicalPass: !failures.length,
       corePass: core,
       digitalPass:
+        routes.passed &&
         !failures.length &&
         core &&
         bandPass &&

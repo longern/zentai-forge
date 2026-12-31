@@ -1,3 +1,5 @@
+import type { inspectRoutes } from './routes.ts'
+
 export const panelNames: Record<string, string> = {
   A: '袖片与手背',
   B: '足底',
@@ -47,6 +49,8 @@ const bodyNames: Record<string, string> = {
   spine: '后背中线',
   inseam: '腿内侧',
   heel: '脚后跟',
+  footOuter: '脚掌外侧',
+  footInner: '脚掌内侧',
   cuff: '手掌根部',
 }
 export function wornSeam(key: string) {
@@ -66,4 +70,43 @@ export function seamName(key: string, worn = false) {
   if (!side) return name
   const label = worn ? (side === 'L' ? '右侧' : '左侧') : side === 'L' ? '图左' : '图右'
   return label + ' · ' + name
+}
+
+type Placement = ReturnType<typeof inspectRoutes>
+
+const placements: Record<string, string> = {
+  headSide: '缝线沿头套同侧走向头顶或脸侧。',
+  neckSide: '缝线从头套侧面接到肩头。',
+  armhole: '两条袖缝分别经过肩膀前侧和后侧。',
+  torsoSide: '缝线沿身体侧面向下延伸。',
+  backCentre: '缝线沿后背中线延伸。',
+  seatCentre: '缝线从后腰中间延伸至裆部。',
+  backWaist: '缝线从腰侧连到后背中间。',
+  palmBase: '缝线留在掌根，避开掌心。',
+  thumbWeb: '缝线在拇指一侧，避开掌心。',
+  thumbTip: '拇指侧缝延伸到指尖附近。',
+  fingerSide: '两条指缝分列两侧，在同一指尖汇合。',
+  heelBack: '折返缝留在后跟上方。',
+}
+
+export function seamPlacement(routes: Placement, index: number) {
+  const run = routes.runs[index]
+  if (!run) {
+    const failed = routes.runs.filter((r) => !r.passed).length
+    return failed
+      ? failed + ' 条缝线的位置需要复查。'
+      : '已核对全部 ' + routes.runs.length + ' 条缝线的位置。'
+  }
+  if (run.rule === 'junction') return '这条缝线的起点或终点与相邻缝线没有正确连接。'
+  if (!run.passed) return '这条缝线的位置需要复查。'
+  if (run.rule === 'footSide') {
+    const profile = routes.profiles.find((p) => p.key === run.key)!
+    const height = Math.min(...profile.sections.map((s) => s.riseMm))
+    return `沿脚掌侧面量了 ${profile.sections.length} 处，缝线离脚底最近约 ${height.toFixed(1)} mm。`
+  }
+  if (run.rule === 'limbInside')
+    return run.key.startsWith('sleeve')
+      ? '袖缝沿手臂内侧延伸到手腕。'
+      : '缝线沿大腿内侧经过膝盖和小腿。'
+  return placements[run.rule]
 }

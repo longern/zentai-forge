@@ -180,7 +180,7 @@ class Conditions:
     def __init__(self, source, paper, lib):
         folder = Path(source)
         cases = [read(folder, k) for k in ("balanced", "free")]
-        compare(*cases)
+        self.passed = compare(*cases)
         faces = paper.surface
         self.poses = []
         self.open = []
@@ -198,7 +198,9 @@ class Conditions:
             require(np.array_equal(index(case["closed"]), faces), "different closed faces")
             self.poses.append(xyz(case["closed"], "xyz"))
             lips = xyz(case["open"], "xyz")
-            require(len(lips) == len(paper.xy) and np.isfinite(lips).all(), "invalid free seam edges")
+            require(
+                len(lips) == len(paper.xy) and np.isfinite(lips).all(), "invalid free seam edges"
+            )
             self.open.append(lips)
         trial = cases[0]
         self.levels = [a["level"] for a in trial["report"]["rings"]]
@@ -210,7 +212,9 @@ class Conditions:
         contact = trial["contact"]
         self.body = Shell(lib, xyz(contact, "bodyXYZ"), index(contact, "bodyIndex"))
         self.rest = attached_position(contact, self.body.x, self.body.t)
-        require(norm(self.rest - xyz(contact, "placedXYZ")).max() < 2.0e-4, "changed registration")
+        self.placed = xyz(contact, "placedXYZ")
+        self.normals = xyz(contact, "tangentNormals")
+        require(norm(self.rest - self.placed).max() < 2.0e-4, "changed registration")
         self.files = {
             k: hashlib.sha256((folder / (k + ".trial.json")).read_bytes()).hexdigest()
             for k in ("balanced", "free")
@@ -231,9 +235,14 @@ class State:
 class Patch:
     """A material subdomain with fixed remote boundary and local support frames."""
 
-    def __init__(self, paper, data, lib, sources, radius, margin, threshold):
+    def __init__(
+        self, paper, data, lib, sources, radius, margin, threshold, *, from_placement=False
+    ):
         tri = paper.surface
-        y = data.rest
+        # An equilibrium restart uses the fitted obstacle and its reaction
+        # frame. A fresh trajectory starts on the recorded mandrel with no
+        # presumed active constraints from the previous endpoint.
+        y = data.placed if from_placement else data.rest
         dist = self.dist = dijkstra(edge_lengths(y, tri), indices=sources, min_only=True)
         require(np.isfinite(dist).all(), "disconnected calibration domain")
         cells = self.cells = dist[tri].min(1) < radius
@@ -245,12 +254,14 @@ class Patch:
         fixed = dist[ids] >= radius - margin
         target = self.y = y[ids]
         self.states = []
-        n = data.body.project(target)[1]
+        n = data.normals[ids] if from_placement else data.body.project(target)[1]
         fn = normal(n[t].sum(1))
         for k, backing in enumerate((1.5, 0.0)):
             model = LocalPatch(
                 lib, t, self.cut, target, n, fn, fixed, np.zeros((len(ids), 4)), data.stiffness
             )
-            start = data.poses[k][ids]
-            active = model.contact_frame(paper.xy, start, backing, threshold)
+            start = target if from_placement else data.poses[k][ids]
+            active = (
+                0 if from_placement else model.contact_frame(paper.xy, start, backing, threshold)
+            )
             self.states.append(State(model, start, backing, active))

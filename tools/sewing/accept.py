@@ -148,7 +148,7 @@ def suite(args):
                 print("Audit", name, flush=True)
                 case = read(sub, key)
                 require(
-                    case["format"] == "ZF-SEWN-3", name + " requires the complete screening record"
+                    case["format"] == "ZF-SEWN-4", name + " requires the complete screening record"
                 )
                 require(
                     case["report"].get("separator") == "normal",

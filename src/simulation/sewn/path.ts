@@ -3,6 +3,7 @@ import { principalRatio } from '../pattern.ts'
 import { merge } from './assemble.ts'
 import { screens } from './criteria.ts'
 import { basis, metric } from './metric.ts'
+import type { Plane } from './contact.ts'
 import { nearestFeasible } from './projection.ts'
 import { Surface } from './surface.ts'
 import { sweep } from './sweep.ts'
@@ -236,6 +237,62 @@ function segment(
   return { report, failed, conflicts }
 }
 
+type Separator = { a: number; b: number; normal: Vector3; bound: number; fixed: boolean }
+
+// This only proposes a waypoint. Both complete sweeps still have to pass
+// the independent separation, orientation and stretch tests below.
+function separate(planes: Separator[], mid: Vector3[], body: Surface) {
+  const q = new Vector3()
+  // Sparse, well separated contacts usually settle in one sweep.
+  const simple = () => {
+    let largest = 0
+    for (const { a, b, normal, bound, fixed } of planes) {
+      const other = fixed ? body.points[b] : mid[b]
+      const deficit = bound - q.subVectors(mid[a], other).dot(normal)
+      if (deficit <= 0) continue
+      largest = Math.max(largest, deficit)
+      mid[a].addScaledVector(normal, fixed ? deficit : deficit * 0.5)
+      if (!fixed) other.addScaledVector(normal, -deficit * 0.5)
+    }
+    return largest
+  }
+  let pass = 0
+  while (pass < 8 && simple() > 1e-10) pass++
+  if (pass === 8) {
+    // An edge can have to lie in one separator while clearing the next
+    // one at a very shallow angle. Alternating those individual planes
+    // converges slowly. Solve all bounds on each relative vector together.
+    const groups = new Map<string, { x: Vector3; y: Vector3; fixed: boolean; bounds: Plane[] }>()
+    for (const { a, b, normal, bound, fixed } of planes) {
+      const flip = !fixed && b < a
+      const l = flip ? b : a,
+        r = flip ? a : b
+      const key = (fixed ? 'b' : 's') + l + ',' + r
+      let pair = groups.get(key)
+      if (!pair) {
+        pair = { x: mid[l], y: fixed ? body.points[r] : mid[r], fixed, bounds: [] }
+        groups.set(key, pair)
+      }
+      pair.bounds.push({ n: flip ? normal.clone().negate() : normal, d: bound })
+    }
+    for (; pass < 192; pass++) {
+      let largest = 0
+      for (const { x, y, fixed, bounds } of groups.values()) {
+        q.subVectors(x, y)
+        if (bounds.every(({ n, d }) => n.dot(q) >= d - 1e-11)) continue
+        const solution = nearestFeasible(q, bounds, 1e-11)
+        if (!solution) return false
+        const step = solution.sub(q)
+        largest = Math.max(largest, step.length())
+        x.addScaledVector(step, fixed ? 1 : 0.5)
+        if (!fixed) y.addScaledVector(step, -0.5)
+      }
+      if (largest < 1e-10) break
+    }
+  }
+  return true
+}
+
 // Keep a separating plane of the open state until the intended shared
 // feature is formed. Project only proposed waypoint nodes. No changes to
 // seam pairing, rest shapes or either measured equilibrium are allowed.
@@ -247,7 +304,7 @@ function projectedJoin(
   conflicts: Conflict[],
 ) {
   const mid = seed.map((p) => p.clone())
-  const planes: { a: Vector3; b: Vector3; normal: Vector3; bound: number; fixed: boolean }[] = []
+  const planes: Separator[] = []
   for (const { i, j, self } of conflicts) {
     const other = self ? open : body
     const common = new Set<number>()
@@ -272,21 +329,10 @@ function projectedJoin(
     for (const { a, b: c, diff } of rows) {
       if (self && a === c) continue
       const bound = common.has(a) && common.has(c) ? 0 : 0.2 * n.dot(diff)
-      planes.push({ a: mid[a], b: self ? mid[c] : body.points[c], normal: n, bound, fixed: !self })
+      planes.push({ a, b: c, normal: n, bound, fixed: !self })
     }
   }
-  const q = new Vector3()
-  for (let pass = 0; pass < 192; pass++) {
-    let largest = 0
-    for (const { a, b: c, normal, bound, fixed } of planes) {
-      const deficit = bound - q.subVectors(a, c).dot(normal)
-      if (deficit <= 0) continue
-      largest = Math.max(largest, deficit)
-      a.addScaledVector(normal, fixed ? deficit : deficit * 0.5)
-      if (!fixed) c.addScaledVector(normal, -deficit * 0.5)
-    }
-    if (largest < 1e-10) break
-  }
+  if (!separate(planes, mid, body)) return
   const shift = mid.reduce((max, p, i) => Math.max(max, p.distanceTo(seed[i])), 0)
   return shift > 1e-10 ? { mid, shift } : undefined
 }

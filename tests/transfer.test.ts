@@ -32,6 +32,14 @@ const trial = decodeTrial(read('examples/sewn/' + info.contact + '.zfr'), block,
 const plan = cutLayout(block, trial.paper, trial.report.mmPerPixel, 6)
 const { blank, cm, lines } = printLayout(trial, plan)
 
+test('a chart cannot follow different body placements on an identical topology', () => {
+  for (const field of ['attachment', 'offset'] as const) {
+    const edited = block[field].slice()
+    edited[2] += 0.01
+    assert.throws(() => bridge(data, mesh, { ...block, [field]: edited }), /不匹配/)
+  }
+})
+
 function octahedron(): Chart {
   return {
     nodes: Float64Array.of(1, 0, 0, 0, 1, 0, -1, 0, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1),

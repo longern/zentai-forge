@@ -226,6 +226,35 @@ export function orientationPlanes(
   return planes
 }
 
+// Keep the previously reached side of a narrow gap. If the fixed
+// registration site says even the start of this phase was on the wrong
+// side, the cloth has slid. Reproject the start before placing a guard.
+// A separation plane remains in displacement coordinates of the rest mesh.
+function medialPlane(x: Vector3, start: Vector3 | undefined, site: Projection, body: Surface) {
+  const old = body.nearest(x)
+  if (site.normal.dot(old.normal) >= 0) return
+  const bisector = (p: Vector3) => {
+    const n = p.clone().sub(site.point).normalize()
+    const offset = p.clone().lerp(site.point, 0.5)
+    const gap = (v: Vector3) => v.clone().sub(offset).dot(n)
+    return { n, gap }
+  }
+  const base = bisector(old.point)
+  const slack = base.gap(x)
+  if (slack <= 1e-4) return
+  if (start && base.gap(start) <= 0) {
+    const near = body.nearest(start)
+    const current = bisector(near.point)
+    // Measure the buffer from the closer of the two valid positions.
+    // The GPU's bounds are relative to x even though contact has moved.
+    const atBase = current.gap(x),
+      atStart = current.gap(start)
+    if (near.normal.dot(site.normal) < 0 && Math.min(atBase, atStart) > 1e-4)
+      return { n: current.n, d: 0.4 * Math.min(atBase, atStart) - atBase }
+  }
+  return { n: base.n, d: -0.6 * slack }
+}
+
 export function addSupports(
   supports: Contacts,
   rest: Surface,
@@ -234,8 +263,10 @@ export function addSupports(
   audit: ReturnType<typeof examine>,
   extra: Map<number, Vector3>,
   separator?: 'margin' | 'normal',
+  previous?: Vector3[],
 ) {
   let changes = 0
+  const touched = audit.reversed.length ? new Uint8Array(moved.points.length) : undefined
   const add = (i: number, n: Vector3, d: number) => {
     const entry = supports[i].find((p) => !p.lip && p.n.dot(n) > 0.9999)
     if (entry && entry.d >= d - 1e-6) return
@@ -243,6 +274,7 @@ export function addSupports(
       entry.n = n
       entry.d = d
     } else supports[i].push({ n, d })
+    if (touched) touched[i] = 1
     changes++
   }
   for (const [f, b] of audit.collisions) {
@@ -258,31 +290,41 @@ export function addSupports(
   // if the registered and new body features are genuinely distinct.
   for (const { face, here, normal } of audit.close) {
     const x = middle(rest.faces[face])
-    const old = body.nearest(x)
-    // Only opposing surfaces can trigger this medial guard. On the same
-    // side the two closest points move as the material slides around a
-    // curve. Their bisector would be a spurious tangential anchor.
-    if (normal.dot(old.normal) >= 0) continue
-    const n = old.point.clone().sub(here).normalize()
-    const slack = x.sub(old.point.lerp(here, 0.5)).dot(n)
-    if (slack > 1e-4) for (let k = 0; k < 3; k++) add(moved.indices[3 * face + k], n, -0.6 * slack)
+    const k = 3 * face
+    const t = moved.indices
+    const start = previous
+      ? middle(new Triangle(previous[t[k]], previous[t[k + 1]], previous[t[k + 2]]))
+      : undefined
+    const plane = medialPlane(x, start, { point: here, normal }, body)
+    if (plane) for (let j = k; j < k + 3; j++) add(t[j], plane.n, plane.d)
   }
   // A vertex may change its closest digit without the centroid changing.
-  // Use that vertex's original Voronoi side, leaving neighbours free to move.
   for (const corner of audit.sensitive) {
     const id = moved.indices[corner],
       x = vertices(rest.faces[Math.floor(corner / 3)])[corner % 3]
-    const old = body.nearest(x),
-      now = body.nearest(moved.points[id])
-    if (old.normal.dot(now.normal) >= 0) continue
-    const n = old.point.clone().sub(now.point).normalize()
-    const slack = x.clone().sub(old.point.lerp(now.point, 0.5)).dot(n)
-    if (slack > 1e-4) add(id, n, -0.6 * slack)
+    const plane = medialPlane(x, previous?.[id], body.nearest(moved.points[id]), body)
+    if (plane) add(id, plane.n, plane.d)
   }
-  // Give triangle contact and the medial bisectors priority. In a
-  // concavity the centre and the vertex normals can still disagree.
-  if (!changes) {
+  // A refreshed body constraint takes precedence in the affected one-ring,
+  // including both lips of an open seam. Use the common rest indices for
+  // this test. Delaying *all* orientation corrections until the last body
+  // contact settles makes a fingertip depend on the timing of a heel contact.
+  if (touched) {
+    const pending = changes ? new Uint8Array(rest.points.length) : undefined
+    if (pending) {
+      const t = moved.indices
+      for (let i = 0; i < t.length; i += 3) {
+        if (!touched[t[i]] && !touched[t[i + 1]] && !touched[t[i + 2]]) continue
+        for (let k = i; k < i + 3; k++) pending[rest.indices[k]] = 1
+      }
+    }
     for (const { face, normal } of audit.reversed) {
+      const j = 3 * face
+      if (
+        pending &&
+        (pending[rest.indices[j]] || pending[rest.indices[j + 1]] || pending[rest.indices[j + 2]])
+      )
+        continue
       const original = rest.faces[face]
       const at = vertices(original)
       const sameSide = normal.dot(body.nearest(middle(original)).normal) >= 0

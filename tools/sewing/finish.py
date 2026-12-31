@@ -18,7 +18,7 @@ def hashfile(path):
     return sha256(path.read_bytes()).hexdigest()
 
 
-def finalize(seed, source, target, branch):
+def finalize(seed, source, target, branch, *, registration=None):
     require(target.resolve() not in {seed.resolve(), source.resolve()}, "use a separate output file")
     before = Paper(seed)
     candidate = Paper(source)
@@ -38,7 +38,9 @@ def finalize(seed, source, target, branch):
     widths = norm(candidate.xy[links[:, :, 1]] - candidate.xy[links[:, :, 0]])
     mismatch = float((widths.max(1) / widths.min(1) - 1).max())
     require(mismatch <= 0.15, "unbalanced seam lengths")
-    recorded = json.loads((Path(__file__).parent / "fixtures" / "drafts.json").read_text())[branch]
+    recorded = registration or json.loads(
+        (Path(__file__).parent / "fixtures" / "drafts.json").read_text()
+    )[branch]
     save(source, candidate.xy, target, original)
     test = Paper(target)
     candidate.check_correspondence(test)

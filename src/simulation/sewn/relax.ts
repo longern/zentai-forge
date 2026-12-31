@@ -75,7 +75,7 @@ export async function phase(
       const last = pass >= 48
       const changes = last
         ? 0
-        : addSupports(contacts, reference, surface, body, audit, extra, support.separator)
+        : addSupports(contacts, reference, surface, body, audit, extra, support.separator, closed)
       if (changes) {
         // Changed body geometry takes priority over stale lip frames. The
         // next pass rebuilds any still-needed separators at the new pose.

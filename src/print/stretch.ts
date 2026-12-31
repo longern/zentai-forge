@@ -28,6 +28,30 @@ export function stitchLengths(t: State, { seam, step }: StitchAddress) {
   return { seam, step, count: q.length / 2 - 1, title: wornSeam(line.key), x, y, worn }
 }
 
+// Both edges have the same worn length, but often started at different
+// lengths. Compare values at the precision actually shown to the wearer.
+export function stretchCaption(
+  row: Pick<ReturnType<typeof stitchLengths>, 'x' | 'y' | 'worn' | 'step' | 'count'>,
+) {
+  const [a, b] = [row.x, row.y].map((length) => {
+    const change = (row.worn / length - 1) * 100
+    const verb = Math.abs(change) < 0.05 ? '长度不变' : change > 0 ? '拉长' : '缩短'
+    const amount = Math.abs(change) < 0.05 ? '' : ' ' + Math.abs(change).toFixed(1) + '%'
+    return { verb, amount }
+  })
+  const segment = '第 ' + (row.step + 1) + ' / ' + row.count + ' 段，'
+  if (a.verb !== b.verb)
+    return segment + '一边' + a.verb + a.amount + '，另一边' + b.verb + b.amount + '。'
+  return (
+    segment +
+    '两侧缝边' +
+    (a.amount === b.amount
+      ? '都' + a.verb + a.amount
+      : '分别' + a.verb + a.amount + ' 和' + b.amount) +
+    '。'
+  )
+}
+
 // A seam can pass next to a hot face without sharing an edge. Only
 // identify a seam if we find the actual (unwelded) material edge.
 // At a dart tip there can be two. Report the more stretched of the two.

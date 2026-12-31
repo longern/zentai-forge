@@ -172,6 +172,24 @@ def inspect(original, block):
     )
 
 
+def route_key(branch):
+    return {"primary": "routed", "alternative": "routedAlternative"}[branch]
+
+
+def routed_draft(branches, branch="primary"):
+    """Authorize exactly the two updated attachment arrays, pinning both.
+
+    All paper data, station IDs, panel IDs and connectivity must still match
+    the original pre-fit registration. The alternate heel uses its own draft.
+    """
+    new = branches[route_key(branch)]
+    require(set(new["binding"]) == {"offsetXYZ", "triangleAndWeights"}, "unexpected draft edit")
+    return dict(
+        draftSHA256=new["draftSHA256"],
+        immutable={**branches[branch]["immutable"], **new["binding"]},
+    )
+
+
 def verify_branch(source, candidate, signature):
     block = decode(candidate)
     expected = signature["immutable"]
@@ -204,7 +222,7 @@ if __name__ == "__main__":
     parser.add_argument("--second", type=Path, default=Path("alternate-source"))
     cmd = parser.parse_args()
     branches = json.loads(cmd.drafts.read_text())
-    a = verify_branch(cmd.first, cmd.main, branches["primary"])
-    b = verify_branch(cmd.second, cmd.alternative, branches["alternative"])
+    a = verify_branch(cmd.first, cmd.main, routed_draft(branches))
+    b = verify_branch(cmd.second, cmd.alternative, routed_draft(branches, "alternative"))
     write(cmd.out, dict(primary=a, alternative=b))
     print("Pre-registration material stations retained", a["lockedStations"], b["lockedStations"])

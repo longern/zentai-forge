@@ -3,6 +3,7 @@ import type { Pattern } from '../pattern.ts'
 import { sections, bandTargets, type GradeConstraint } from './rings.ts'
 import { gradeToBody, relieve } from './metric.ts'
 import { attach, type Block } from './template.ts'
+import { liftOpening } from './assemble.ts'
 import { Surface, xyz, middle, vertices } from './surface.ts'
 
 export type FitMode = 'balanced' | 'local' | 'reference' | number
@@ -65,6 +66,31 @@ function clearReference(
   return garment
 }
 
+// Refinement should subdivide the same registered cloth. Reattaching
+// midpoints to the nearest body triangle can swap sides of a finger web.
+// Correct collisions once on the parent, then split both paper lips alike.
+export function liftRegistration(b: Block, original: Vector3[]) {
+  if (!b.refinement) throw Error('缺少加密网格的对应关系')
+  const { coarse, paperEdges } = b.refinement
+  if (coarse.refinement || original.length !== coarse.sewnNodes) throw Error('加密母网格不匹配')
+  const paper = liftOpening(
+    Array.from(coarse.weld, (j) => original[j]),
+    paperEdges,
+    b.paperNodes,
+  )
+  const lifted: Vector3[] = []
+  let assigned = 0
+  for (let i = 0; i < paper.length; i++) {
+    const j = b.weld[i]
+    if (lifted[j] && lifted[j].distanceToSquared(paper[i]) > 1e-16)
+      throw Error('两侧缝边加密位置不一致')
+    if (!lifted[j]) assigned++
+    lifted[j] = paper[i]
+  }
+  if (lifted.length !== b.sewnNodes || assigned !== b.sewnNodes) throw Error('加密节点不完整')
+  return lifted
+}
+
 export function prepare(b: Block, p: Pattern, mode: FitMode, retained?: Float64Array) {
   const body = new Surface(xyz(p.body, 1000), p.triangles)
   let reference = new Surface(attach(b, p), b.sewn)
@@ -97,8 +123,12 @@ export function prepare(b: Block, p: Pattern, mode: FitMode, retained?: Float64A
     })
     adjusted = before.some((x, i) => x !== p.body[i])
     if (adjusted) {
-      const source = attach(b, { ...p, body: before })
-      reference = clearReference(b, reference, body, source, before)
+      const parent = b.refinement?.coarse ?? b
+      const standardShape = attach(parent, { ...p, body: before })
+      const shape = b.refinement ? new Surface(attach(parent, p), parent.sewn) : reference
+      const cleared = clearReference(parent, shape, body, standardShape, before)
+      const source = b.refinement ? liftRegistration(b, standardShape) : standardShape
+      reference = b.refinement ? new Surface(liftRegistration(b, cleared.points), b.sewn) : cleared
       if (mode === 'balanced') {
         const targets = bandTargets(
           b,

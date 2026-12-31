@@ -24,7 +24,7 @@ def engine(temp):
     return bind(build_native(temp, motion=True))
 
 
-def sweep(lib, x, f, end, w, body, depth=13, capacity=2048):
+def sweep(lib, x, f, end, w, body, depth=13, capacity=2048, *, counts_only=False):
     """x and f are indexed in the starting topology; w may only merge at end."""
     x = np.ascontiguousarray(x, float)
     f = np.ascontiguousarray(f, np.int32)
@@ -52,6 +52,10 @@ def sweep(lib, x, f, end, w, body, depth=13, capacity=2048):
     )
     require(not np.any(w[f] == np.roll(w[f], 1, axis=1)), "weld degeneracy")
     require(0 <= depth <= 24 and 0 < capacity <= 100000, "invalid interval check limits")
+    # Line searches can reject a proposed step with many thousands of crossings.
+    # Ask the native traversal to count all of them without storing witnesses.
+    if counts_only:
+        capacity = 0
     target = end[w]
     surface = Shell(lib, x, f)
     tests = np.empty((2, 4), np.int32)
@@ -71,7 +75,7 @@ def sweep(lib, x, f, end, w, body, depth=13, capacity=2048):
     out = {}
     for k, key in enumerate(("self", "body")):
         candidates, missing, visits, deep = map(int, tests[k])
-        require(0 <= missing <= capacity, "too many unresolved pairs")
+        require(0 <= missing and (counts_only or missing <= capacity), "too many unresolved pairs")
         out[key] = dict(
             sweptPairs=candidates,
             unresolved=missing,
@@ -214,7 +218,9 @@ def compare(result, reported):
     require(isinstance(reported, dict), "missing path interval")
     clean = {}
     for k in ("self", "body"):
-        actual = {key: result[k][key] for key in ("sweptPairs", "unresolved", "intervals", "deepest")}
+        actual = {
+            key: result[k][key] for key in ("sweptPairs", "unresolved", "intervals", "deepest")
+        }
         require(actual == reported.get(k), "swept " + k + " counts differ")
         clean[k] = actual
     for k in ("minReferenceAreaRatio", "peak", "travelMaxMm"):
@@ -252,7 +258,9 @@ def confirm(data, lib):
         require(not direct["passed"] and width in (None, 28, 60, 12, 100), "wrong staged motion")
         require(isinstance(via, list) and len(via) == 3 * len(checker.y), "missing waypoint")
         q = np.asarray(via, float).reshape(-1, 3)
-        require(q.shape == checker.y.shape and np.isfinite(q).all(), "invalid intermediate positions")
+        require(
+            q.shape == checker.y.shape and np.isfinite(q).all(), "invalid intermediate positions"
+        )
         if width is None:
             shift = norm(q - checker.y)
             allowed = checker.t[checker.failures(direct)]

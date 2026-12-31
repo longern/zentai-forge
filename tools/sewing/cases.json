@@ -132,6 +132,16 @@
     "full": true,
     "support": { "line": 180, "backing": 1.5 }
   },
+  "shortfoot": {
+    "inputs": { "foot": 24, "footWidth": 8.5, "ball": 20.5, "ankle": 21 },
+    "full": true,
+    "support": { "line": 180, "backing": 1.5 }
+  },
+  "widefoot": {
+    "inputs": { "foot": 27, "footWidth": 9.8, "ball": 23.6, "ankle": 23.5 },
+    "full": true,
+    "support": { "line": 180, "backing": 1.5 }
+  },
   "softFree": {
     "support": {
       "line": 180,

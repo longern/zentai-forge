@@ -120,10 +120,12 @@ def balance(shell, z):
     return report, current, reaction
 
 
-def sweep(shell, guard, start, end):
+def sweep(shell, guard, start, end, *, counts_only=False):
     a, b = start[shell.t], end[shell.t]
     low = motion.orientation(a, b, normal(area(a)))
-    test = motion.sweep(guard.lib, start, shell.t, end, shell.ax, guard, depth=18)
+    test = motion.sweep(
+        guard.lib, start, shell.t, end, shell.ax, guard, depth=18, counts_only=counts_only
+    )
     good = bool(low.min() > 1.0e-10 and not any(q["unresolved"] for q in test.values()))
     return dict(passed=good, orientedDoubleAreaMin=float(low.min()), **test)
 
@@ -133,7 +135,7 @@ def compress(shell, guard, states):
     output = [states[0]]
 
     def push(i, j):
-        if sweep(shell, guard, states[i], states[j])["passed"]:
+        if sweep(shell, guard, states[i], states[j], counts_only=True)["passed"]:
             output.append(states[j])
         else:
             require(j - i > 1, "cannot certify a continuous release")
@@ -387,7 +389,7 @@ def proof(trial, case, shell, guard, states, model, *, replay=False):
     for name, q in after["sections"].items():
         minimum = 0.03 if name == "neck" or "-" in name else 0.05
         old = before["sections"][name]
-        ankle = trial.get("format") == "ZF-SEWN-3" and name in ("ankle-L", "ankle-R")
+        ankle = trial.get("format") in ("ZF-SEWN-3", "ZF-SEWN-4") and name in ("ankle-L", "ankle-R")
         rows[name] = dict(
             tightAnkle=bool(ankle and 0.18 < q["extension"] <= 0.5),
             minimum=minimum,
@@ -403,7 +405,13 @@ def proof(trial, case, shell, guard, states, model, *, replay=False):
             passed=minimum <= q["extension"] <= (0.5 if ankle else 0.18),
         )
     issues = [k for k, u in rows.items() if not u["passed"]]
+    routes = None
+    if trial.get("format") == "ZF-SEWN-4":
+        from route_audit import follow
+
+        routes = follow(trial, guard.x, shell.t, shell.initial, z, shell=guard)
     return dict(
+        routes=routes,
         path=path,
         geometry=shape,
         initial=changes(shell, shell.initial),

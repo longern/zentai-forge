@@ -98,6 +98,7 @@ class Trial:
         self.eps = opt.smoothMm
         self.gravityForce = np.linalg.norm(self.load)
         self.calls = 0
+        self.start_residual = np.inf
 
     def elastic(self, z):
         require(
@@ -187,9 +188,23 @@ class Trial:
             v, a, after, _ = self.ev(y)
             predicted = rate * descent - 0.5 * rate * rate * d2
             ratio = (val - v) / predicted
-            if np.isfinite(v) and ratio > 0.08 and np.linalg.norm(a) < np.linalg.norm(g) * 6.0:
+            # A local barrier can gain almost no energy yet contribute an
+            # arbitrarily large derivative. Restrict the residual as well
+            # as the descent ratio while the contact patch changes.
+            if (
+                np.isfinite(v)
+                and predicted > 0
+                and ratio > 0.08
+                and after["relativeToWeight"]
+                < min(
+                    2.0 * info["relativeToWeight"],
+                    max(info["relativeToWeight"], self.start_residual),
+                )
+            ):
                 if guard is not None:
-                    tests = sweep(guard.lib, z, self.t, y, self.ax, guard, depth=16)
+                    tests = sweep(
+                        guard.lib, z, self.t, y, self.ax, guard, depth=16, counts_only=True
+                    )
                     sweeps += 1
                     if any(u["unresolved"] for u in tests.values()):
                         rate *= 0.5
@@ -214,7 +229,10 @@ class Trial:
             rate *= 0.5
         return None
 
-    def relax(self, z, steps=420, guard=None, callback=None, *, memory=10):
+    def relax(self, z, steps=420, guard=None, callback=None, *, memory=0):
+        # Prefer a fresh search metric as contact features change. Carrying
+        # secants across new pairs can slow motion on the rest of the suit.
+        # Keep memory updates opt-in for comparisons on smoother patches.
         opt = self.config
         params = [opt.bodyMm, opt.clothMm, 0.0, 0.0000001]
         gaps = self.contact.query(z, params)[0][:, 0]
@@ -223,6 +241,7 @@ class Trial:
         val, _, stats, _ = self.ev(z)
         require(np.isfinite(val), "initial contact infeasible")
         trace = []
+        self.start_residual = stats["relativeToWeight"]
         print("initial", val, stats["relativeToWeight"], gaps, self.eps, flush=True)
         shift = 0.09
         positive = 0.18
@@ -259,7 +278,10 @@ class Trial:
                 result = self.advance(z, positive, False, guard, model)
                 if result is None:
                     model.history.clear()
-                    result = self.advance(z, 1.5, False, guard)
+                    for sigma in (1.5, 24.0, 384.0, 6144.0):
+                        result = self.advance(z, sigma, False, guard)
+                        if result is not None:
+                            break
             require(result is not None, "shell line search stalled")
             z, stats = result
             stage += 1
@@ -279,8 +301,8 @@ class Trial:
                 positive = stats["shift"]
                 if rate > 0.35:
                     positive = max(0.00003, positive * 0.6)
-                if rate < 0.10:
-                    positive = min(1.5, positive * 1.52)
+                if rate < 0.18:
+                    positive = min(1024.0, positive * (3.2 if rate < 0.075 else 1.8))
             if callback:
                 callback(z, stats, k)
             if k < 8 or k % 5 == 4 or stats["relativeToWeight"] < 0.03:

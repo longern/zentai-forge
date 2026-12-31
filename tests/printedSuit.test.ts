@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { materialSupport } from '../src/simulation/sewn/criteria.ts'
 import { decodeBlock } from '../src/simulation/sewn/template.ts'
+import { seamOverlay } from '../src/simulation/field.ts'
 import { atClosure } from '../src/simulation/sewn/frames.ts'
 import { decodeTrial, digest } from '../src/simulation/sewn/snapshot.ts'
 import {
@@ -22,6 +23,7 @@ import {
   seamSummary,
   seamTension,
   stitchLengths,
+  stretchCaption,
   stretchDetail,
   strainAngle,
   tightestStep,
@@ -299,6 +301,13 @@ test('closed seams share precise solved positions and smooth normals, retaining 
     }
     assert.ok(split > 0, seam.key)
   }
+  const outer = b.seams.findIndex(({ key }) => key.startsWith('footOuter-'))
+  assert.ok(outer >= 0)
+  const selected = sewnField(graded, 'art', true, outer, undefined, net)
+  const original = seamOverlay(graded, outer)
+  assert.equal(original.focus?.seam, outer)
+  assert.deepEqual(original.focus, selected.focus)
+  assert.deepEqual(original.lines, selected.lines)
   const open = atClosure(graded, 0.4)
   assert.ok(open?.separate)
   const frame = sewnField(graded, 'art', true, 0, open, net)
@@ -409,4 +418,12 @@ test('the load marker encloses its reported welded node on both sides of a seam'
     assert.ok(hits.size >= 3)
     for (const count of hits.values()) assert.equal(count, 2)
   }
+})
+
+test('brief seam readings compare each paper edge at the displayed precision', () => {
+  const caption = (x: number, y: number) => stretchCaption({ x, y, worn: 10, step: 0, count: 12 })
+  assert.equal(caption(8, 8.001), '第 1 / 12 段，两侧缝边都拉长 25.0%。')
+  assert.equal(caption(8, 9), '第 1 / 12 段，两侧缝边分别拉长 25.0% 和 11.1%。')
+  assert.equal(caption(8, 12), '第 1 / 12 段，一边拉长 25.0%，另一边缩短 16.7%。')
+  assert.match(caption(10, 10.001), /长度不变/)
 })

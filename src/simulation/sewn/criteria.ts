@@ -15,7 +15,7 @@ export const screens = {
   bandMin: 0.03,
   bandMax: 0.18,
 } as const
-export const trialFormat = 'ZF-SEWN-3' as const
+export const trialFormat = 'ZF-SEWN-4' as const
 
 // A tighter ankle may exceed the normal circumferential target. Do not
 // exempt a slack ankle, any other section or the global strain limit.

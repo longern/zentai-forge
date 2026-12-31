@@ -12,7 +12,7 @@ import { drawGuides, guidePaths } from '../print/guides'
 import { trialGLB } from '../simulation/sewn/glb'
 import { trialFile } from '../simulation/sewn/export'
 import { bandStatus, widthBounds } from '../simulation/sewn/criteria'
-import { pieceColor, seamName, panelNames } from '../simulation/sewn/labels'
+import { pieceColor, seamName, panelNames, seamPlacement } from '../simulation/sewn/labels'
 import { label } from '../simulation/sewn/fit'
 import { Allowance, CutSummary, useAllowance } from './Allowance'
 import type { CuttingPlan } from '../simulation/sewn/allowance'
@@ -634,6 +634,9 @@ export default function TrialPanel({
           <div>
             <b>{seam.b}</b> {panelNames[seam.b[0]]}　{mm(seam.right)} mm
           </div>
+          <p class={r.routes.runs[selected].passed ? '' : 'flag'}>
+            {seamPlacement(r.routes, selected)}
+          </p>
           <p>
             长度差 {pct(seam.mismatch)}，最大缝隙 {seam.gapMax.toFixed(2)}{' '}
             mm。圆点为起点，方点为终点。
@@ -665,7 +668,9 @@ export default function TrialPanel({
           </button>
         </div>
       ) : (
-        <p class="explain">点选图上的缝线，模型会放大对应部位。左右按纸样方向标记。</p>
+        <p class="explain">
+          {seamPlacement(r.routes, -1)}点选缝线可放大对应部位。左右按纸样方向标记。
+        </p>
       )}
       <Map
         result={result}

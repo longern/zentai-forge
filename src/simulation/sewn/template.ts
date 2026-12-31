@@ -213,7 +213,10 @@ export function attach(block: Block, p: Pattern) {
 let cached: Block | undefined
 export async function loadBlock(signal: AbortSignal) {
   if (cached) return cached
-  const response = await fetch(import.meta.env.BASE_URL + 'cuts/ZF-Atlas-6.zfsew', { signal })
+  const response = await fetch(import.meta.env.BASE_URL + 'cuts/ZF-Atlas-6.zfsew', {
+    signal,
+    cache: 'no-cache',
+  })
   if (!response.ok) throw Error('无法载入试缝模板')
   const block = decodeBlock(new Uint8Array(await response.arrayBuffer()))
   signal.throwIfAborted()

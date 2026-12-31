@@ -167,5 +167,8 @@ else
     --load-weight .145 --limit 1.368 --stretch-cost 180 --outline-goal 35 --outline-weight .022 \
     --outline-peak 53 --margin-mm 1.85 --margin-weight 1650
 fi
-python3 "$src/finish.py" "$seed" "$stage/candidate.zfsew" "$out/$id.zfsew" --branch "$branch"
+mkdir -p "$out/prior"
+python3 "$src/finish.py" "$seed" "$stage/candidate.zfsew" "$out/prior/$id.zfsew" --branch "$branch"
+bash "$src/calibrate-routes.sh" "$out/prior/$id.zfsew" "$out/routed" "${browser[@]}"
+cp "$out/routed/$id".{zfsew,zfmap,provenance.json} "$out/"
 echo "Proposed $out/$id.zfsew. Run check.sh separately to test it."

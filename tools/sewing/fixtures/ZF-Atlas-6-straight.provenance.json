@@ -1,20 +1,20 @@
 {
   "branch": "alternative",
   "id": "ZF-Atlas-6-straight",
-  "seedSHA256": "c41a7ab01e5e44a2c600cb57f107cc5c4352d73d0f8b081a9df3413b0ca85220",
-  "finalSHA256": "666170ccaf8c532a93133572fcf5739d6fba50f581a61720403f5ea885ab8b5e",
-  "candidateSHA256": "0031419485e1ac8719523352b207a2d08a022473c609c3c11dafa4352dc48703",
-  "candidateId": "ZF-Atlas-6-straight-B3a",
+  "seedSHA256": "a6111fa71e6375afb1be44da74af2cdd7c8b79bf7b53aff64e90b606992f5438",
+  "finalSHA256": "d5e843de2fed79c6aa44b0567544be9739f91c38f376936ed744d0b7f49cb298",
+  "candidateSHA256": "d5e843de2fed79c6aa44b0567544be9739f91c38f376936ed744d0b7f49cb298",
+  "candidateId": "ZF-Atlas-6-straight",
   "registeredDraftMatchesReference": true,
   "archivedSeedIdentical": true,
-  "areaMm2": 1641635.0858436562,
-  "maxFeed": 0.08168163211482593,
+  "areaMm2": 1643144.6756348028,
+  "maxFeed": 0.09894700017554725,
   "immutable": {
     "header": "3cee9deccab11f55c32970dde7bc05938091af7638ac2bd80bbba2e087333cc3",
     "referencePx": "b60df11f3cc532a6246e6a3e48b303cb6b08e197d3ab26545b1f7f582338ef90",
     "local": "92ce36d613b79d5188f28f2ef30dc49ef3628b8bc5e0ce34578562193297d6b9",
-    "triangleAndWeights": "04f0ca2b837078e872941fed037e1b1e386acd7cb6f86e239602b7f773335ee9",
-    "offsetXYZ": "11875d27b8ee595536b19a58945fa693c2a650b0c57f4e4a091b86b125ec1d68",
+    "triangleAndWeights": "6e28d9eac1817addea511600234fbb6968f9131dff70b6358ab4b967ee77c6a6",
+    "offsetXYZ": "8cc129969c29a0ef46cc88342a6150b7c40de6074e9ffbcc42de01e63e57fd08",
     "index": "48d2461c1bae5f19c3613acfc15ba4c59ad0fc2f0c80f72305167430578d0654",
     "paperToSewn": "098c7f9f6a0b11c66a7ecc762956586fd4ea47d790cfe6d8fb72df256df0364a",
     "panelPerFace": "a69c1f3661751943b7b1452a42660bb58719302b24c125ad6f796ff23b4c4d3f",
@@ -25,5 +25,13 @@
     "between": 0
   },
   "digitalPass": null,
-  "productionReady": false
+  "productionReady": false,
+  "parentSHA256": "666170ccaf8c532a93133572fcf5739d6fba50f581a61720403f5ea885ab8b5e",
+  "archivedParentIdentical": true,
+  "parentRegistration": {
+    "offsetXYZ": "11875d27b8ee595536b19a58945fa693c2a650b0c57f4e4a091b86b125ec1d68",
+    "triangleAndWeights": "04f0ca2b837078e872941fed037e1b1e386acd7cb6f86e239602b7f773335ee9"
+  },
+  "stage": "side-placement",
+  "referenceAndPairsRetained": true
 }

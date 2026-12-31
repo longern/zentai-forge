@@ -192,3 +192,45 @@ test('a separated start contracts every point along a paired interval, including
   assert.equal(mid.separate, false)
   assert.equal(mid.gap, 0)
 })
+
+test('a narrow seam corner clears both incident faces regardless of their order', () => {
+  // A slanted lip runs into the corner of a bent two-triangle panel.
+  // The edge must become coplanar with one separator and remain strictly
+  // to the side of the neighbouring one until the shared tip is formed.
+  const gap = 0.000095
+  const start = p(
+    [1, -4, -4],
+    [4, -0.02, -0.01],
+    [-0.04, 2.2 * gap, gap],
+    [4.05, 0, 0],
+    [-1, 3, 0],
+    [0, 0, 0],
+    [-4, 0.8, -0.02],
+  )
+  const end = p([1, -4, -4], [4, -0.007, -0.008], [0, 0, 0], [-1, 3, 0.08], [-4, 1, -0.05])
+  const weld = t(0, 1, 2, 1, 3, 2, 4)
+  const paper = Float64Array.of(1, 6, 4, 0, 0, 0, 4, 0, -1, -3, 0, 0, -4, -1)
+  for (const triangles of [t(0, 1, 2, 6, 5, 4, 3, 4, 5), t(0, 1, 2, 3, 4, 5, 6, 5, 4)]) {
+    const sewn = triangles.map((i) => weld[i])
+    const b = { triangles, weld, sewn, paperNodes: 7, sewnNodes: 5, faces: 3 } as Block
+    const a = new Surface(
+      start.map((v) => v.clone()),
+      triangles,
+    )
+    const c = new Surface(
+      end.map((v) => v.clone()),
+      sewn,
+    )
+    const witness = proveClosure(b, paper, c.normals, c.points, far, a, c)
+    assert.deepEqual(a.points, start)
+    assert.deepEqual(c.points, end)
+    assert.equal(witness.report.direct.self.unresolved, 2)
+    assert.equal(witness.report.kind, 'staged')
+    assert.ok(witness.waypoint && witness.report.passed)
+    assert.ok((witness.report.localShiftMm ?? Infinity) < 0.05)
+    assert.equal(witness.report.segments.length, 2)
+    for (const leg of witness.report.segments) {
+      assert.equal(leg.self.unresolved + leg.body.unresolved + leg.invalidFaces, 0)
+    }
+  }
+})

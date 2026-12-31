@@ -65,6 +65,12 @@ export function fitIssue(r: Trial['report']): Finding {
   if (feed) return { message: wornSeam(feed.key) + '的缝边长短相差过大，缝合后可能起皱。' }
   if (Math.max(r.closed.peak, r.open.peak) > limit.extensionMax)
     return { message: '部分位置拉得太紧，可能影响活动。' }
+  const misplaced = r.routes?.runs.find((x) => !x.passed)
+  if (misplaced) {
+    const side = misplaced.key.endsWith('-L') ? '右' : '左'
+    if (misplaced.rule === 'footSide') return { message: side + '脚的接缝偏离了脚掌侧边。' }
+    return { message: wornSeam(misplaced.key) + '的缝线偏离了预定位置。' }
+  }
   if (!r.bandPass || !r.corePass) return { message: '部分位置无法测量，暂时无法判断松紧。' }
   return { message: '还无法确认所有裁片都能顺利缝合。' }
 }

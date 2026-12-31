@@ -8,9 +8,9 @@ import { createTemplate } from '../src/engine/mesh.ts'
 import { defaults } from '../src/engine/measurements.ts'
 import { pattern, principalRatio } from '../src/simulation/pattern.ts'
 import { attach, auditTopology, decodeBlock } from '../src/simulation/sewn/template.ts'
-import { prepare } from '../src/simulation/sewn/fit.ts'
+import { prepare, liftRegistration } from '../src/simulation/sewn/fit.ts'
 import { Surface, crosses } from '../src/simulation/sewn/surface.ts'
-import { basis, metric } from '../src/simulation/sewn/metric.ts'
+import { basis, gradingEase, metric } from '../src/simulation/sewn/metric.ts'
 import { inspectRims, stageFailures, type StageMetrics } from '../src/simulation/sewn/inspect.ts'
 import {
   localRange,
@@ -40,7 +40,9 @@ import {
   type Contacts,
 } from '../src/simulation/sewn/contact.ts'
 import { unsettledSites } from '../src/simulation/sewn/lips.ts'
-import { seamName } from '../src/simulation/sewn/labels.ts'
+import { seamName, seamPlacement } from '../src/simulation/sewn/labels.ts'
+import { misplacedEnds } from '../src/simulation/sewn/junctions.ts'
+import { inspectRoutes } from '../src/simulation/sewn/routes.ts'
 import { probe } from '../src/simulation/sewn/probe.ts'
 import { mandrelProbe } from '../src/simulation/sewn/mandrel.ts'
 import {
@@ -61,6 +63,96 @@ const p = pattern(await make(defaults))
 const source = readFileSync(new URL('../public/cuts/ZF-Atlas-6.zfsew', import.meta.url))
 const b = decodeBlock(source)
 const fit = prepare(b, p, 'balanced')
+
+test('all routes are measured on the shell, without changing a single position', () => {
+  const { body, reference } = fit
+  const positions = pack(reference.points)
+  const report = inspectRoutes(b, body.points, reference.points)
+  assert.deepEqual(pack(reference.points), positions)
+  assert.equal(report.passed, true)
+  assert.equal(report.runs.length, 52)
+  assert.deepEqual(
+    report.runs.map((r) => r.key),
+    b.seams.map((s) => s.key),
+  )
+  assert.equal(report.profiles.length, 4)
+  for (const profile of report.profiles) {
+    const index = b.seams.findIndex((s) => s.key === profile.key)
+    const placement = seamPlacement(report, index)
+    assert.match(placement, /脚掌侧面量了 65 处/)
+    const lowest = Math.min(...profile.sections.map((point) => point.riseMm))
+    assert.ok(placement.includes(lowest.toFixed(1) + ' mm'))
+    assert.equal(profile.sections.length, 65)
+    assert.equal(profile.sections[0].station, 20)
+    assert.equal(profile.sections.at(-1)?.station, 84)
+    for (const { widthMm, insetMm, riseMm } of profile.sections) {
+      assert.ok(widthMm > 0 && insetMm >= -1e-5 && insetMm < widthMm * 0.2)
+      assert.ok(riseMm >= widthMm * 0.05)
+    }
+  }
+})
+
+test('a side seam dipping under one foot fails even with the correct endpoints', () => {
+  const { body, reference } = fit
+  const positions = reference.points.map((v) => v.clone())
+  const seam = b.seams.find((s) => s.key === 'footOuter-R')!
+  const vertices = seam.points.filter((_, j) => j % 2 === 0).map((id) => b.weld[id])
+  const centre = vertices[Math.floor(vertices.length / 2)]
+  // Same panels, same welded joins, toe and heel. Move just one point
+  // below the adjacent sole so the cross-section finds it at the floor.
+  const sole = Math.min(...positions.map((v) => v.y))
+  positions[centre].y = sole - 1
+  const report = inspectRoutes(b, body.points, positions)
+  assert.deepEqual(misplacedEnds(b), new Set())
+  assert.equal(report.passed, false)
+  const outer = report.profiles.find((a) => a.key === seam.key)!
+  assert.ok(outer.sections.some((v) => !v.passed && v.riseMm < v.widthMm * 0.05))
+  assert.ok(outer.sections.some((v) => v.passed))
+  assert.ok(report.profiles.filter((a) => a.key.endsWith('-L')).every((v) => v.passed))
+})
+
+test('route checks reject crossed lips, a return over the palm and incomplete templates', () => {
+  const { body, reference } = fit
+  const swap = (a: string, z: string) => {
+    const seams = b.seams.map((s) => ({
+      ...s,
+      key: s.key === a ? z : s.key === z ? a : s.key,
+    }))
+    const report = inspectRoutes({ ...b, seams }, body.points, reference.points)
+    assert.equal(report.passed, false)
+    for (const key of [a, z]) assert.equal(report.runs.find((s) => s.key === key)?.passed, false)
+  }
+  swap('footInner-L', 'footOuter-L')
+  swap('frontArm-R', 'backArm-R')
+  swap('hoodDart-L', 'crown-L')
+  swap('side-R', 'waistDart-R')
+  swap('thumbVolar-R', 'thumbDorsal-R')
+  swap('finger0-L', 'finger2-L')
+  swap('cuff-R', 'thumb-R')
+  swap('sleeve-L', 'inseam-L')
+  assert.throws(
+    () => inspectRoutes({ ...b, seams: b.seams.slice(1) }, body.points, reference.points),
+    /缺少对应的缝线/,
+  )
+})
+
+test('joining two paths takes a shared weld, even at identical xyz', () => {
+  const foot = b.seams.find(({ key }) => key === 'footInner-L')!
+  const atToe = b.weld[foot.points[0]]
+  assert.deepEqual(misplacedEnds(b), new Set())
+  const split = b.seams.map((s) => {
+    if (s !== foot) return s
+    const points = s.points.slice()
+    // Move just the toe end of one seam to a new sewn id.
+    points[0] = b.weld.length
+    points[1] = b.weld.length + 1
+    return { ...s, points }
+  })
+  const weld = Uint16Array.from([...b.weld, b.sewnNodes, b.sewnNodes])
+  assert.deepEqual(misplacedEnds({ seams: split, weld }), new Set(['footInner-L', 'footOuter-L']))
+  weld.fill(atToe, b.weld.length)
+  assert.deepEqual(misplacedEnds({ seams: split, weld }), new Set())
+})
 
 test('only the upper circumferential target permits a tight ankle', () => {
   assert.equal(bandStatus('ankle', 0.18), 'normal')
@@ -136,6 +228,23 @@ test('missing, repeated, reversed, misbound and truncated seam records must fail
   assert.throws(() => decodeBlock(source.slice(0, source.length / 2)))
 })
 
+test('grading uses the parent ease for each interval in each direction', () => {
+  const paper = Float64Array.from([0, 0, 10, 0, 20, 0, 0, 2, 10, 2, 20.6, 2, 12, 4, 0, 4])
+  const seams = [
+    { key: 's1', points: Uint16Array.of(0, 3, 1, 4, 2, 5) },
+    { key: 's2', points: Uint16Array.of(6, 1, 7, 0) },
+  ]
+  const limits = gradingEase({ seams }, paper)
+  assert.equal(limits[0], 1.04)
+  assert.ok(Math.abs(limits[1] - 1.06) < 1e-12)
+  assert.equal(limits[2], 1.095)
+  const flipped = seams.map(({ key, points }) => ({
+    key,
+    points: points.map((_, i) => points[i ^ 1]),
+  }))
+  assert.deepEqual(gradingEase({ seams: flipped }, paper), limits)
+})
+
 test('raw, minimal and balanced net shapes are injective and stored separately', () => {
   assert.notDeepEqual(b.graded, b.balanced)
   for (const paper of [fit.raw, Float64Array.from(b.graded), fit.paper]) {
@@ -153,7 +262,7 @@ test('raw, minimal and balanced net shapes are injective and stored separately',
     return worst
   }
   assert.ok(measure(fit.raw) > 0.15)
-  assert.ok(measure(fit.paper) < 0.15)
+  assert.ok(measure(fit.paper) < 0.05)
   const reversed = fit.paper.slice()
   const [a, c] = b.triangles
   for (const j of [0, 1])
@@ -303,7 +412,10 @@ test('extra face normals stay separate from the nodal contact planes', () => {
   assert.equal(stepper.dualNormals, false)
   assert.equal(idx[11], 1)
   assert.equal(idx[23], 2)
-  assert.deepEqual(supportRecords(stepper), { halfspaces: [0, 0, 1, 0, -0.125], areaNormals: [] })
+  assert.deepEqual(supportRecords(stepper), {
+    halfspaces: [0, 0, 1, 0, -0.125],
+    areaNormals: [],
+  })
   supports.at(-1)!.push({ n: up, d: 0 }, { n: up, d: -2 })
   packPlanes(stepper, supports, samples)
   const idLast = initial.length - 1
@@ -359,6 +471,27 @@ test('a refined sewing block preserves sub-ulp midpoints on a full-width sheet',
   assert.throws(() => decodeBlock(encode(16)))
   doubles[1] = NaN
   assert.throws(() => decodeBlock(encode(64)))
+})
+
+test('subdivision of a graded registration keeps old vertices and both lips on the same surface', () => {
+  const points = [new Vector3(1, 2, 3), new Vector3(5, 10, 15)]
+  const coarse = { ...b, paperNodes: 4, sewnNodes: 2, weld: Uint16Array.of(0, 1, 1, 0) }
+  const edges = Uint16Array.of(0, 1, 2, 3, 0, 4, 5, 3)
+  const refined = {
+    ...b,
+    paperNodes: 8,
+    sewnNodes: 4,
+    weld: Uint16Array.of(0, 1, 1, 0, 2, 2, 3, 3),
+    refinement: { coarse, paperEdges: edges },
+  }
+  const lifted = liftRegistration(refined, points)
+  assert.deepEqual(lifted.slice(0, 2), points)
+  assert.deepEqual(lifted[2].toArray(), [3, 6, 9])
+  assert.deepEqual(lifted[3].toArray(), [2, 4, 6])
+  assert.throws(() => liftRegistration(coarse, points), /缺少/)
+  assert.throws(() => liftRegistration({ ...refined, sewnNodes: 5 }, points), /不完整/)
+  edges[7] = 2
+  assert.throws(() => liftRegistration(refined, points), /位置不一致/)
 })
 
 test('edge refinement carries separate opening positions through all levels', () => {
@@ -444,6 +577,77 @@ test('sliding on one surface triggers no medial pins, opposing body features do'
     assert.ok(p.n.z < -0.999)
     assert.ok(p.d < 0 && p.d > -1.75)
   }
+})
+
+test('a stale wrinkle guard tracks the new nearest site when the cloth has slid before welding', () => {
+  const point = (x: number, y: number) => new Vector3(x, y, 0.5)
+  const body = new Surface(
+    [new Vector3(-12, -12, 0), new Vector3(24, -12, 0), new Vector3(-12, 24, 0)],
+    Uint16Array.of(0, 1, 2),
+  )
+  const rest = new Surface([point(-1, -1), point(1, -1), point(0, 2)], Uint16Array.of(0, 1, 2))
+  const start = rest.points.map((v) => v.clone().add(new Vector3(4, 0, 0)))
+  const before = pack(start)
+  const audit = examine(rest, body)
+  audit.close = [{ face: 0, here: new Vector3(4, 0, 2), normal: new Vector3(0, 0, -1) }]
+  // A 4 mm slide along a planar sheet. Bisecting the new contact
+  // with the *original* site would pull the patch backwards.
+  const stale: Contacts = start.map(() => [])
+  assert.equal(addSupports(stale, rest, rest, body, audit, new Map()), 3)
+  assert.ok(stale[0][0].n.x < -0.8)
+  const planes: Contacts = start.map(() => [])
+  assert.equal(addSupports(planes, rest, rest, body, audit, new Map(), undefined, start), 3)
+  assert.deepEqual(pack(start), before)
+  for (const [guard] of planes) {
+    assert.ok(guard.n.distanceTo(new Vector3(0, 0, -1)) < 1e-12)
+    assert.ok(Math.abs(guard.d + 0.3) < 1e-12)
+  }
+  // No slide, exactly the same opposing-feature constraint as before.
+  const same: Contacts = start.map(() => [])
+  addSupports(same, rest, rest, body, audit, new Map(), undefined, rest.points)
+  assert.deepEqual(same, stale)
+})
+
+test('a contact update postpones a fold at its seam but never at an unrelated seam', () => {
+  const normal = new Vector3(0, 0, 1)
+  const point = (x: number, y: number) => new Vector3(x, y, 0.25)
+  const body = new Surface(
+    [new Vector3(-2, -2, 0), new Vector3(24, -2, 0), new Vector3(-2, 24, 0)],
+    Uint16Array.of(0, 1, 2),
+  )
+  // Faces 0 and 1 have duplicate positions on an open seam. They share
+  // indices on the sewn reference only. Face 2 is a different patch.
+  const rest = new Surface(
+    [point(0, 0), point(1, 0), point(0, 1), point(1, 1), point(7, 7), point(8, 7), point(7, 8)],
+    Uint16Array.of(0, 1, 2, 2, 1, 3, 4, 5, 6),
+  )
+  const open = new Surface(
+    Array.from(rest.indices, (id) => rest.points[id].clone()),
+    Uint16Array.from({ length: 9 }, (_, i) => i),
+  )
+  const audit = examine(open, body)
+  audit.close = [
+    {
+      face: 0,
+      here: new Vector3(1 / 3, 1 / 3, 4),
+      normal: normal.clone().negate(),
+    },
+  ]
+  audit.reversed = [
+    { face: 1, normal },
+    { face: 2, normal },
+  ]
+  const supports: Contacts = open.points.map(() => [])
+  const extra = new Map<number, Vector3>()
+  assert.equal(addSupports(supports, rest, open, body, audit, extra), 4)
+  assert.equal(supports.flat().length, 3)
+  assert.deepEqual([...extra.keys()], [2])
+  // The same body planes are already present on the next pass. Resume
+  // the deferred orientation correction without pinning the other lip.
+  audit.reversed = [{ face: 1, normal }]
+  assert.equal(addSupports(supports, rest, open, body, audit, extra), 1)
+  assert.deepEqual([...extra.keys()], [2, 1])
+  assert.equal(supports.flat().length, 3)
 })
 
 test('concave registration can turn inside the contact cone before it is remeasured', () => {
@@ -826,6 +1030,7 @@ test('trial GLB shares its weld vertices across all panels and preserves seam id
       fixedPaper: true,
       digitalPass: false,
       bandPass: false,
+      routes: inspectRoutes(b, fit.body.points, fit.reference.points),
       tightAnkles: [],
       adjustment: undefined,
     },
@@ -835,7 +1040,14 @@ test('trial GLB shares its weld vertices across all panels and preserves seam id
   const n = new DataView(buffer).getUint32(12, true)
   const doc = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 20, n)))
   assert.equal(doc.extras.productionReady, false)
-  assert.equal(doc.extras.format, 'ZF-SEWN-3')
+  assert.equal(doc.extras.format, 'ZF-SEWN-4')
+  assert.equal(doc.extras.routePass, true)
+  assert.ok(
+    doc.extras.seams.every(
+      (s: { key: string; route: { key: string; passed: boolean } }) =>
+        s.route.passed && s.route.key === s.key,
+    ),
+  )
   assert.equal(doc.extras.bandPass, false)
   assert.deepEqual(doc.extras.tightAnkles, [])
   assert.equal(doc.extras.fixedPaper, true)

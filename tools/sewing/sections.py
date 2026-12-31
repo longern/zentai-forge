@@ -217,7 +217,7 @@ def measure(trial, brief=False, *, additional_pose=None):
     scope = {k: v for k, v in output.items() if "-" in k or k == "neck"}
     require(len(scope) == 19, "incomplete oblique gauges")
     tight = []
-    current = trial.get("format") == "ZF-SEWN-3"
+    current = trial.get("format") in ("ZF-SEWN-3", "ZF-SEWN-4")
     if current:
         tight = [k[-1] for k in ("ankle-L", "ankle-R") if 0.18 < scope[k]["extension"] <= 0.5]
     failures = [

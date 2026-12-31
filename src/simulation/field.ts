@@ -93,6 +93,54 @@ export const trialViews = { pieces: '缝片', open: '拉合', stretch: '伸长',
 export type TrialView = keyof typeof trialViews
 
 const directions = new WeakMap<Trial, Map<number, ReturnType<typeof seamView>>>()
+// Reuse the exact closed seam framing for the source design. The source
+// only needs the camera, never a second set of coloured triangle corners.
+export function seamOverlay(
+  result: Trial,
+  selected: number,
+  src = result.points,
+  open = false,
+  normals = normals4(src, open ? result.block.triangles : result.block.sewn),
+): Pick<Field, 'lines' | 'focus'> {
+  const b = result.block
+  const segments: number[] = []
+  const outward: number[] = []
+  const add = (id: number) => {
+    const at = 4 * (open ? id : b.weld[id])
+    for (let d = 0; d < 3; d++) {
+      segments.push((src[at + d] + normals[at + d] * 0.85) * 0.001)
+      if (selected >= 0) outward.push(normals[at + d])
+    }
+  }
+  b.seams.forEach(({ points: q }, i) => {
+    if (selected >= 0 && i !== selected) return
+    for (let j = 2; j < q.length; j += 2) {
+      add(q[j - 2])
+      add(q[j])
+      if (open) {
+        add(q[j - 1])
+        add(q[j + 1])
+      }
+    }
+  })
+  const lines = new Float32Array(segments)
+  const focus = () => {
+    if (selected < 0) return
+    let cache = directions.get(result)
+    if (!cache) {
+      cache = new Map()
+      directions.set(result, cache)
+    }
+    let view = cache.get(selected)
+    if (!view) {
+      view = seamView(src, open ? b.triangles : b.sewn, lines, new Float32Array(outward))
+      cache.set(selected, view)
+    }
+    return { segments: lines, seam: selected, paired: open, ...view }
+  }
+  return { lines, focus: focus() }
+}
+
 export function trialField(
   result: Trial,
   selected: number,
@@ -140,48 +188,11 @@ export function trialField(
         : linear[lo][d] * (hi - r) + linear[hi][d] * (1 - hi + r)
     }
   })
-  const segments: number[] = []
-  const outward: number[] = []
-  const add = (id: number) => {
-    const at = 4 * (open ? id : b.weld[id])
-    for (let d = 0; d < 3; d++) {
-      segments.push((src[at + d] + normals[at + d] * 0.85) * 0.001)
-      if (selected >= 0) outward.push(normals[at + d])
-    }
-  }
-  if (showSeams)
-    b.seams.forEach(({ points: q }, i) => {
-      if (selected >= 0 && i !== selected) return
-      for (let j = 2; j < q.length; j += 2) {
-        add(q[j - 2])
-        add(q[j])
-        if (open) {
-          add(q[j - 1])
-          add(q[j + 1])
-        }
-      }
-    })
-  const lines = new Float32Array(segments)
-  const focus = () => {
-    if (!showSeams || selected < 0) return
-    let cache = directions.get(result)
-    if (!cache) {
-      cache = new Map()
-      directions.set(result, cache)
-    }
-    let view = cache.get(selected)
-    if (!view) {
-      view = seamView(src, ids, lines, new Float32Array(outward))
-      cache.set(selected, view)
-    }
-    return { segments: lines, seam: selected, paired: open, ...view }
-  }
   return {
     positions,
     colors,
     print,
-    lines: showSeams ? lines : undefined,
-    focus: focus(),
+    ...(showSeams ? seamOverlay(result, selected, src, open, normals) : {}),
     maximum,
     unit: mode === 'load' ? 'kPa' : '%',
     sample: (f) => {

@@ -17,7 +17,7 @@
 | 缝份 | 重排裁片和裁线，重新渲染和检查，净线长度保持不变 |
 | 分辨率、PNG 或 ZIP | 重新渲染目标文件并回读，沿用试穿与位置对应 |
 | 身体尺寸、面料、纸样 | 重新匹配或求解成衣，再建立转印位置 |
-| 人体或缝合网格的连接关系 | 重新制备模板和坐标文件，旧文件不能直接套用 |
+| 人体或衣壳的三角形连接关系、初始贴附位置 | 重新生成并配套更新 `.zfsew` 与 `.zfmap`，重新试缝和转印 |
 
 同一页面内，试穿缓存按人台对象、纸样与面料区分，最多保留三组。转印坐标缓存还核对这次模拟的初始位置和结束位置。缓存中没有图案颜色。标准试穿另有带版本校验的预计算记录。换身材或面料时不会因为文件名相同而借用旧结果。
 
@@ -74,7 +74,7 @@
 
 运行 `npm test`。[marks.test.ts](../tests/marks.test.ts) 用不同半径的球面、跨 UV 断口的色块和细分面验证保形与缓存隔离。[transfer.test.ts](../tests/transfer.test.ts) 会检查共边、边上插点、翻面、模板错配、纸样尺寸、缝边两侧的三维地址和手指顺序。
 
-要复核一组完整的试穿记录，请用 [check.py](../tools/sewing/transfer/check.py)。输入来自 `tools/sewing/benchmark.py` 或「整件试缝」导出的完整 `ZF-SEWN-3` 记录。每个输入应当已经通过站姿试穿，本命令不会替代力学验收。
+要复核一组完整的试穿记录，请用 [check.py](../tools/sewing/transfer/check.py)。输入来自 `tools/sewing/benchmark.py` 或「整件试缝」导出的完整 `ZF-SEWN-4` 记录。每个输入应当已经通过站姿试穿，本命令不会替代力学验收。
 
 ```sh
 python3 -B tools/sewing/transfer/check.py --out /tmp/transfer.json \
@@ -124,4 +124,4 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 -B tools/sewing/transfer/build.
   --block public/cuts/ZF-Atlas-6.zfsew --out /tmp/ZF-Atlas-6.zfmap
 ```
 
-`.zfmap` 是 gzip 压缩的小端二进制。解压后头部为 8 字节 `ZFMAP1  `，后面依次是两个顶点数和两个三角形索引校验值，均为 uint32。随后按人台、成衣顺序存放每个顶点的三个 float64 单位球坐标。数值优化结果可随 CPU 和编译器变化。替换模板前应重新运行几何、试穿和文件回读检查。
+`.zfmap` 是 gzip 压缩的小端二进制。解压后头部为 8 字节 `ZFMAP2  `，后面依次是人台和衣壳顶点数、两组三角形索引校验值、贴附三角形与重心权重校验值、初始偏移校验值，均为 uint32。头部共 32 字节。移动足底缝线时，三角形连接关系可以完全不变。两个附加校验值用于拦截旧版或错配的转印表。随后按人台、成衣顺序存放每个顶点的三个 float64 单位球坐标。数值优化结果可随 CPU 和编译器变化。替换模板前应重新运行几何、试穿和文件回读检查。

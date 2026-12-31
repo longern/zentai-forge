@@ -58,7 +58,7 @@ def standing(work, folder, key, expected):
     s = artifact(folder, key, "summary")["report"]
     tag = str(folder.relative_to(work) / key)
     require(
-        verified["format"] == "ZF-SEWN-3" and verified["separator"] == "normal",
+        verified["format"] == "ZF-SEWN-4" and verified["separator"] == "normal",
         tag + " requires current screening record",
     )
     require(

@@ -29,6 +29,17 @@ class MotionTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.work.cleanup()
 
+    def test_trial_step_can_reject_more_crossings_than_witness_capacity(self):
+        x = np.vstack((self.x - [0, 0, 0.2], self.x - [0, 0, 0.6]))
+        args = (self.lib, x, np.arange(6).reshape(2, 3), x + [0, 0, 1], np.arange(6), self.body)
+        with self.assertRaisesRegex(ValueError, "too many unresolved"):
+            sweep(*args, capacity=1)
+        result = sweep(*args, capacity=1, counts_only=True)
+        self.assertEqual(result["body"]["unresolved"], 2)
+        self.assertEqual(result["self"]["unresolved"], 0)
+        self.assertEqual(result["body"]["pairs"], [])
+        self.assertEqual(sweep(*args)["body"]["unresolved"], result["body"]["unresolved"])
+
     def test_midstep(self):
         rng = np.random.default_rng(50)
         for t in rng.uniform(0.00001, 0.99999, 64):
