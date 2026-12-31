@@ -26,7 +26,7 @@ import {
   type Inputs,
   keys,
 } from './engine/measurements'
-import { createTemplate, type MeshData } from './engine/mesh'
+import { createTemplate, type MeshData, type OpeningMap } from './engine/mesh'
 import { exportModel, loadFile, exportGuide, type Design, type Artwork } from './engine/art'
 import './style.css'
 import './components/measurements.css'
@@ -100,7 +100,9 @@ function App({
   const [warning, setWarning] = useState(initialWarning)
   const [guide, setGuide] = useState(!initialWarning && entry === 'pattern')
   const [lab, setLab] = useState(!initialWarning && (entry === 'simulation' || entry === 'sewn'))
-  const [confirmed, confirm] = useState(() => !initialWarning && resumeBody(initial))
+  const [confirmed, confirm] = useState(
+    () => !initialWarning && resumeBody(initial, first.bodyRevision),
+  )
   const [example, setExample] = useState<MeshData>()
   const [focus, setFocus] = useState<Key>(),
     [pinned, setPinned] = useState<Key | null>()
@@ -214,6 +216,12 @@ function App({
     clearTimeout(alertTimer.current)
     alertTimer.current = window.setTimeout(() => setNotice(''), 2600)
   }
+  useEffect(() => {
+    if (!initialWarning && first.bodyRevision && resumeBody(initial)) {
+      toast('尺寸已保留。模型已更新，请重新下载。')
+    }
+    return () => clearTimeout(alertTimer.current)
+  }, [])
   async function change(next: Inputs) {
     if (fitting) return false
     if (keys.every((k) => next[k] === inputs[k])) return true
@@ -243,7 +251,7 @@ function App({
   }
   function persist(values: Inputs, ready: boolean) {
     try {
-      saveMeasures(values, ready)
+      saveMeasures(values, ready, ready ? mesh.bodyRevision : undefined)
     } catch {
       toast('浏览器未允许保存，本次修改仅在当前页生效')
     }
@@ -536,6 +544,7 @@ function App({
     </>
   )
 }
+declare const __ZF_OPENINGS__: OpeningMap
 const root = document.getElementById('app')!
 fetch('/garment.bin')
   .then((r) => {
@@ -543,7 +552,7 @@ fetch('/garment.bin')
     return r.arrayBuffer()
   })
   .then(async (data) => {
-    const makeSuit = await createTemplate(data)
+    const makeSuit = await createTemplate(data, __ZF_OPENINGS__)
     const initial = loadMeasures()
     const { mesh: first, warning } = await restoreMeasurements(initial, makeSuit)
     root.dataset.fit = first.backend

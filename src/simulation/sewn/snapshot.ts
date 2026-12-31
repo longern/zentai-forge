@@ -6,11 +6,9 @@ import { fabrics } from '../stitch.ts'
 import { bendingRigidityMicroNm, materialSupport, screens, trialFormat } from './criteria.ts'
 import { loadBlock, type Block } from './template.ts'
 import type { Trial } from './trial.ts'
+import { digest } from '../../engine/digest.ts'
 
-export async function digest(bytes: Uint8Array<ArrayBuffer>) {
-  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
-  return Array.from(hash, (v) => v.toString(16).padStart(2, '0')).join('')
-}
+export { digest }
 
 export async function trialKey(p: Pattern, b: Block) {
   const schema = new TextEncoder().encode(

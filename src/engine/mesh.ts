@@ -1,6 +1,8 @@
 import { creases, narrowest, creaseStep } from './crease.ts'
+import { openings, clearance, crowded, openingRatio, type Opening } from './openings.ts'
 import { defaults, invalid, type Inputs, type Measures, type Key } from './measurements.ts'
 import { gpuBlend } from './gpu.ts'
+import { digest } from './digest.ts'
 import measurements from './landmarks.json' with { type: 'json' }
 export type V3 = [number, number, number]
 export type MeshData = {
@@ -16,6 +18,8 @@ export type MeshData = {
   values: Measures
   residual: number
   backend: string
+  /** Only set when newer shape constraints changed this person's standard model. */
+  bodyRevision?: string
 }
 const names = measurements.names as Key[]
 function measure(points: V3[], height: number) {
@@ -90,7 +94,11 @@ function projection(active: number[], inputs: Inputs) {
   }
 }
 
-export async function createTemplate(buffer: ArrayBuffer) {
+export type OpeningMap = { template: string; probes: Opening[] }
+
+// The browser normally has the reference map from the Vite build. CLI
+// tools and changed templates can derive the same map from geometry.
+export async function buildTemplate(buffer: ArrayBuffer, map?: OpeningMap) {
   const [n, count, length] = new Uint32Array(buffer, 0, 3)
   const start = 12 + n * 12 + count * 10 + length * 2
   const end = start + n * 6 * names.length
@@ -124,6 +132,7 @@ export async function createTemplate(buffer: ArrayBuffer) {
     return deltas
   }
   let hinges: ReturnType<typeof creases> = []
+  let probes: Opening[] = []
   function interpolate(points: V3[]) {
     for (let i = 0; i < extra.length; i += 6) {
       const a = points[extra[i]],
@@ -202,7 +211,10 @@ export async function createTemplate(buffer: ArrayBuffer) {
     // forward(). Re-evaluate it after every quantized step, including any
     // switch of the highest or lowest point. Addresses of UV splits are
     // carried through by exactly the same barycentric interpolation.
-    if (hinges.length && narrowest(surface, hinges) < 0.25) {
+    let bodyRevision: string | undefined
+    const pinched = narrowest(surface, hinges) < 0.25
+    const gaps = crowded(probes, surface)
+    if (pinched || gaps.length) {
       const tapes = (p: V3[]) => {
         const t = measure(p, height).values
         return names.map((k) => 10 * t[k])
@@ -224,14 +236,18 @@ export async function createTemplate(buffer: ArrayBuffer) {
           }
           return d
         })
-        const change = creaseStep(hinges, {
-          points: surface,
-          derivatives,
-          tapes,
-          observed,
-          target,
-          interpolate,
-        })
+        const change = creaseStep(
+          hinges,
+          {
+            points: surface,
+            derivatives,
+            tapes,
+            observed,
+            target,
+            interpolate,
+          },
+          gaps,
+        )
         // Cap each tangent step before quantization. A large linearized
         // correction through a closed hinge can overshoot the far side.
         const fraction = Math.min(1, 1.5 / Math.max(...change.map(Math.abs)))
@@ -248,13 +264,27 @@ export async function createTemplate(buffer: ArrayBuffer) {
         result = measure(surface, height)
         residual = Math.max(...differences(result.values).map(Math.abs))
         const delta = tapes(surface).some((t, j) => observed[j] && Math.abs(t - target[j]) > 0.12)
-        if (narrowest(surface, hinges) > 0.28 && !delta) break
+        if (
+          narrowest(surface, hinges) > 0.28 &&
+          !delta &&
+          gaps.every((t) => clearance(t, surface) > openingRatio.stop * t.rest)
+        )
+          break
       }
       if (
         narrowest(surface, hinges) < 0.2 ||
         tapes(surface).some((t, j) => observed[j] && Math.abs(t - target[j]) > 0.25)
-      )
-        throw Error('这些尺寸会导致人体褶皱交叠，请复核量体数据')
+      ) {
+        if (pinched) throw Error('这些尺寸会导致人体褶皱交叠，请复核量体数据')
+        // An optional clearance adjustment must not move a locked tape
+        // beyond tolerance. Restore the original blend if there is no room.
+        coeff.set(start)
+        await forward()
+        result = measure(surface, height)
+        residual = Math.max(...differences(result.values).map(Math.abs))
+      } else if (gaps.length && coeff.some((value, i) => value !== start[i])) {
+        bodyRevision = 'openings-v1'
+      }
     }
     const sums = new Float32Array(total * 3)
     for (let i = 0; i < length; i += 3) {
@@ -295,13 +325,17 @@ export async function createTemplate(buffer: ArrayBuffer) {
       ...result,
       residual,
       backend: accelerated ? 'WebGPU' : 'CPU',
+      bodyRevision,
     }
     return { mesh, weights, values: result.values, surface }
   }
 
   const { surface, ...centre } = await fit(defaults)
   hinges = creases(surface, faces)
-  return async function makeSuit(m: Inputs): Promise<MeshData> {
+  const matches =
+    map && (await digest(new Uint8Array(buffer)).catch(() => undefined)) === map.template
+  probes = matches ? map.probes : openings(surface, faces)
+  async function makeSuit(m: Inputs): Promise<MeshData> {
     const error = invalid(m)
     if (error) throw Error(error)
     const count = names.filter((k) => m[k] !== undefined).length
@@ -311,4 +345,9 @@ export async function createTemplate(buffer: ArrayBuffer) {
     mesh.block = { positions: centre.mesh.positions, values: centre.mesh.values }
     return mesh
   }
+  return { makeSuit, probes }
+}
+
+export async function createTemplate(buffer: ArrayBuffer, map?: OpeningMap) {
+  return (await buildTemplate(buffer, map)).makeSuit
 }

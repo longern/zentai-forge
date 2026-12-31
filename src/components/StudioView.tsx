@@ -497,6 +497,7 @@ export default function StudioView({
       </div>
       {children}
       <div ref={main} class="viewport">
+        {!failed && <i class="loader" role="status" aria-label="正在显示模型" />}
         {field?.locator && <PaperLocator locator={field.locator} />}
         <div class="floor" hidden={!!closeUp}>
           <div />

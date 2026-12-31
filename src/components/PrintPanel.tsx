@@ -190,10 +190,10 @@ export default function PrintPanel({
     )
   } else if (working) {
     action = null
-  } else if (fit.error || !trial) {
+  } else if (fit.error || (!trial && !fit.warning)) {
     action = (
       <button class="primary" onClick={() => fit.command('reuse')}>
-        重新生成版型
+        {fit.retryLabel}
       </button>
     )
   } else if (!fit.valid) {
@@ -245,7 +245,7 @@ export default function PrintPanel({
       <CircleAlert />
       <div>
         <strong>{message}</strong>
-        {fit.warning && !problem && <p>尺寸无误时，可在「印花设置」中核对面料。</p>}
+        {fit.warning && trial && !problem && <p>尺寸无误时，可在「印花设置」中核对面料。</p>}
         {fail && <p>印花文件没有通过检查，暂时无法保存。</p>}
       </div>
     </div>

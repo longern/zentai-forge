@@ -115,17 +115,21 @@ export function invalid(m: Inputs) {
 export const storageKey = 'zf-measures-v2'
 // Keep the confirmation next to its measurements, in one atomic write.
 // Existing local records are drafts until their owner confirms the body.
-export function saveMeasures(values: Inputs, confirmed: boolean) {
+export function saveMeasures(values: Inputs, confirmed: boolean, bodyRevision?: string) {
   localStorage.setItem(
     storageKey,
-    JSON.stringify(confirmed ? { ...values, confirmed: true } : values),
+    JSON.stringify(confirmed ? { ...values, confirmed: true, bodyRevision } : values),
   )
   localStorage.removeItem('zf-measures-v1')
 }
-export function resumeBody(values: Inputs) {
+export function resumeBody(values: Inputs, bodyRevision?: string) {
   try {
     const m = JSON.parse(localStorage.getItem(storageKey) ?? '{}')
-    return m.confirmed === true && keys.every((k) => values[k] === m[k])
+    return (
+      m.confirmed === true &&
+      m.bodyRevision === bodyRevision &&
+      keys.every((k) => values[k] === m[k])
+    )
   } catch {
     return false
   }

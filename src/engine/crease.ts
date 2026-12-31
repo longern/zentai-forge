@@ -1,4 +1,5 @@
 import type { V3 } from './mesh.ts'
+import { clearance, openingRatio, type Opening } from './openings.ts'
 
 // An oriented hinge stays on the same side of a narrow crease only while its
 // signed opening stays positive. A change in triangle area or even in its
@@ -85,7 +86,12 @@ export type ModalFit = {
 // A local quadratic program in shape coordinates. Preserve the fitted tape
 // lengths and height, penalize movement over the full body and drift of
 // unmeasured lengths. The update changes GNM inputs, never mesh vertices.
-export function creaseStep(hinges: Hinge[], fit: ModalFit) {
+export function creaseStep(hinges: Hinge[], fit: ModalFit, gaps: Opening[] = []) {
+  const measure = (p: V3[]) => [...widths(p, hinges), ...gaps.map((t) => clearance(t, p))]
+  const targetOpening = [
+    ...hinges.map((t) => 0.35 * Math.abs(t.sine)),
+    ...gaps.map((t) => openingRatio.target * t.rest),
+  ]
   const { points, derivatives, tapes, observed, target } = fit
   const n = derivatives.length,
     m = derivatives[0].length
@@ -94,7 +100,7 @@ export function creaseStep(hinges: Hinge[], fit: ModalFit) {
     for (let i = 0; i < m; i += 3)
       for (let j = 0; j < 3; j++) displaced[i / 3][j] = points[i / 3][j] + h * mode[i + j]
     fit.interpolate(displaced)
-    return [...tapes(displaced), ...widths(displaced, hinges)]
+    return [...tapes(displaced), ...measure(displaced)]
   }
   const h = 0.001
   const columns = derivatives.map((mode) => {
@@ -139,12 +145,12 @@ export function creaseStep(hinges: Hinge[], fit: ModalFit) {
     for (let i = 0; i < n; i++) v[i] += diff * p.direction[i]
     locked.push(p)
   })
-  const gap = widths(points, hinges)
+  const gap = measure(points)
   const directions = F.map(project)
   for (let s = 0; s < 16; s++) {
     let complete = true
     F.forEach((row, j) => {
-      const need = 0.35 * Math.abs(hinges[j].sine) - gap[j] - dot(row, v)
+      const need = targetOpening[j] - gap[j] - dot(row, v)
       if (need <= 1e-6) return
       const { direction, denom } = directions[j]
       if (denom <= 1e-11) return

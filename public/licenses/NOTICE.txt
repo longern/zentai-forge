@@ -10,8 +10,9 @@ skinning weights, skeletal prior and identity bases. Zentai Forge applies
 surface resampling, padded hip smoothing, decimation, garment-specific
 UV mapping, offline standing pose adjustments, an approximate
 measurement projection, quantization and a spherical registration to
-the sewn garment. The generated GLB is a
-modified surface in a fitted shape. These modifications are not
+the sewn garment. The browser bundle includes corresponding surface
+points for fitting across narrow folds of that same reference shell.
+The generated GLB is a modified surface in a fitted shape. These modifications are not
 maintained or endorsed by Google.
 
 The example Surface.glb uses the GNM-derived 175 cm shell, linear

@@ -6,14 +6,19 @@ import { runRevision, runTrial } from '../simulation/sewn/client'
 import { materialSupport } from '../simulation/sewn/criteria'
 import { checkPrintScale } from '../print/sewn'
 import { fields } from '../engine/measurements'
-import { fitIssue } from './fitIssue'
+import { fitInterruption, fitIssue, placementIssue } from './fitIssue'
 import type { Pair } from '../simulation/sewn/savedFit'
 
 type Action = 'reuse' | 'solve'
 type Result = { pair: Pair; recorded: boolean }
 type Model = { p: ReturnType<typeof pattern>; cache: Map<Fabric, Result> }
 type Job = { model: Model; fabric: Fabric; persist: boolean; force: boolean }
-type Status = { job: Job; caption?: string; error?: string; failed?: Pair }
+type Status = {
+  job: Job
+  caption?: string
+  error?: ReturnType<typeof fitInterruption>
+  failed?: Pair
+}
 const sessions = new WeakMap<MeshData, Model>()
 function session(mesh: MeshData) {
   let model = sessions.get(mesh)
@@ -75,9 +80,14 @@ export default function useFitting(
   const data = model?.cache.get(fabric)
   const selected = data?.pair ?? current?.failed
   const failed = current?.failed
+  const interruption = current?.error
   const warning =
-    failed &&
-    fitIssue(failed.contact.report.digitalPass ? failed.supported.report : failed.contact.report)
+    interruption?.action === 'check'
+      ? { message: interruption.message, key: undefined }
+      : failed &&
+        fitIssue(
+          failed.contact.report.digitalPass ? failed.supported.report : failed.contact.report,
+        )
   function command(kind: Action) {
     if (kind === 'solve') model?.cache.delete(fabric)
     run({ model, fabric, kind })
@@ -127,6 +137,11 @@ export default function useFitting(
         report('正在试穿版型')
         const supported = await runTrial(p, fabric, 'balanced', signal, check)
         signal.throwIfAborted()
+        const issue = placementIssue(supported.report)
+        if (issue) {
+          set({ job: input, error: { action: 'check', message: issue } })
+          return
+        }
         report('正在检查松紧')
         const contact = await runTrial(p, fabric, 'balanced', signal, check, supported.paper)
         signal.throwIfAborted()
@@ -150,8 +165,9 @@ export default function useFitting(
             },
           )
           if (passes(revised)) pair = validate(revised, fabric)
-        } catch {
+        } catch (e) {
           signal.throwIfAborted()
+          if (fitInterruption(e).action === 'device') throw e
           set({ job: input, failed: pair })
           return
         }
@@ -167,14 +183,7 @@ export default function useFitting(
     }
     fit()
       .catch((e) => {
-        if (!signal.aborted)
-          set({
-            job: input,
-            error:
-              e instanceof Error && /[一-龥]/.test(e.message)
-                ? e.message
-                : '暂时无法生成版型，请重试。',
-          })
+        if (!signal.aborted) set({ job: input, error: fitInterruption(e) })
       })
       .finally(() => {
         if (stop.current === controller) stop.current = undefined
@@ -189,12 +198,13 @@ export default function useFitting(
     recorded: data?.recorded,
     command,
     caption: current?.caption,
-    error: current?.error,
+    error: interruption?.action !== 'check' ? interruption?.message : undefined,
+    retryLabel: interruption?.action === 'device' ? '重新检测' : '重新生成版型',
     running: !!job && !selected && !current?.error,
     cancel() {
       if (!job) return
       stop.current?.abort()
-      set({ job, error: '已停止生成版型。' })
+      set({ job, error: { action: 'retry', message: '已停止生成版型。' } })
     },
   }
 }

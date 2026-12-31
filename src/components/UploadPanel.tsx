@@ -93,7 +93,7 @@ export default function UploadPanel({
             {problem}
             {!error && fit.error && (
               <button disabled={busy} onClick={() => fit.command('reuse')}>
-                重新生成版型
+                {fit.retryLabel}
               </button>
             )}
           </p>
