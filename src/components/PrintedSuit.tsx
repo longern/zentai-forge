@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { Box, RotateCw } from 'lucide-preact'
+import { Box, RotateCw, SlidersHorizontal } from 'lucide-preact'
 import { download, type Artwork } from '../engine/art'
 import type { MeshData } from '../engine/mesh'
 import type { Readback } from '../print/plan'
 import { checkPrintScale, sewnField, sewnPrintGLB, type PrintedLayer } from '../print/sewn'
 import { pattern } from '../simulation/pattern'
 import { type Field } from '../simulation/field'
-import { runTrial } from '../simulation/sewn/client'
+import { runRevision, runTrial } from '../simulation/sewn/client'
+import type { Revision } from '../simulation/sewn/revise'
 import { seamName } from '../simulation/sewn/labels'
 import { atClosure } from '../simulation/sewn/frames'
 import type { Trial } from '../simulation/sewn/trial'
@@ -23,6 +24,7 @@ type Props = {
   reveal: () => void
 }
 type Saved = { trial: Trial; recorded: boolean }
+type Comparison = { first: Trial; retest: Trial; adjusted: Revision; enabled: boolean }
 const layers = { art: '印花', pieces: '缝片', stretch: '伸长', load: '载荷' } as const
 
 export default function PrintedSuit({ mesh, cm, active, image, show, reveal, back }: Props) {
@@ -38,6 +40,9 @@ export default function PrintedSuit({ mesh, cm, active, image, show, reveal, bac
   const [saving, save] = useState(false)
   const [problem, setProblem] = useState('')
   const job = useRef<AbortController | undefined>(undefined)
+  const tuning = useRef<AbortController | undefined>(undefined)
+  const [adjusting, status] = useState('')
+  const [comparison, compare] = useState<Comparison>()
   const mode = graded ? 'balanced' : cm
   // Geometry is independent of ink. Refuse reuse across mandrels, grades,
   // materials and support conditions. Never cache a preview texture here.
@@ -48,7 +53,16 @@ export default function PrintedSuit({ mesh, cm, active, image, show, reveal, bac
   const id = key + (free ? '-free' : '-supported')
   const [saved, setSaved] = useState<{ id: string; cache: typeof cache; value: Saved }>()
   const current = saved?.cache === cache && saved.id === id ? saved.value : undefined
-  const trial = current?.trial
+  const first = cache.get(key + '-supported')?.trial
+  const retest = cache.get(key + '-free')?.trial
+  const pair =
+    comparison && comparison.first === first && comparison.retest === retest
+      ? comparison
+      : undefined
+  const revision = pair?.enabled ? pair.adjusted : undefined
+  const supported = revision?.supported ?? first
+  const contact = revision?.contact ?? retest
+  const trial = current && (free ? contact : supported)
   useEffect(() => {
     if (!active) return
     const controller = new AbortController()
@@ -106,6 +120,56 @@ export default function PrintedSuit({ mesh, cm, active, image, show, reveal, bac
     return () => job.current?.abort()
   }, [trial, image.readback, active])
 
+  function stopAdjusting() {
+    tuning.current?.abort()
+    tuning.current = undefined
+    status('')
+  }
+  useLayoutEffect(() => {
+    stopAdjusting()
+    return () => tuning.current?.abort()
+  }, [cache, id, active, cm, image.readback])
+
+  async function adjust() {
+    if (!first || !retest || !graded || tuning.current || saving) return
+    const controller = (tuning.current = new AbortController())
+    const { signal } = controller
+    status('准备调整净样…')
+    setProblem('')
+    try {
+      const adjusted = await runRevision(
+        p,
+        fabric,
+        { paper: retest.paper, closed: retest.points },
+        signal,
+        (label, n) => {
+          if (!signal.aborted) status(n ? label + ' · ' + n + ' 步' : label)
+        },
+      )
+      signal.throwIfAborted()
+      const { supported, contact } = adjusted
+      for (const item of [supported, contact]) checkPrintScale(item, cm)
+      if (
+        !supported.report.digitalPass ||
+        !contact.report.digitalPass ||
+        supported.paper.length !== contact.paper.length ||
+        !supported.paper.every((v, i) => v === contact.paper[i])
+      )
+        throw Error('调整后两次试缝未能通过同一份纸样的复核。')
+      compare({ first, retest, adjusted, enabled: true })
+      reveal()
+    } catch (e) {
+      if (!signal.aborted)
+        setProblem(
+          e instanceof Error && /[一-龥]/.test(e.message)
+            ? e.message
+            : '调整未完成，已保留首次试缝。',
+        )
+    } finally {
+      if (controller === tuning.current) stopAdjusting()
+    }
+  }
+
   const frame = useMemo(() => {
     if (!trial || layer !== 'art' || stage === 1) return
     return atClosure(trial, stage * (trial.waypoint ? 3 : 2))
@@ -134,7 +198,7 @@ export default function PrintedSuit({ mesh, cm, active, image, show, reveal, bac
       if (!controller.signal.aborted)
         download(
           new Blob([bytes], { type: 'model/gltf-binary' }),
-          'Zentai-sewn-' + mode + '-' + fabric + '-review.glb',
+          'Zentai-sewn-' + id + (revision ? '-revised' : '') + '-review.glb',
         )
     } catch (e) {
       if (!controller.signal.aborted)
@@ -145,17 +209,21 @@ export default function PrintedSuit({ mesh, cm, active, image, show, reveal, bac
   }
   function repeat() {
     const v = cache.get(id)
-    if (v?.recorded) {
-      live.add(key)
+    if (v?.recorded) live.add(key)
+    if (!free || v?.recorded) {
+      // A new grade invalidates the result obtained on the old fixed net.
       cache.delete(key + '-free')
       cache.delete(key + '-supported')
     } else cache.delete(id)
+    compare(undefined)
     setSaved(undefined)
     rerun(version + 1)
   }
   if (!active) return null
   const r = trial?.report
   const message = error || preview?.error
+  const both = supported && contact && supported.report.digitalPass && contact.report.digitalPass
+  const otherFailed = (free ? supported : contact)?.report.digitalPass === false
   return (
     <>
       <div class="panel-scroll import print">
@@ -185,10 +253,23 @@ export default function PrintedSuit({ mesh, cm, active, image, show, reveal, bac
               {progress || '正在准备试缝…'}
             </div>
           ) : (
-            <div class={'suit-state ' + (r.digitalPass ? 'pass' : 'warn')} role="status">
-              <b>{r.digitalPass ? '当前站姿通过' : '当前试缝未通过'}</b>
-              <span>最大缝隙 {r.seams.gapMax.toFixed(2)} mm</span>
-              <span>峰值伸长 {(100 * r.closed.peak).toFixed(1)}%</span>
+            <div
+              class={'suit-state ' + (r.digitalPass && !otherFailed ? 'pass' : 'warn')}
+              role="status"
+            >
+              <b>
+                {!r.digitalPass
+                  ? '当前试缝未通过'
+                  : both
+                    ? '两种约束均通过'
+                    : otherFailed
+                      ? free
+                        ? '仅接触通过，弹性定位未通过'
+                        : '弹性定位通过，仅接触未通过'
+                      : '当前站姿通过'}
+              </b>
+              <span>拉合最大缝隙 {r.seams.gapMax.toFixed(2)} mm</span>
+              <span>合缝峰值伸长 {(100 * r.closed.peak).toFixed(1)}%</span>
             </div>
           )}
           <div class="suit-options">
@@ -256,6 +337,7 @@ export default function PrintedSuit({ mesh, cm, active, image, show, reveal, bac
                 {image.name} ·{' '}
                 {graded ? '图案随纸样放码，当前印花文件未改动。' : '沿原净线取图，按本次印宽试缝。'}
                 {current?.recorded ? '使用同条件 WebGPU 试缝存档。' : '本机 WebGPU 试缝。'}
+                {r.adjustment && `已联合调整 ${r.adjustment.rounds.length} 轮。`}
               </p>
               {!r.digitalPass && (
                 <p class="warn">
@@ -295,7 +377,45 @@ export default function PrintedSuit({ mesh, cm, active, image, show, reveal, bac
               </select>
             </label>
           </div>
-          {r && !message && (
+          {r &&
+            !message &&
+            graded &&
+            r.customBody &&
+            (pair ? (
+              <div class="choices" role="group" aria-label="比较放码结果">
+                <button
+                  aria-pressed={!pair.enabled}
+                  onClick={() => compare({ ...pair, enabled: false })}
+                >
+                  首次放码
+                </button>
+                <button
+                  aria-pressed={pair.enabled}
+                  onClick={() => compare({ ...pair, enabled: true })}
+                >
+                  联合调整
+                </button>
+              </div>
+            ) : !retest ? (
+              <button class="row-btn" disabled={saving} onClick={() => release(true)}>
+                用同一纸样复测仅接触
+              </button>
+            ) : (
+              !both &&
+              (adjusting ? (
+                <div class="suit-state" role="status">
+                  <i class="loader" />
+                  {adjusting}
+                  <button onClick={stopAdjusting}>取消调整</button>
+                </div>
+              ) : (
+                <button class="row-btn" disabled={saving} onClick={adjust}>
+                  <SlidersHorizontal />
+                  按两次试缝调整纸样
+                </button>
+              ))
+            ))}
+          {r && !message && !adjusting && (
             <button class="row-btn" disabled={saving} onClick={repeat}>
               <RotateCw />
               本机重新试缝
@@ -307,12 +427,16 @@ export default function PrintedSuit({ mesh, cm, active, image, show, reveal, bac
             </p>
           )}
           <p>
-            使用本次印花文件的缩小回读图，模型只供复查。净线有推断段，未计缝份厚度和穿脱结构。实物合身度和压强需要打样确认。
+            印花取自导出文件的缩略图。净线含推断，未计缝份厚度和穿脱结构。合身度与压强须打样确认。
           </p>
         </section>
       </div>
       <footer class="actions">
-        <button class="primary" disabled={!r || !!message || saving} onClick={saveModel}>
+        <button
+          class="primary"
+          disabled={!r || !!message || saving || !!adjusting}
+          onClick={saveModel}
+        >
           <Box />
           {saving ? '正在打包模型…' : '下载带印花的试缝 GLB'}
         </button>

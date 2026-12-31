@@ -202,6 +202,7 @@ export async function sewnPrintGLB(r: Trial, readback: Readback, cm: number, sig
     material: r.report.fabric,
     backingKPaPerMm: r.report.backingKPaPerMm,
     digitalPass: r.report.digitalPass,
+    adjustment: r.report.adjustment,
     paperToSewn: Array.from(r.block.weld),
     panels: r.block.panels,
     panelPerFace: Array.from(r.block.panel),

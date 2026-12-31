@@ -137,7 +137,7 @@ export class Surface {
   readonly normals: Vector3[]
   readonly order: number[]
   readonly boxes: Box3[]
-  readonly root: Branch
+  private tree?: Branch
   readonly points: Vector3[]
   readonly indices: Indices
   constructor(points: Vector3[], indices: Indices) {
@@ -159,6 +159,12 @@ export class Surface {
     this.normals.forEach((n) => n.normalize())
     this.order = this.faces.map((_, i) => i)
     this.boxes = this.faces.map((t) => new Box3().setFromPoints([t.a, t.b, t.c]))
+  }
+
+  // A moving garment can be rejected by the fixed body BVH before
+  // any self query. Build its own tree only on the first query.
+  get root(): Branch {
+    if (this.tree) return this.tree
     const centres = this.faces.map(middle)
     const build = (lo: number, hi: number): Branch => {
       const box = new Box3()
@@ -175,7 +181,7 @@ export class Surface {
       }
       return node
     }
-    this.root = build(0, this.order.length)
+    return (this.tree = build(0, this.order.length))
   }
 
   private query(p: Vector3, n: Branch, hit: Hit) {
@@ -214,14 +220,16 @@ export class Surface {
     return { face: h.face, point: h.point, distance: Math.sqrt(h.distance), normal: n, w }
   }
 
-  intersections(other: Surface = this) {
-    const result: Pair[] = []
-    const self = other === this
-    const walk = (i: number, box: Box3, node: Branch) => {
+  // Traversal order matters when the resulting planes are packed.
+  // A query appends every body triangle met by a single fabric face.
+  faceQuery(other: Surface) {
+    const self = other === this,
+      root = other.root
+    const walk = (i: number, box: Box3, node: Branch, result: Pair[]) => {
       if (!contains(box, node.box)) return
       if (node.left && node.right) {
-        walk(i, box, node.left)
-        walk(i, box, node.right)
+        walk(i, box, node.left, result)
+        walk(i, box, node.right, result)
       } else {
         for (let k = node.start; k < node.stop; k++) {
           const j = other.order[k]
@@ -231,7 +239,13 @@ export class Surface {
         }
       }
     }
-    this.boxes.forEach((b, i) => walk(i, b, other.root))
+    return (face: number, result: Pair[]) => walk(face, this.boxes[face], root, result)
+  }
+
+  intersections(other: Surface = this) {
+    const result: Pair[] = []
+    const query = this.faceQuery(other)
+    for (let f = 0; f < this.faces.length; f++) query(f, result)
     return result
   }
 

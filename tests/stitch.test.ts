@@ -6,6 +6,7 @@ import { defaults } from '../src/engine/measurements.ts'
 import { pattern } from '../src/simulation/pattern.ts'
 import { grade } from '../src/simulation/grade.ts'
 import { assembleCloth, inspectCloth } from '../src/simulation/stitch.ts'
+import { packLinks } from '../src/simulation/stitchGPU.ts'
 import { nextCorner } from '../src/cut/mapping.ts'
 
 const fit = await createTemplate(
@@ -14,6 +15,23 @@ const fit = await createTemplate(
 const mesh = await fit({})
 const p = pattern(mesh)
 const g = grade(p)
+test('GPU adjacency keeps integer indices and fractional spring constants in distinct slots', () => {
+  const rows = new Uint32Array(3 * 12)
+  rows.set([0, 2, 6], 8)
+  rows.set([6, 7, 7], 20)
+  rows.set([7, 7, 9], 32)
+  const links = packLinks(rows, [0x1000001, 7, 1, 0.33, 2, 55.125, 5, 0, 0.02])
+  const weights = new Float32Array(links.buffer)
+  assert.deepEqual(
+    [0, 1, 2, 4, 6, 7].map((j) => links[j]),
+    [0x1000001, 7, 1, 2, 5, 0],
+  )
+  assert.deepEqual(
+    [3, 5, 8].map((j) => weights[j]),
+    [0.33, 55.125, 0.02].map(Math.fround),
+  )
+})
+
 test('paired sleeve caps and thumb webs reach their body endpoints on both sides', () => {
   for (const side of ['-L', '-R']) {
     const pairs = g.seams.filter(

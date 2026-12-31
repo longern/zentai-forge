@@ -1,7 +1,7 @@
 import { materialSupport } from './criteria.ts'
 import { Vector3 } from 'three'
 import { fabrics, type Fabric } from '../stitch.ts'
-import type { Stepper } from '../stitchGPU.ts'
+import { packLinks, type Stepper } from '../stitchGPU.ts'
 import type { Block } from './template.ts'
 import type { Contacts } from './contact.ts'
 
@@ -156,7 +156,7 @@ export function assemble(
   const stepper: Stepper = {
     cells,
     nodes,
-    links: new Float32Array(links),
+    links: packLinks(ni, links),
     start: pack(initial),
     kx,
     ky,

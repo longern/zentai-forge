@@ -121,74 +121,7 @@ export function seams(b: Block, fit: Fit, open: Phase, closed: Phase) {
   }
 }
 
-// A simple polygon for each paper panel is required even when the Jacobian
-// of every triangle is positive. Also count inter-panel crossings separately.
-export function inspectRims(b: Block, p: Float64Array) {
-  const parts = new Uint8Array(b.paperNodes)
-  b.triangles.forEach((x, i) => {
-    parts[x] = b.panel[Math.floor(i / 3)]
-  })
-  const edges: { a: number; b: number; x: number; end: number; y: number; top: number }[] = []
-  for (const { points: q } of b.seams)
-    for (let i = 2; i < q.length; i++) {
-      const a = q[i - 2],
-        d = q[i]
-      edges.push({
-        a,
-        b: d,
-        x: Math.min(p[a * 2], p[d * 2]),
-        end: Math.max(p[a * 2], p[d * 2]),
-        y: Math.min(p[a * 2 + 1], p[d * 2 + 1]),
-        top: Math.max(p[a * 2 + 1], p[d * 2 + 1]),
-      })
-    }
-  edges.sort((a, b) => a.x - b.x)
-  function side(a: number, c: number, d: number) {
-    return (
-      (p[2 * c] - p[2 * a]) * (p[2 * d + 1] - p[2 * a + 1]) -
-      (p[2 * c + 1] - p[2 * a + 1]) * (p[2 * d] - p[2 * a])
-    )
-  }
-  let self = 0,
-    between = 0
-  for (let j = 0; j < edges.length; j++) {
-    const u = edges[j]
-    for (let i = j + 1; i < edges.length && edges[i].x <= u.end; i++) {
-      const v = edges[i]
-      if (u.y > v.top || u.top < v.y || u.a === v.a || u.b === v.a || u.a === v.b || u.b === v.b)
-        continue
-      if (
-        side(u.a, u.b, v.a) * side(u.a, u.b, v.b) <= 0 &&
-        side(v.a, v.b, u.a) * side(v.a, v.b, u.b) <= 0
-      ) {
-        if (parts[u.a] === parts[v.a]) self++
-        else between++
-      }
-    }
-  }
-  // Two disjoint boundaries can still have overlapping interiors: a small
-  // piece may have moved completely inside a larger piece during grading.
-  if (!self && !between) {
-    const rims = b.panels.map((_, i) => edges.filter((e) => parts[e.a] === i))
-    for (const ring of rims) {
-      const v = ring[0].a,
-        y = p[2 * v + 1],
-        x = p[2 * v]
-      for (const other of rims) {
-        if (ring === other) continue
-        let inside = false
-        for (const { a, b: d } of other) {
-          const y0 = p[2 * a + 1],
-            y1 = p[2 * d + 1]
-          if (y0 > y === y1 > y) continue
-          if (x < p[2 * a] + ((p[2 * d] - p[2 * a]) * (y - y0)) / (y1 - y0)) inside = !inside
-        }
-        if (inside) between++
-      }
-    }
-  }
-  return { self, between }
-}
+export { inspectRims } from './placement.ts'
 
 export function displacement(b: Block, { paper, raw }: Fit) {
   const seen = new Set<number>()

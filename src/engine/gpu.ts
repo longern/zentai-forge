@@ -21,6 +21,16 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 export type Blend = (weights: Int32Array<ArrayBuffer>) => Promise<Int32Array>
 export let device: GPUDevice | undefined
 
+// An idle worker can outlive the adapter (e.g. a phone backgrounding
+// the page). Never give the next trial a lost device or its kernel cache.
+function remember(gpu: GPUDevice) {
+  device = gpu
+  void gpu.lost.then(() => {
+    if (device === gpu) device = undefined
+  })
+  return gpu
+}
+
 export async function gpuBlend(
   modes: Int16Array<ArrayBuffer>,
   length: number,
@@ -53,7 +63,7 @@ export async function gpuBlend(
       resource: { buffer },
     })),
   })
-  device = gpu
+  remember(gpu)
   return async (weights) => {
     const read = gpu.createBuffer({
       size: length * 4,
@@ -83,6 +93,5 @@ export async function trialDevice() {
   if (device) return device
   const adapter = await globalThis.navigator?.gpu?.requestAdapter()
   if (!adapter) return
-  device = await adapter.requestDevice()
-  return device
+  return remember(await adapter.requestDevice())
 }

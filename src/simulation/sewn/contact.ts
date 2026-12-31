@@ -1,5 +1,5 @@
 import { Triangle, Vector3 } from 'three'
-import { middle, Surface, vertices } from './surface.ts'
+import { middle, Surface, vertices, type Pair, type Indices } from './surface.ts'
 import { nearestFeasible } from './projection.ts'
 
 export type Plane = { n: Vector3; d: number; lip?: boolean }
@@ -84,27 +84,82 @@ export function separatingPlane(
   return best
 }
 
+type Projection = { point: Vector3; normal: Vector3 }
+type History = {
+  nodes: { x: number; y: number; z: number; normal: Vector3 }[]
+  centres: Projection[]
+  index: Indices
+  hits: Pair[]
+}
+
+// The body is fixed throughout one phase. A hit is reusable only when
+// *all three* corners agree exactly. Always redo self tests: the other
+// triangle moves independently. Welding starts a separate history.
+export function contactInspector(body: Surface) {
+  const history: History = { nodes: [], centres: [], hits: [], index: new Uint16Array(0) }
+  return (surface: Surface) => inspectContact(surface, body, history)
+}
+
 export function examine(surface: Surface, body: Surface) {
-  const collisions = surface.intersections(body)
+  return inspectContact(surface, body)
+}
+
+function inspectContact(surface: Surface, body: Surface, history?: History) {
+  const query = surface.faceQuery(body)
+  const collisions: Pair[] = []
+  let cursor = 0
   const close: { face: number; here: Vector3; normal: Vector3 }[] = []
   const sensitive = new Set<number>()
   const reversed: { face: number; normal: Vector3 }[] = []
   let inverted = 0,
     centreFlips = 0,
     nodeFlips = 0
-  const normals = surface.points.map((v) => body.nearest(v).normal)
+  const unchanged = new Uint8Array(surface.points.length)
+  const normals = surface.points.map((v, i) => {
+    const prior = history?.nodes[i]
+    if (prior && prior.x === v.x && prior.y === v.y && prior.z === v.z) {
+      unchanged[i] = 1
+      return prior.normal
+    }
+    const { normal } = body.nearest(v)
+    if (history) history.nodes[i] = { x: v.x, y: v.y, z: v.z, normal }
+    return normal
+  })
   let minNormal = 1
   const a = new Vector3(),
     n = new Vector3()
   for (let f = 0; f < surface.faces.length; f++) {
     const t = surface.faces[f],
-      p = body.nearest(middle(t))
+      at = 3 * f,
+      indices = surface.indices
+    let cached = history?.centres[f]
+    if (cached && history) {
+      for (let j = at; j < at + 3; j++)
+        if (history.index[j] !== indices[j] || !unchanged[indices[j]]) {
+          cached = undefined
+          break
+        }
+    }
+    // Keep positive as well as negative hits, in the original face order.
+    if (history) {
+      while (history.hits[cursor]?.[0] === f) {
+        if (cached) collisions.push(history.hits[cursor])
+        cursor++
+      }
+    }
+    if (!cached) {
+      query(f, collisions)
+      const { point, normal } = body.nearest(middle(t))
+      cached = { point, normal }
+      if (history) history.centres[f] = cached
+    }
+    const p = cached
     t.getNormal(n)
     a.set(0, 0, 0)
     for (let j = 0; j < 3; j++) a.add(normals[surface.indices[3 * f + j]])
     const c = n.dot(p.normal),
       v = n.dot(a.normalize())
-    if (c < 0.075) close.push({ face: f, here: p.point, normal: p.normal })
+    if (c < 0.075) close.push({ face: f, here: p.point.clone(), normal: p.normal.clone() })
     if (v < 0.075) for (let j = 0; j < 3; j++) sensitive.add(3 * f + j)
     minNormal = Math.min(minNormal, c, v)
     if (c <= 0) centreFlips++
@@ -113,6 +168,10 @@ export function examine(surface: Surface, body: Surface) {
       reversed.push({ face: f, normal: (c <= v ? p.normal : a).clone() })
       inverted++
     }
+  }
+  if (history) {
+    history.index = surface.indices.slice()
+    history.hits = collisions.map(([f, k]) => [f, k])
   }
   return { collisions, close, sensitive, reversed, inverted, centreFlips, nodeFlips, minNormal }
 }

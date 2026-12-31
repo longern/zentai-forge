@@ -2,7 +2,7 @@ import { width } from '../engine/atlas.ts'
 import { nextCorner } from '../cut/mapping.ts'
 import { principalRatio, parts, type Pattern } from './pattern.ts'
 import { grade, type Grade } from './grade.ts'
-import { relaxCloth } from './stitchGPU.ts'
+import { packLinks, relaxCloth } from './stitchGPU.ts'
 
 // Uniaxial secants (N/m), Polymers 18(22), table 3b. The course
 // direction is the paper x axis, regardless of the panel's orientation.
@@ -116,7 +116,7 @@ export function assembleCloth(p: Pattern, g: Grade, fabric: Fabric) {
     cells,
     nodes,
     triangles,
-    links: new Float32Array(links),
+    links: packLinks(ni, links),
     springs,
     start,
     kx,

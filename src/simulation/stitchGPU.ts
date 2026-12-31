@@ -2,7 +2,7 @@ import { device } from '../engine/gpu.ts'
 export type Stepper = {
   cells: Float32Array<ArrayBuffer>
   nodes: Float32Array<ArrayBuffer>
-  links: Float32Array<ArrayBuffer>
+  links: Uint32Array<ArrayBuffer>
   start: Float32Array<ArrayBuffer>
   kx: number
   ky: number
@@ -13,6 +13,18 @@ export type Stepper = {
   backing?: number
 }
 
+// Pack the adjacency once per phase. Each row holds corner indices,
+// then pairs of vertex indices and float32 spring constants. Only the
+// spring slots are floats, so gathering a corner never casts f32 to u32.
+export function packLinks(nodes: Uint32Array, entries: number[]) {
+  const data = new Uint32Array(entries)
+  const weights = new Float32Array(data.buffer)
+  for (let i = 0; i < nodes.length; i += 12) {
+    for (let j = nodes[i + 9] + 1; j < nodes[i + 10]; j += 2) weights[j] = entries[j]
+  }
+  return data
+}
+
 // Paper directions are columns of the deformation gradient. Axial
 // tension-only fibres plus two weak bias fibres; no compressive pressure
 // inferred from slack. Gather incident gradients to avoid floating atomics.
@@ -21,12 +33,13 @@ struct Cell {ids:vec3u, area:f32, grad:vec4f}
 struct Node {body:vec3f, step:f32, normal:vec3f, pad:f32, links:vec4u}
 @group(0) @binding(0) var<storage,read> cells:array<Cell>;
 @group(0) @binding(1) var<storage,read> nodes:array<Node>;
-@group(0) @binding(2) var<storage,read> links:array<f32>;
+@group(0) @binding(2) var<storage,read> links:array<u32>;
 @group(0) @binding(3) var<storage,read_write> cur:array<vec4f>;
 @group(0) @binding(4) var<storage,read_write> old:array<vec4f>;
 @group(0) @binding(5) var<storage,read_write> forces:array<vec4f>;
 @group(0) @binding(6) var<storage,read> support:array<vec4f>;
 @group(0) @binding(7) var<storage,read_write> axes:array<vec4f>;
+override lanes:u32;
 override fitted:bool;
 override dualNormals:bool;
 override backing:f32;
@@ -43,7 +56,7 @@ fn tension(d:vec3f,k:f32)->vec3f{
 // Restart every contact pass with all forces invalid, including after
 // changing secondary normals. The w lane of a fitted point is a dirty
 // bit, independent of position, velocity, support and measured travel.
-@compute @workgroup_size(64)
+@compute @workgroup_size(lanes)
 fn orientations(@builtin(global_invocation_id) id:vec3u){
  let i=id.x;
  if(i<arrayLength(&cur)){cur[i].w=1.;}
@@ -51,7 +64,7 @@ fn orientations(@builtin(global_invocation_id) id:vec3u){
  let cell=cells[i];
  axes[i]=vec4f(normalize(nodes[cell.ids.x].normal+nodes[cell.ids.y].normal+nodes[cell.ids.z].normal),0.);
 }
-@compute @workgroup_size(64)
+@compute @workgroup_size(lanes)
 fn element(@builtin(global_invocation_id) id:vec3u){
  let i=id.x;
  if(i>=arrayLength(&cells)){return;}
@@ -131,15 +144,15 @@ fn feasibleStep(d:vec3f,first:vec3f,n:Node,stop:u32)->vec3f{
  }
  return q;
 }
-@compute @workgroup_size(64)
+@compute @workgroup_size(lanes)
 fn seam(@builtin(global_invocation_id) id:vec3u){
  let i=id.x;
  if(i>=arrayLength(&nodes)){return;}
  let n=nodes[i];let x=cur[i].xyz;
  var g=select(x-n.body,vec3f(0.),flat);
  if(fitted){g=backing*n.pad*(x-n.body);}
- for(var j=n.links.x;j<n.links.y;j++){g+=forces[u32(links[j])].xyz;}
- for(var j=n.links.y;j<n.links.z;j+=2u){g+=links[j+1u]*(x-cur[u32(links[j])].xyz);}
+ for(var j=n.links.x;j<n.links.y;j++){g+=forces[links[j]].xyz;}
+ for(var j=n.links.y;j<n.links.z;j+=2u){g+=bitcast<f32>(links[j+1u])*(x-cur[links[j]].xyz);}
  let delta=select(0.88,0.97,flat)*(x-old[i].xyz)-n.step*g;
  if(flat){
    // No body tether or target photograph in this solve.
@@ -190,7 +203,7 @@ function kernels(gpu: GPUDevice) {
     if (!pipelines.has(key)) {
       const result = gpu.createComputePipelineAsync({
         layout: pipeLayout,
-        compute: { module, entryPoint, constants },
+        compute: { module, entryPoint, constants: { lanes, ...constants } },
       })
       pipelines.set(key, result)
       result.catch(() => pipelines.delete(key))
@@ -201,21 +214,26 @@ function kernels(gpu: GPUDevice) {
 }
 const cache = new WeakMap<GPUDevice, ReturnType<typeof kernels>>()
 
+const lanes = 128
 const windowSteps = 64
+
+function solverDevice() {
+  if (!device) throw Error('整件试缝需要支持 WebGPU 的设备。')
+  return device
+}
 
 // One workspace per open/closed phase. Positions, topology, CSR force
 // indices, paper gradients and reference normals stay on the GPU between
 // contact iterations. Only the packed constraints and node steps may change.
 // Never share this state with another trial or reuse it across welding.
 export function clothSolver(cloth: Stepper, flat = false) {
-  const gpu = device
-  if (!gpu) throw Error('整件试缝需要支持 WebGPU 的设备。')
+  const gpu = solverDevice()
   if (!cache.has(gpu)) cache.set(gpu, kernels(gpu))
   const { layout, pipeline } = cache.get(gpu)!
   const { cells, nodes, links, kx, ky } = cloth
   const size = cloth.start.byteLength
-  const groups = Math.ceil(cells.length / 512),
-    vertices = Math.ceil(nodes.length / (12 * 64))
+  const groups = Math.ceil(cells.length / (8 * lanes)),
+    vertices = Math.ceil(nodes.length / (12 * lanes))
   const buffers: GPUBuffer[] = []
   const dummy = new Float32Array(4)
   let read: GPUBuffer | undefined
@@ -225,7 +243,7 @@ export function clothSolver(cloth: Stepper, flat = false) {
     read?.destroy()
   }
   function allocate(bytes: number) {
-    return gpu!.createBuffer({
+    return gpu.createBuffer({
       size: bytes,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
     })
@@ -262,12 +280,12 @@ export function clothSolver(cloth: Stepper, flat = false) {
         fitted ? faces * 16 : 16,
       ])
         buffers.push(allocate(bytes))
-      read = gpu!.createBuffer({
+      read = gpu.createBuffer({
         size: 2 * size,
         usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
       })
-      gpu!.queue.writeBuffer(buffers[0], 0, cells)
-      gpu!.queue.writeBuffer(buffers[2], 0, links)
+      gpu.queue.writeBuffer(buffers[0], 0, cells)
+      gpu.queue.writeBuffer(buffers[2], 0, links)
     }
     if (planes.byteLength > buffers[6].size) {
       buffers[6].destroy()
@@ -276,7 +294,7 @@ export function clothSolver(cloth: Stepper, flat = false) {
     // The last vertex uses arrayLength(support) as its stop offset. Bind
     // the live byte range even if the new active set is smaller.
     const both = [0, 1].map((t) =>
-      gpu!.createBindGroup({
+      gpu.createBindGroup({
         layout,
         entries: buffers.map((_, i) => ({
           binding: i,
@@ -287,9 +305,9 @@ export function clothSolver(cloth: Stepper, flat = false) {
         })),
       }),
     )
-    gpu!.queue.writeBuffer(buffers[1], 0, nodes)
-    gpu!.queue.writeBuffer(buffers[6], 0, planes)
-    if (start !== resident) gpu!.queue.writeBuffer(buffers[3], 0, start)
+    gpu.queue.writeBuffer(buffers[1], 0, nodes)
+    gpu.queue.writeBuffer(buffers[6], 0, planes)
+    if (start !== resident) gpu.queue.writeBuffer(buffers[3], 0, start)
     resident = undefined
 
     // Keep two batches in flight so a queue fence never starves the
@@ -299,7 +317,7 @@ export function clothSolver(cloth: Stepper, flat = false) {
     const chunk = 2 * windowSteps
     for (let s = 0; s < steps; s += chunk) {
       signal.throwIfAborted()
-      const cmd = gpu!.createCommandEncoder()
+      const cmd = gpu.createCommandEncoder()
       if (!s) {
         // Restart with zero velocity, exactly as in the independent solve.
         cmd.copyBufferToBuffer(buffers[3], 0, buffers[4], 0, size)
@@ -326,9 +344,9 @@ export function clothSolver(cloth: Stepper, flat = false) {
         if (done >= steps - windowSteps)
           cmd.copyBufferToBuffer(buffers[3], 0, read, done === steps ? 0 : size, size)
       }
-      gpu!.queue.submit([cmd.finish()])
+      gpu.queue.submit([cmd.finish()])
       // mapAsync on the readback buffer also fences the final dispatch.
-      const next = end < steps ? gpu!.queue.onSubmittedWorkDone() : undefined
+      const next = end < steps ? gpu.queue.onSubmittedWorkDone() : undefined
       if (fence) {
         await fence
         progress(s)

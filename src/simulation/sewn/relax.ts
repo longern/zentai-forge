@@ -2,7 +2,7 @@ import { materialSupport, screens, type Support } from './criteria.ts'
 import type { Vector3 } from 'three'
 import { Surface, xyz } from './surface.ts'
 import { clothSolver } from '../stitchGPU.ts'
-import { addSupports, examine, weldContacts, type Contacts } from './contact.ts'
+import { addSupports, contactInspector, weldContacts, type Contacts } from './contact.ts'
 import { separateLips } from './lips.ts'
 import { conflicting } from './projection.ts'
 import { assemble, packPlanes } from './assemble.ts'
@@ -44,6 +44,7 @@ export async function phase(
   const extra = new Map<number, Vector3>()
   const baseStep = initial.map((_, i) => stepper.nodes[12 * i + 3])
   let preContactCrossings: number | undefined
+  const inspect = contactInspector(body)
   const solver = clothSolver(stepper)
   try {
     for (let pass = 0; ; pass++) {
@@ -66,7 +67,7 @@ export async function phase(
       if (!result.points.every(Number.isFinite) || !result.prev.every(Number.isFinite))
         throw Error('试缝计算发散')
       const surface = new Surface(xyz(result.points, 1, 4), t)
-      const audit = examine(surface, body)
+      const audit = inspect(surface)
       // Splitting an edge can turn one lip contact into a whole sequence
       // of neighbouring contacts. Terminate on actual convergence below,
       // allowing additional passes for propagation on the subdivided mesh.

@@ -1,6 +1,7 @@
 import type { Vector3 } from 'three'
 import type { GradeConstraint } from './rings.ts'
 import type { Block } from './template.ts'
+import { checkedLayout } from './placement.ts'
 import { rimSpacing } from './spacing.ts'
 import { length } from './assemble.ts'
 
@@ -380,5 +381,7 @@ export function relieve(
     }
   }
   basis(p, t)
-  return p
+  // Resolve crossed panel boundaries at the source so a preflight view
+  // uses exactly the layout dispatched to the subsequent physical solve.
+  return checkedLayout(b, p, originalPaper).paper
 }

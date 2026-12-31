@@ -5,14 +5,15 @@ non-degenerate cases, not to every possible floating-point intersection.
 """
 
 import argparse
+import subprocess
+import tempfile
 from pathlib import Path
 
 import numpy as np
+from accept import root, write
+from benchmark import launch_args, url
 from playwright.sync_api import sync_playwright
-
-from accept import write, root
-from benchmark import url, launch_args
-from verify import require, norm
+from verify import norm, require
 
 code = (
     (root / "src/simulation/stitchGPU.ts").read_text().split("const code = `")[1].split("`")[0]
@@ -85,6 +86,26 @@ def get(a):
         a.fulfill(body=data.tobytes(), content_type="application/octet-stream")
 
 
+def verify_residency(page):
+    """Compare live solving and the last motion sample to independent restarts."""
+    with tempfile.TemporaryDirectory() as directory:
+        script = Path(directory) / "solver.js"
+        subprocess.run(
+            [
+                root / "node_modules/.bin/rolldown",
+                Path(__file__).with_name("residency.ts"),
+                "-f",
+                "iife",
+                "-o",
+                script,
+            ],
+            cwd=root,
+            check=True,
+        )
+        page.add_script_tag(content=script.read_text())
+        return page.evaluate("() => window.testSolver()")
+
+
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("output", type=Path)
@@ -97,6 +118,7 @@ if __name__ == "__main__":
         page.route("**/*", get)
         page.goto(url + "/")
         z = np.array(page.evaluate(js, dict(code=code, N=N))).reshape(N, 4)
+        residency = verify_residency(page)
         browser.close()
         require((z[:, 3] == 1.0).all() and np.isfinite(z).all(), "unfinished GPU projection")
         error = norm(y - z[:, :3])
@@ -106,7 +128,8 @@ if __name__ == "__main__":
             medianMm=float(np.median(error)),
             p99Mm=float(np.percentile(error, 99)),
             maxMm=float(error.max()),
-            passed=bool(error.max() <= 0.001),
+            residency=residency,
+            passed=bool(error.max() <= 0.001 and residency["passed"]),
         )
         write(args.output, summary)
         print("Synthetic projection", summary)
