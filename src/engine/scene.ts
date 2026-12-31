@@ -79,6 +79,8 @@ export class Studio {
   private detail?: { line: number[][]; span: number; isolate?: boolean }
   private request = 0
   onChange?: () => void
+  onDisplay?: (view?: Artwork) => void
+  portrait = false
   state: CameraState = { yaw: initialYaw, pitch: 0.045, zoom: 1, spin: false }
   constructor(el: HTMLCanvasElement, fail: () => void) {
     this.renderer = new WebGPURenderer({ canvas: el, device, alpha: true, antialias: true })
@@ -408,6 +410,26 @@ export class Studio {
     this.camera.far = 20
     let cx = 0,
       cy = 0
+    // In the narrow measurement column, fit the actual rotated silhouette
+    // rather than reserving the spread arm span at every angle. The model,
+    // projected measuring tape and hit testing share this same camera.
+    if (this.portrait && !this.detail) {
+      const pos = this.grid.getAttribute('position')?.array
+      if (pos?.length) {
+        const c = Math.cos(yaw),
+          s = Math.sin(yaw)
+        let left = Infinity,
+          right = -Infinity
+        for (let i = 0; i < pos.length; i += 3) {
+          const px = pos[i] * c + pos[i + 2] * s
+          left = Math.min(left, px)
+          right = Math.max(right, px)
+        }
+        cx = (left + right) / 2
+        this.span =
+          Math.max(height * 1.1, ((right - left + height * 0.048) * this.h) / this.w) / zoom
+      }
+    }
     if (this.detail) {
       const points = this.detail.line.map(([x, y, z]) =>
         new Vector3(x / 100, y / 100 - height / 2, z / 100).applyEuler(this.pivot.rotation),
@@ -440,6 +462,7 @@ export class Studio {
     })
     this.camera.updateProjectionMatrix()
     this.renderer.render(this.scene, this.camera)
+    this.onDisplay?.(this.design)
     this.onChange?.()
   }
   project(point: number[]) {

@@ -33,7 +33,16 @@ export type Key = keyof typeof fields
 export type Measures = Record<Key, number>
 export type Inputs = Partial<Measures>
 export const keys = Object.keys(fields) as Key[]
-export const common: Key[] = ['height', 'chest', 'waist', 'hip', 'shoulder', 'arm', 'inseam', 'head']
+export const common: Key[] = [
+  'height',
+  'chest',
+  'waist',
+  'hip',
+  'shoulder',
+  'arm',
+  'inseam',
+  'head',
+]
 export const groups: [string, Key[]][] = [
   ['身高与头颈', ['height', 'head', 'neck']],
   [
@@ -89,6 +98,23 @@ export function invalid(m: Inputs) {
   return ''
 }
 export const storageKey = 'zf-measures-v2'
+// Keep the confirmation next to its measurements, in one atomic write.
+// Existing local records are drafts until their owner confirms the body.
+export function saveMeasures(values: Inputs, confirmed: boolean) {
+  localStorage.setItem(
+    storageKey,
+    JSON.stringify(confirmed ? { ...values, confirmed: true } : values),
+  )
+  localStorage.removeItem('zf-measures-v1')
+}
+export function resumeBody(values: Inputs) {
+  try {
+    const m = JSON.parse(localStorage.getItem(storageKey) ?? '{}')
+    return m.confirmed === true && keys.every((k) => values[k] === m[k])
+  } catch {
+    return false
+  }
+}
 export function loadMeasures(): Inputs {
   try {
     // v1 saved all 15 sizes, without recording which ones were typed.

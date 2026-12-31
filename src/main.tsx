@@ -1,37 +1,40 @@
 import AppHeader from './components/AppHeader'
 import SheetGrip from './components/SheetGrip'
 import type { Detent } from './components/sheet'
-import type { GuideMode } from './print/guides'
 import ArtworkViewer from './components/ArtworkViewer'
 import PrintPanel from './components/PrintPanel'
+import UploadPanel from './components/UploadPanel'
 import type { PrintView } from './components/PrintedSuit'
 import type { Controls } from './print/client'
 import Simulation from './components/Simulation'
 import { PatternGuide, useCutGuide } from './components/PatternGuide'
+import usePattern from './components/usePattern'
+import { forgetSession } from './components/useFitting'
+import useNavigation from './components/useNavigation'
+import type { Page } from './components/flow'
 import { render } from 'preact'
 import { useState, useEffect, useRef } from 'preact/hooks'
-import {
-  ChevronRight,
-  Copy,
-  Download,
-  FileBox,
-  Layers,
-  Upload,
-  X,
-  Box,
-  ScanLine,
-  ArrowRight,
-} from 'lucide-preact'
+import { X } from 'lucide-preact'
 import { Inspector } from './components/Inspector'
 import StudioView, { type Unit } from './components/StudioView'
-import { loadMeasures, storageKey, type Key, type Inputs, keys } from './engine/measurements'
+import {
+  loadMeasures,
+  saveMeasures,
+  resumeBody,
+  type Key,
+  type Inputs,
+  keys,
+} from './engine/measurements'
 import { createTemplate, type MeshData } from './engine/mesh'
-import { exportModel, hints, loadFile, exportGuide, type Design } from './engine/art'
+import { exportModel, loadFile, exportGuide, type Design, type Artwork } from './engine/art'
 import './style.css'
 import './components/measurements.css'
 import './components/simulation.css'
+import './components/flow.css'
 
 const mobileLayout = matchMedia('(max-width:800px)')
+const entry = new URLSearchParams(location.search).get('view')
+
 function Details({ close }: { close: () => void }) {
   return (
     <div class="shade" onClick={close}>
@@ -48,57 +51,32 @@ function Details({ close }: { close: () => void }) {
             <X />
           </button>
         </header>
-        <h2>1　量体并下载白模</h2>
+        <h2>填写身体尺寸</h2>
+        <p>填入测过的尺寸即可。带「≈」的数值由模型估算。点一项看量法，拖动人台可旋转，双击复位。</p>
         <p>
-          手机上轻点左上角标题切换设计流程，上下拖动面板可调整高度。先填已知的贴身净尺寸。轻点尺寸查看量法示意，点「全部」可按部位查找{' '}
-          {keys.length}{' '}
-          项尺寸。「≈」表示自动估算，清空单项可恢复估算。点「完成」或切到相邻尺寸时保存。拖动模型旋转，双指缩放，双击复位。材质颜色只用于预览。白模使用
-          GNM Body 拟合。站姿经过骨盆和脊柱调整，用于印花预览。手指和脚趾长度为估算值。
+          确认时会下载标准
+          GLB，并在本机准备版型。再次打开可以继续上传。要删除保存的记录，从尺寸页右上角选择「清空尺寸和版型」。
+        </p>
+        <h2>给模型上色</h2>
+        <p>
+          把标准 GLB 和参考图交给支持模型上色的工具，保持外形、大小、站姿和 UV
+          不变。上传设计前，请注意模型的外形会体现你的身体尺寸。
         </p>
         <p>
-          尺寸保存在本机浏览器。GLB
-          的几何形状会体现你的身体尺寸。把文件交给外部工具前，请确认你认可对方的数据政策。
+          导回完整的单网格 GLB、按原 UV 排布的 3∶4 贴图或 11 分区 ZIP。GLB 最大 48
+          MiB，贴图和分区包最大 512 MiB。大图请用 8 位 RGB 或 RGBA 非交错 PNG。透明区域不印色。
         </p>
-        <h2>2　在自己的 AI 工具里设计</h2>
+        <h2>检查缝合效果</h2>
         <p>
-          将 GLB 和角色设计图交给支持保留原网格与 UV 的纹理工具。可在「导入设计」复制提示词并下载 UV
-          模板。普通生图工具不一定能输出兼容文件。
-        </p>
-        <h2>3　导回并核对版图</h2>
-        <p>
-          使用原尺寸导回单网格 GLB，或导入按模板排布的 3:4 贴图，还可以导回标准白模的 11 分区
-          ZIP。保留原尺寸与 UV
-          的线性细分可以导入。整面删去头套、手套等部分时，肤色人台会补齐缺口，仅用于预览。3D
-          预览会缩小大图，印花导出使用原始素材。双指或滚轮缩放查看原图，轻点「1:1」检查像素细节。所有文件在本机解析。
+          上传后自动展开。先检查平面版图，再切换「原设计」和「缝合后」比较同一部位，尤其是手掌、脚底和接缝。缝合后展示的是从印花文件读回的图案。
         </p>
         <p>
-          这套 11 区 UV
-          以参考图的中央连片和左右五对轮廓为基础。点「版型对照」可以查看各片对应的身体部位和候选缝边。后头、掌片、拇指、鞋底的分区为推测。导出文件为像素图稿，未校准实物比例、缝份或面料缩率，打样前须由版师复核。
+          确认后按原尺寸保存和打样。蓝线用于缝合，粉线用于裁剪，参考线单独保存。面料参数和背面缝法来自估算，实际压力和松紧仍需试穿确认。
         </p>
-        <h2>4　查看试穿效果</h2>
+        <h2>数据与隐私</h2>
         <p>
-          进入「展开版图」后，先模拟把空白裁片缝在身上，再按布料伸展后的位置印上图案。点「全身」可以放大手掌、脚底等部位。用「看原设计」和「看试穿」对照同一位置。
-        </p>
-        <p>
-          选「查看最紧处」可在衣服和纸样上找到拉伸最大的位置。展开「试穿详情」能对比布料贴在身上和可以滑动时的结果。两次都通过才会生成印花。模拟只反映静止站姿，实际压力和穿着感受还需打样确认。
-        </p>
-        <h2>5　保存印花</h2>
-        <p>
-          在「平面版图」查看裁片，蓝线用于缝合，粉线用于裁剪。选择分辨率和保存格式，生成后会用实际文件核对图案，通过后才能保存。试穿模型使用缩小的图案，仅供预览。
-        </p>
-        <p>
-          按显示的尺寸印制，避免缩放。缝线和裁剪线会单独保存为透明图层。PPI
-          表示每英寸的像素数。位图最多按原尺寸输出。模型的顶点色和纯色材质可在选定的分辨率直接绘制。
-        </p>
-        <h2>哈士奇示例</h2>
-        <p>
-          示例使用默认 175 cm 标准衣壳和顶点色，头部透明。和其他 GLB
-          一样，在本机校验并展开。示例原件重新导入时请使用默认尺寸。
-        </p>
-        <h2>弹力实验</h2>
-        <p>
-          手机上从右上角「更多」进入，桌面端点顶部心电波形图标。按当前量体数据试算贴合、压强和拉伸，或对照原
-          UV 的缝边差异。实验用的弹性与阈值可自行修改，结果不能用于医疗或穿戴安全判断。
+          版型和尺寸仅保存在这个浏览器。设计文件只在当前页处理，刷新后请重新选择文件。示例使用独立的
+          175 cm 人台，不更改你的尺寸。
         </p>
       </div>
     </div>
@@ -115,30 +93,11 @@ function App({
 }) {
   const [inputs, setInputs] = useState(initial),
     [unit, setUnit] = useState<Unit>('cm')
-  const [guide, setGuide] = useState(
-    () => new URLSearchParams(location.search).get('view') === 'pattern',
-  )
-  const [lab, setLab] = useState(() =>
-    ['simulation', 'sewn'].includes(new URLSearchParams(location.search).get('view') ?? ''),
-  )
-  function toggleLab(v: boolean) {
-    setFocus(undefined)
-    setLab(v)
-    setSheet('medium')
-    setGuide(false)
-    setExpanded(false)
-    const url = new URL(location.href)
-    if (v) url.searchParams.set('view', 'simulation')
-    else {
-      url.searchParams.delete('view')
-      url.searchParams.delete('cut')
-      url.searchParams.delete('map')
-    }
-    history.replaceState(null, '', url)
-  }
-  const [openSample] = useState(() => new URLSearchParams(location.search).get('view') === 'husky')
-  const [step, setStep] = useState(openSample ? 1 : 0),
-    [focus, setFocus] = useState<Key>(),
+  const [guide, setGuide] = useState(entry === 'pattern')
+  const [lab, setLab] = useState(entry === 'simulation' || entry === 'sewn')
+  const [confirmed, confirm] = useState(() => resumeBody(initial))
+  const [example, setExample] = useState<MeshData>()
+  const [focus, setFocus] = useState<Key>(),
     [pinned, setPinned] = useState<Key | null>()
   const [mobile, setMobile] = useState(mobileLayout.matches)
   const [reset, setReset] = useState(false)
@@ -148,24 +107,69 @@ function App({
     return () => mobileLayout.removeEventListener('change', resize)
   }, [])
   const selected = pinned === undefined && mobile ? 'chest' : (pinned ?? undefined)
-  const measuring = !lab && !guide && step === 0
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [notice, setNotice] = useState('')
   const [art, setArt] = useState<Design>(),
     [help, setHelp] = useState(false),
     [expanded, setExpanded] = useState(false)
-  const [drag, setDrag] = useState(false),
-    [sheet, setSheet] = useState<Detent>('medium')
-  const [lines, setLines] = useState<GuideMode>('off'),
-    [progress, setProgress] = useState(0)
+  const [sheet, setSheet] = useState<Detent>('medium')
+  const [progress, setProgress] = useState(0)
   const current = useRef<AbortController | undefined>(undefined)
   const cancel = () => current.current?.abort()
-  const [showPrompt, setPrompt] = useState(false)
   const input = useRef<HTMLInputElement>(null),
     alertTimer = useRef<number>(0)
   const [mesh, setMesh] = useState(first),
     [fitting, setFitting] = useState(false)
+  const [proofArt, setProofArt] = useState<PrintView>()
+  const [visible, onDisplay] = useState<Artwork>()
+  const wearer = example ?? mesh
+  const project = usePattern(wearer, confirmed || !!example, !!example, art)
+  const { transfer } = project
+  const { page, previous, push, back, measure } = useNavigation(
+    confirmed ? 'upload' : 'body',
+    () => [confirmed, !!art && !art.coverage, !!transfer.output],
+    leave,
+  )
+  const measuring = !lab && !guide && page === 'body'
+  const review = page === 'review' && !lab && !guide
+  function leave(next: Page) {
+    setExpanded(false)
+    setProofArt(undefined)
+    onDisplay(undefined)
+    setSheet('medium')
+    setFocus(undefined)
+    setError('')
+    if (next === 'body' || next === 'upload') {
+      cancel()
+      if (example) {
+        setArt(undefined)
+        setExample(undefined)
+        project.reset()
+      }
+    }
+    setLab(false)
+    setGuide(false)
+  }
+  function tools(dest?: 'simulation' | 'pattern') {
+    setExpanded(false)
+    setFocus(undefined)
+    setSheet('medium')
+    setGuide(dest === 'pattern')
+    setLab(dest === 'simulation')
+    const url = new URL(location.href)
+    url.searchParams.delete('map')
+    url.searchParams.delete('cut')
+    if (dest || example) url.searchParams.set('view', dest ?? 'husky')
+    else url.searchParams.delete('view')
+    history.replaceState(history.state, '', url)
+  }
+  function previousPage() {
+    if (busy) cancel()
+    if (lab || guide) tools()
+    else if (focus) setFocus(undefined)
+    else if (page !== 'body') back()
+  }
   // A valid draft can be examined on both models, but never reaches storage,
   // simulation or download until the user confirms this measurement.
   const [trial, setTrial] = useState<Inputs>()
@@ -190,8 +194,7 @@ function App({
     }
   }, [focus, trial, makeSuit])
   const live = focus && trial && preview?.inputs === trial ? preview : undefined
-  const viewMesh = live?.mesh ?? mesh
-  const m = mesh.values
+  const viewMesh = live?.mesh ?? wearer
   function toast(msg: string) {
     setNotice(msg)
     clearTimeout(alertTimer.current)
@@ -213,58 +216,88 @@ function App({
     } finally {
       setFitting(false)
     }
+    invalidate()
+    persist(next, false)
+    return true
+  }
+  function persist(values: Inputs, ready: boolean) {
     try {
-      localStorage.setItem(storageKey, JSON.stringify(next))
-      localStorage.removeItem('zf-measures-v1')
+      saveMeasures(values, ready)
     } catch {
       toast('浏览器未允许保存，本次修改仅在当前页生效')
     }
+  }
+  function invalidate() {
+    confirm(false)
+    forgetSession(mesh)
+    setArt(undefined)
+    setProofArt(undefined)
+    onDisplay(undefined)
+    project.reset()
+    void import('./simulation/sewn/savedFit').then((m) => m.forgetFit()).catch(() => {})
+  }
+  async function clear() {
+    if (Object.keys(inputs).length) {
+      if (!(await change({}))) return false
+    } else {
+      invalidate()
+      persist({}, false)
+    }
+    setPinned(undefined)
     return true
   }
-  function go(next: number) {
-    if (busy || fitting) return
-    if (next === 2 && art?.coverage) {
-      toast('缺片模型仅供试穿，请导入完整模型或原 UV 贴图后展开。')
+  function downloadStandard() {
+    if (confirmed) {
+      push('upload')
       return
     }
-    setGuide(false)
-    if (lab) toggleLab(false)
-    setStep(next)
-    setError('')
-    setSheet('medium')
-    setFocus(undefined)
-    setPrompt(false)
+    void task(async ({ signal }) => {
+      await exportModel(mesh)
+      signal.throwIfAborted()
+      persist(inputs, true)
+      confirm(true)
+      push('upload')
+    })
   }
   async function task(work: (controls: Controls) => Promise<void>) {
-    if (busy) return
+    if (current.current) return
     const controller = new AbortController()
     current.current = controller
     setProgress(0)
     setBusy(true)
     setError('')
     try {
-      await work({ signal: controller.signal, progress: setProgress })
+      await work({
+        signal: controller.signal,
+        progress: (n) => {
+          if (!controller.signal.aborted) setProgress(n)
+        },
+      })
     } catch (e) {
-      if (e instanceof DOMException && e.name === 'AbortError') return
+      if (controller.signal.aborted || (e instanceof DOMException && e.name === 'AbortError'))
+        return
       const msg =
-        e instanceof Error && /[\u4e00-\u9fff]/.test(e.message)
+        e instanceof Error && /[一-龥]/.test(e.message)
           ? e.message
           : '文件处理失败，请检查原模型和贴图格式。'
-      if (step === 0) toast(msg)
+      if (page === 'body') toast(msg)
       else setError(msg)
     } finally {
-      current.current = undefined
-      setBusy(false)
+      if (current.current === controller) {
+        current.current = undefined
+        setBusy(false)
+      }
     }
   }
   function load(file?: File) {
-    if (!file || busy) return
+    if (!file || busy || page !== 'upload' || !confirmed) return
     task(async (controls) => {
       const result = await loadFile(file, mesh, controls)
+      controls.signal.throwIfAborted()
+      project.reset()
       setArt(result)
-      setStep(1)
       setSheet('medium')
-      setPrompt(false)
+      if (!result.coverage) push('pattern')
     })
   }
   function showExample() {
@@ -276,46 +309,46 @@ function App({
       const file = new File([await response.blob()], 'Husky-Surface.glb', {
         type: 'model/gltf-binary',
       })
-      setArt(await loadFile(file, await makeSuit({}), controls))
-      setPrompt(false)
-      setSheet('medium')
+      const body = await makeSuit({})
+      const result = await loadFile(file, body, controls)
+      controls.signal.throwIfAborted()
+      project.reset()
+      setExample(body)
+      setArt(result)
+      push('pattern', true)
     })
   }
   useEffect(() => {
-    if (openSample) showExample()
+    if (entry === 'husky') showExample()
   }, [])
-  function openInput() {
-    input.current?.click()
-  }
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (reset) setReset(false)
-        else if (help) setHelp(false)
-        else if (expanded) setExpanded(false)
-        else if (focus) setFocus(undefined)
-        else if (guide) setGuide(false)
-        else if (selected && !lab && step === 0 && sheet === 'medium') setPinned(null)
-        else if (lab && sheet === 'medium') toggleLab(false)
-        else setSheet('medium')
-      }
+      if (e.key !== 'Escape') return
+      if (reset) setReset(false)
+      else if (help) setHelp(false)
+      else if (expanded) setExpanded(false)
+      else if (focus) setFocus(undefined)
+      else if (sheet !== 'medium') setSheet('medium')
+      else if (busy) cancel()
+      else previousPage()
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [reset, help, expanded, guide, lab, sheet, focus, selected, step])
-  const grip = <SheetGrip value={sheet} change={setSheet} canPeek={measuring} />
-  const cuts = useCutGuide(guide, mesh, toast)
-  const [proofArt, setProofArt] = useState<PrintView>()
-  const drape = !guide && step === 2 ? proofArt?.field : undefined
-  const display = guide || step === 0 ? undefined : step === 2 ? (proofArt ?? art) : art
-  const render3D = guide || step !== 2 || !art || !proofArt?.sheet
+  })
+  const grip = <SheetGrip value={sheet} change={setSheet} canPeek={false} />
+  const cuts = useCutGuide(guide, wearer, toast)
+  const sheetArt = !lab && !guide && page === 'pattern' ? transfer.sheet : undefined
+  const drape = review ? proofArt?.field : undefined
+  const display = guide || page === 'body' ? undefined : review ? (proofArt ?? art) : art
   return (
     <>
       <div
         class={
-          'app ' +
+          'app flow-' +
+          page +
+          ' ' +
           (expanded ? 'expanded ' : '') +
-          (sheet === 'full' || focus ? 'pulled ' : sheet === 'peek' ? 'peek ' : '') +
+          (sheet === 'full' || focus ? 'pulled ' : '') +
           (measuring ? 'measuring ' : '') +
           (focus ? 'editing ' : '') +
           (guide ? 'show-guide' : lab ? 'show-guide sim-open' : '')
@@ -323,46 +356,58 @@ function App({
       >
         <AppHeader
           mobile={mobile}
-          step={step}
+          page={page}
+          previous={previous}
           lab={lab}
           guide={guide}
           busy={busy || fitting}
-          go={go}
-          toggleLab={() => toggleLab(!lab)}
-          toggleGuide={() => {
-            if (lab) toggleLab(false)
-            setFocus(undefined)
-            setGuide(!guide)
-            setSheet('medium')
-          }}
+          back={previousPage}
+          toggleLab={() => tools('simulation')}
+          toggleGuide={() => tools('pattern')}
           help={() => setHelp(true)}
-          reset={measuring && Object.keys(inputs).length ? () => setReset(true) : undefined}
+          example={
+            !lab && !guide && !art && (page === 'body' || page === 'upload')
+              ? showExample
+              : undefined
+          }
+          original={!lab && !guide && art ? () => task(() => exportModel(wearer, art)) : undefined}
+          guideFile={
+            !lab && !guide && page === 'upload' ? () => task(() => exportGuide(mesh)) : undefined
+          }
+          reset={
+            measuring && (confirmed || Object.keys(inputs).length)
+              ? () => setReset(true)
+              : undefined
+          }
         />
         <main>
           {lab ? (
             <Simulation
               grip={grip}
               expandPanel={(full = true) => mobile && setSheet(full ? 'full' : 'medium')}
-              mesh={mesh}
-              m={m}
+              mesh={wearer}
+              m={wearer.values}
               expanded={expanded}
               expand={() => setExpanded(!expanded)}
-              close={() => toggleLab(false)}
+              close={() => tools()}
             />
           ) : (
             <>
-              {render3D ? (
+              {!sheetArt ? (
                 <StudioView
                   m={viewMesh.values}
                   mesh={viewMesh}
                   art={display}
                   field={drape}
-                  detailView={!guide && step === 2 ? proofArt?.zoom : undefined}
+                  detailView={review ? proofArt?.zoom : undefined}
                   simulation={!!drape}
+                  portrait={measuring && mobile && !expanded && !focus}
+                  simple={!measuring && !guide}
+                  onDisplay={review ? onDisplay : undefined}
                   guide={guide ? cuts.active : undefined}
                   onSurfacePick={(point) => cuts.select(point, true)}
                   unit={unit}
-                  focus={step === 0 && !guide ? (focus ?? selected) : undefined}
+                  focus={measuring ? (focus ?? selected) : undefined}
                   editing={!!focus}
                   select={(k) => setPinned(k ?? null)}
                   inputs={measuring ? (live?.inputs ?? inputs) : undefined}
@@ -372,38 +417,27 @@ function App({
                 />
               ) : (
                 <ArtworkViewer
-                  art={proofArt?.sheet ?? art}
-                  lines={lines}
+                  art={sheetArt}
+                  lines={project.lines}
                   expanded={expanded}
                   expand={() => setExpanded(!expanded)}
                 />
               )}
-              <aside class="panel">
-                {!focus && grip}
-                <div key={guide ? -1 : step} class="panel-inner">
+              <aside key={measuring ? 'measure' : 'project'} class="panel">
+                {!measuring && grip}
+                <div key={guide ? 'guide' : page} class="panel-inner">
                   {guide ? (
-                    <PatternGuide
-                      cuts={cuts}
-                      mesh={mesh}
-                      toast={toast}
-                      close={() => {
-                        setSheet('medium')
-                        setGuide(false)
-                      }}
-                    />
-                  ) : step === 0 ? (
+                    <PatternGuide cuts={cuts} mesh={wearer} toast={toast} close={() => tools()} />
+                  ) : page === 'body' ? (
                     <Inspector
                       mesh={viewMesh}
                       mobile={mobile}
-                      full={mobile && sheet === 'full'}
                       reset={reset}
                       setReset={setReset}
+                      clear={clear}
                       preview={setTrial}
                       selected={selected}
-                      pin={(k) => {
-                        setPinned(k)
-                        setSheet('medium')
-                      }}
+                      pin={setPinned}
                       showBody={() => setExpanded(true)}
                       inputs={inputs}
                       change={change}
@@ -411,208 +445,49 @@ function App({
                       setUnit={setUnit}
                       focus={focus}
                       pick={setFocus}
-                      download={() => task(() => exportModel(mesh))}
-                      expand={() => setSheet('full')}
+                      download={downloadStandard}
+                      confirmed={confirmed}
                       busy={busy}
                       fitting={fitting}
                     />
-                  ) : step === 1 ? (
-                    <>
-                      <header class="panel-title">
-                        <h1>{mobile ? '设计文件' : '导入设计'}</h1>
-                      </header>
-                      <div class="panel-scroll import">
-                        <button
-                          class={'drop ' + (drag ? 'over' : '')}
-                          disabled={busy}
-                          onClick={openInput}
-                          onDragOver={(e) => {
-                            e.preventDefault()
-                            setDrag(true)
-                          }}
-                          onDragLeave={() => setDrag(false)}
-                          onDrop={(e) => {
-                            e.preventDefault()
-                            setDrag(false)
-                            load(e.dataTransfer?.files[0])
-                          }}
-                        >
-                          {busy ? (
-                            <>
-                              <span class="loader" />
-                              <b>
-                                正在读取文件
-                                {progress > 0 ? ' ' + progress + '%' : '…'}
-                              </b>
-                            </>
-                          ) : art ? (
-                            <>
-                              <FileBox />
-                              <b>{art.name}</b>
-                              <span>
-                                {art.source.model
-                                  ? '模型材质 · UV 直绘'
-                                  : `${art.source.width} × ${art.source.height} px`}
-                                　·　轻点替换
-                              </span>
-                            </>
-                          ) : (
-                            <>
-                              <Upload />
-                              <b>选择或拖入设计文件</b>
-                              <span>GLB、3:4 贴图或 11 分区 ZIP</span>
-                            </>
-                          )}
-                        </button>
-                        {art?.coverage && (
-                          <p class="hint">
-                            肤色部分是人台，仅供试穿。缺片没有对应的裁剪版型，请导入完整 GLB 或原 UV
-                            贴图后展开。
-                          </p>
-                        )}
-                        {art?.blank && !art.coverage && (
-                          <p class="hint">当前贴图是纯色。请确认 AI 工具是否已经写入设计。</p>
-                        )}
-                        {art && !art.original && art.source.width > art.canvas.width && (
-                          <p class="hint">
-                            3D 预览和预览 GLB 已缩小。展开版图会读取原图，请保留原始设计文件。
-                          </p>
-                        )}
-                        {error && (
-                          <p role="alert" class="error">
-                            {error}
-                          </p>
-                        )}
-                        <>
-                          <h2>交给自己的 AI 工具</h2>
-                          <p>
-                            推荐使用原 UV 的 3:4 高清 PNG。大图请用 8 位 RGB 或 RGBA
-                            非交错格式，最高 18000 × 24000 px。GLB 限 48 MiB，贴图与分区包限 512
-                            MiB。
-                          </p>
-                          <button
-                            class="row-btn"
-                            onClick={async () => {
-                              try {
-                                await navigator.clipboard.writeText(hints)
-                                toast('已复制设计提示词')
-                              } catch {
-                                setPrompt(!showPrompt)
-                              }
-                            }}
-                          >
-                            <Copy />
-                            复制设计提示词
-                            <ChevronRight />
-                          </button>
-                          {showPrompt && (
-                            <textarea
-                              readOnly
-                              onFocus={(e) => e.currentTarget.select()}
-                              value={hints}
-                            />
-                          )}
-                          <button
-                            class="row-btn"
-                            disabled={busy}
-                            onClick={() => task(() => exportGuide(mesh))}
-                          >
-                            <ScanLine />
-                            下载 UV 模板
-                            <Download />
-                          </button>
-                        </>
-                        {art && (
-                          <button
-                            class="row-btn"
-                            disabled={busy}
-                            onClick={() => task(() => exportModel(mesh, art))}
-                          >
-                            <Box />
-                            {art.original
-                              ? '下载导入原件'
-                              : art.source.width > art.canvas.width
-                                ? '下载预览 GLB'
-                                : '下载设计 GLB'}
-                            <Download />
-                          </button>
-                        )}
-                      </div>
-                      <footer class="actions">
-                        <button
-                          class="primary"
-                          disabled={busy}
-                          onClick={() => (art && !art.coverage ? go(2) : openInput())}
-                        >
-                          {art && !art.coverage ? (
-                            <>
-                              <Layers />
-                              展开版图
-                            </>
-                          ) : (
-                            <>
-                              <Upload />
-                              {art?.coverage ? '替换设计' : '导入设计'}
-                            </>
-                          )}
-                        </button>
-                        <button
-                          class="reset"
-                          onClick={() =>
-                            busy
-                              ? cancel()
-                              : art
-                                ? (setArt(undefined), setError(''))
-                                : showExample()
-                          }
-                        >
-                          {busy ? '取消处理' : art ? '移除设计' : '试用哈士奇示例'}
-                        </button>
-                      </footer>
-                    </>
-                  ) : !art ? (
-                    <>
-                      <header class="panel-title">
-                        <h1>展开版图</h1>
-                      </header>
-                      <div class="empty">
-                        <Layers />
-                        <h2>先导入一份设计</h2>
-                        {error ? (
-                          <p role="alert" class="error">
-                            {error}
-                          </p>
-                        ) : (
-                          <p>使用自己的文件，或通过示例查看 11 个印花分区。</p>
-                        )}
-                      </div>
-                      <footer class="actions">
-                        <button class="primary" disabled={busy} onClick={() => go(1)}>
-                          前往导入设计
-                          <ArrowRight />
-                        </button>
-                        <button class="reset" disabled={busy} onClick={showExample}>
-                          {busy ? '正在加载示例…' : '试用哈士奇示例'}
-                        </button>
-                      </footer>
-                    </>
-                  ) : (
-                    <PrintPanel
+                  ) : page === 'upload' ? (
+                    <UploadPanel
                       mesh={mesh}
+                      art={art}
+                      project={project}
+                      busy={busy}
+                      progress={progress}
+                      error={error}
+                      cancel={cancel}
+                      toast={toast}
+                      download={() => task(() => exportModel(mesh))}
+                      open={() => input.current?.click()}
+                      load={load}
+                      next={() => push('pattern')}
+                      back={back}
+                    />
+                  ) : art ? (
+                    <PrintPanel
+                      project={project}
+                      review={review}
+                      frame={visible && visible === proofArt ? proofArt : undefined}
                       show={setProofArt}
                       reveal={() => setSheet('medium')}
+                      details={() => {
+                        if (mobile) setSheet('full')
+                      }}
                       art={art}
-                      lines={lines}
-                      setLines={setLines}
                       busy={busy}
                       progress={progress}
                       cancel={cancel}
                       saved={() => toast('已写入所选文件')}
-                      back={() => go(1)}
+                      back={back}
+                      measure={measure}
+                      inspect={() => push('review', !!example)}
                       task={task}
                       error={error}
                     />
-                  )}
+                  ) : null}
                 </div>
               </aside>
             </>

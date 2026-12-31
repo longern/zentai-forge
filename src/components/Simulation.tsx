@@ -111,7 +111,7 @@ export default function Simulation({ mesh, m, expanded, expand, close, grip, exp
   function toggle(value: boolean) {
     const url = new URL(location.href)
     url.searchParams.set('view', value ? 'sewn' : 'simulation')
-    history.replaceState(null, '', url)
+    history.replaceState(history.state, '', url)
     setFull(value)
   }
   const [fabric, chooseFabric] = useState<Fabric>('CL02')
@@ -155,7 +155,7 @@ export default function Simulation({ mesh, m, expanded, expand, close, grip, exp
     const url = new URL(location.href)
     if (next === 'pressure') url.searchParams.delete('map')
     else url.searchParams.set('map', next)
-    history.replaceState(null, '', url)
+    history.replaceState(history.state, '', url)
     selectMode(next)
     document.querySelector('.lab .panel-scroll')?.scrollTo(0, 0)
   }
@@ -315,7 +315,7 @@ export default function Simulation({ mesh, m, expanded, expand, close, grip, exp
     const url = new URL(location.href)
     if (k === 'panels') url.searchParams.delete('cut')
     else url.searchParams.set('cut', k)
-    history.replaceState(null, '', url)
+    history.replaceState(history.state, '', url)
     setCut(k)
     if (raw) setMode('pressure')
   }

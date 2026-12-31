@@ -106,6 +106,9 @@ interface Props {
   unit: Unit
   focus?: Key
   editing?: boolean
+  portrait?: boolean
+  simple?: boolean
+  onDisplay?: (view?: Artwork) => void
   select?: (k?: Key) => void
   onPick: (k: Key) => void
   guide?: { cut: Cut; point: Anchor; manual: boolean; edges?: number[]; run?: { edges: number[] } }
@@ -142,6 +145,9 @@ export default function StudioView({
   unit,
   focus,
   editing,
+  portrait = false,
+  simple = false,
+  onDisplay,
   select,
   onPick,
   expanded,
@@ -166,14 +172,14 @@ export default function StudioView({
     [menu, setMenu] = useState(false),
     [failed, setFailed] = useState(false)
   const gesture = useRef(new Map<number, [number, number]>())
-  const details = useRef({ m, mesh, focus })
-  details.current = { m, mesh, focus }
+  const details = useRef({ m, mesh, focus, portrait })
+  details.current = { m, mesh, focus, portrait }
   const marked = focus ? [focus] : tags
   function align() {
     const s = stage.current,
       host = main.current
     if (!s || !host) return
-    const { mesh, m, focus } = details.current
+    const { mesh, m, focus, portrait } = details.current
     const w = host.clientWidth,
       h = host.clientHeight
     const facing = Math.cos(s.state.yaw)
@@ -187,6 +193,20 @@ export default function StudioView({
     host.style.setProperty('--feet', h1 + 'px')
     host.style.setProperty('--floor-width', (h1 - h2) * 0.62 + 'px')
     if (hide) return
+    if (portrait && focus) {
+      const tape = host.querySelector<SVGGElement>('[data-guide="' + focus + '"] .tape')
+      if (tape)
+        drawTape(
+          tape,
+          projectTape(
+            focus,
+            mesh.guides[focus].map((p) => s.project(p)),
+            w,
+            h,
+          ),
+        )
+      return
+    }
     host.querySelectorAll<HTMLElement>('[data-marker]').forEach((el) => {
       const k = el.dataset.marker as Key
       const line = mesh.guides[k]
@@ -279,6 +299,8 @@ export default function StudioView({
       return
     }
     stage.current = s
+    s.portrait = portrait
+    if (portrait) s.state.yaw = -1.15
     if (!art && !simulation) s.state.pitch = overviewPitch
     s.onChange = align
     const host = main.current!
@@ -294,6 +316,16 @@ export default function StudioView({
       removeEventListener('keydown', escape)
     }
   }, [])
+  useEffect(() => {
+    const s = stage.current
+    if (!s) return
+    s.onDisplay = failed ? undefined : onDisplay
+    if (onDisplay && !failed) s.refresh()
+    return () => {
+      s.onDisplay = undefined
+      onDisplay?.(undefined)
+    }
+  }, [onDisplay, failed])
   const cut = guide?.cut,
     point = guide?.point,
     panel = guide?.cut.piece[guide.point.face],
@@ -333,11 +365,20 @@ export default function StudioView({
     stage.current?.refresh()
   }, [labels, focus, unit, art, editing, expanded])
   const priorMeasurement = useRef(false)
+  const wasPortrait = useRef(portrait)
   useEffect(() => {
     if (focus) setLabels(true)
-    if (focus || (priorMeasurement.current && !art && !simulation)) choose(0)
+    const s = stage.current
+    if (s) s.portrait = portrait
+    if (
+      focus ||
+      wasPortrait.current !== portrait ||
+      (priorMeasurement.current && !art && !simulation)
+    )
+      choose(0)
+    wasPortrait.current = portrait
     priorMeasurement.current = !!focus
-  }, [focus])
+  }, [focus, portrait])
   const priorGuide = useRef(false)
   useEffect(() => {
     stage.current?.setPin(trialPin ?? (point && onBody(mesh, point)))
@@ -359,7 +400,11 @@ export default function StudioView({
     setView(i)
     if (focus) {
       const { yaw, pitch } = measureView(focus, mesh)
-      stage.current?.animate(i === 0 ? yaw : views[i][1], 1, pitch)
+      stage.current?.animate(
+        i === 0 ? (portrait ? (focus === 'foot' ? -Math.PI / 2 : -1.15) : yaw) : views[i][1],
+        1,
+        portrait ? 0.085 : pitch,
+      )
     } else {
       stage.current?.animate(views[i][1], 1, !art && !simulation && i === 0 ? overviewPitch : 0.045)
     }
@@ -368,7 +413,7 @@ export default function StudioView({
   const touch = useRef<[number, number] | null>(null)
   function end(e: PointerEvent) {
     if (
-      (field || guide) &&
+      ((!simple && field) || guide) &&
       touch.current &&
       e.type === 'pointerup' &&
       Math.hypot(e.clientX - touch.current[0], e.clientY - touch.current[1]) < 5
@@ -421,11 +466,13 @@ export default function StudioView({
   return (
     <section class="studio" aria-label="模型预览">
       <div class="tools">
-        <button class="glass view" aria-expanded={menu} onClick={() => setMenu(!menu)}>
-          <Box size={18} />
-          {views[view][0]}
-          <ChevronDown size={14} />
-        </button>
+        {((!portrait && !simple) || expanded) && (
+          <button class="glass view" aria-expanded={menu} onClick={() => setMenu(!menu)}>
+            <Box size={18} />
+            {views[view][0]}
+            <ChevronDown size={14} />
+          </button>
+        )}
         <button
           class="glass circle"
           aria-label={expanded ? '退出全屏' : '全屏预览'}
@@ -434,7 +481,7 @@ export default function StudioView({
         >
           {expanded ? <Minimize2 /> : <Expand />}
         </button>
-        {menu && (
+        {menu && !portrait && (
           <>
             <div class="dismiss" onClick={() => setMenu(false)} />
             <div class="menu glass">
@@ -472,9 +519,7 @@ export default function StudioView({
             s.refresh()
           }}
         />
-        {failed && (
-          <div class="webglError">无法启动 3D 预览，请启用 WebGPU 或 WebGL 2。仍可下载模型。</div>
-        )}
+        {failed && <div class="webglError">无法显示模型，请启用 WebGPU 或 WebGL 2 后重试。</div>}
         {sample && (
           <button class="sample-readout glass" onClick={() => setSample('')}>
             {sample}
@@ -490,97 +535,114 @@ export default function StudioView({
                 </g>
               ))}
             </svg>
-            {marked.map((k, i) => (
-              <div
-                class={'marker ' + (focus ? 'selected' : '')}
-                key={k}
-                data-side={i % 2 ? -1 : 1}
-                data-marker={k}
-              >
-                <button
-                  class="marker-value"
-                  onClick={() => {
-                    if (expanded) {
-                      if (editing) expand()
-                      else select?.(focus ? undefined : k)
-                    } else onPick(k)
-                  }}
+            {!portrait &&
+              marked.map((k, i) => (
+                <div
+                  class={'marker ' + (focus ? 'selected' : '')}
+                  key={k}
+                  data-side={i % 2 ? -1 : 1}
+                  data-marker={k}
                 >
-                  <span>{fields[k][0]}</span>
-                  <strong>
-                    {inputs && inputs[k] === undefined && '≈ '}
-                    {amount(inputs?.[k] ?? m[k], unit)} <small>{unit}</small>
-                  </strong>
-                </button>
-                {focus && !editing && (
-                  <button class="unpin" aria-label="显示常用标注" onClick={() => select?.()}>
-                    <X size={14} />
+                  <button
+                    class="marker-value"
+                    onClick={() => {
+                      if (expanded) {
+                        if (editing) expand()
+                        else select?.(focus ? undefined : k)
+                      } else onPick(k)
+                    }}
+                  >
+                    <span>{fields[k][0]}</span>
+                    <strong>
+                      {inputs && inputs[k] === undefined && '≈ '}
+                      {amount(inputs?.[k] ?? m[k], unit)} <small>{unit}</small>
+                    </strong>
                   </button>
-                )}
-              </div>
-            ))}
+                  {focus && !editing && (
+                    <button class="unpin" aria-label="显示常用标注" onClick={() => select?.()}>
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
+              ))}
           </div>
         )}
       </div>
-      <div class="bottom-tools">
-        {legend}
-        {!simulation && !art && !guide && (
-          <div class="glass palette">
-            {finishes.map((f, i) => (
+      {portrait && focus && inputs && (
+        <button
+          class="measurement-focus"
+          onClick={() => onPick(focus)}
+          aria-label={'填写' + fields[focus][0]}
+        >
+          <span>{fields[focus][0]}</span>
+          <strong>
+            {inputs[focus] === undefined ? '≈ ' : ''}
+            {amount(inputs[focus] ?? m[focus], unit)}
+            <small> {unit}</small>
+          </strong>
+        </button>
+      )}
+      {!portrait && (
+        <div class="bottom-tools">
+          {legend}
+          {!simulation && !art && !guide && (!simple || expanded) && (
+            <div class="glass palette">
+              {finishes.map((f, i) => (
+                <button
+                  key={i}
+                  aria-label={f.name}
+                  title={f.name}
+                  aria-pressed={color === i}
+                  onClick={() => setColor(i)}
+                >
+                  <i style={{ backgroundColor: f.color }} />
+                </button>
+              ))}
+            </div>
+          )}
+          <div class="glass modes">
+            {art?.coverage && (
               <button
-                key={i}
-                aria-label={f.name}
-                title={f.name}
-                aria-pressed={color === i}
-                onClick={() => setColor(i)}
+                aria-label="显示人台"
+                title="显示人台"
+                aria-pressed={showBody}
+                onClick={() => setShowBody(!showBody)}
               >
-                <i style={{ backgroundColor: f.color }} />
+                <PersonStanding />
               </button>
-            ))}
+            )}
+            {inputs && !simulation && !art && !guide && (
+              <button
+                aria-label="尺寸标注"
+                title="尺寸标注"
+                aria-pressed={labels}
+                onClick={() => setLabels(!labels)}
+              >
+                <Tags />
+              </button>
+            )}
+            <button
+              aria-label={spin ? '暂停旋转' : '自动旋转'}
+              title={spin ? '暂停旋转' : '自动旋转'}
+              aria-pressed={spin}
+              onClick={() => {
+                const s = stage.current
+                if (!s) return
+                s.stop()
+                s.state.spin = !spin
+                s.refresh()
+                setSpin(!spin)
+                setView(0)
+              }}
+            >
+              {spin ? <Pause /> : <Rotate3D />}
+            </button>
+            <button title="复位视角" aria-label="复位视角" onClick={() => choose(0)}>
+              <RotateCcw />
+            </button>
           </div>
-        )}
-        <div class="glass modes">
-          {art?.coverage && (
-            <button
-              aria-label="显示人台"
-              title="显示人台"
-              aria-pressed={showBody}
-              onClick={() => setShowBody(!showBody)}
-            >
-              <PersonStanding />
-            </button>
-          )}
-          {inputs && !simulation && !art && !guide && (
-            <button
-              aria-label="尺寸标注"
-              title="尺寸标注"
-              aria-pressed={labels}
-              onClick={() => setLabels(!labels)}
-            >
-              <Tags />
-            </button>
-          )}
-          <button
-            aria-label={spin ? '暂停旋转' : '自动旋转'}
-            title={spin ? '暂停旋转' : '自动旋转'}
-            aria-pressed={spin}
-            onClick={() => {
-              const s = stage.current
-              if (!s) return
-              s.stop()
-              s.state.spin = !spin
-              s.refresh()
-              setSpin(!spin)
-              setView(0)
-            }}
-          >
-            {spin ? <Pause /> : <Rotate3D />}
-          </button>
-          <button title="复位视角" aria-label="复位视角" onClick={() => choose(0)}>
-            <RotateCcw />
-          </button>
         </div>
-      </div>
+      )}
     </section>
   )
 }

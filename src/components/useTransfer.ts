@@ -12,7 +12,7 @@ type Result = { job: Job; output: Ready }
 
 export function useTransfer(
   mesh: MeshData,
-  art: Design,
+  art: Design | undefined,
   trial: Trial | undefined,
   margin: number,
   format: Format,
@@ -29,7 +29,7 @@ export function useTransfer(
   }, [trial, pieces])
   const layout = fit && 'blank' in fit ? fit : undefined
   const draft = useMemo<Job | undefined>(() => {
-    if (!layout) return
+    if (!layout || !art) return
     const { cm, blank, lines } = layout
     return {
       source: art.source,
@@ -41,7 +41,7 @@ export function useTransfer(
     }
   }, [art, layout])
   const target = useMemo<Job | undefined>(() => {
-    if (!draft) return
+    if (!draft || !art) return
     const { size } = plan(art.source, scale, draft.cm)
     return format === draft.format &&
       size.width === draft.size.width &&
@@ -49,62 +49,68 @@ export function useTransfer(
       ? draft
       : { ...draft, format, size }
   }, [draft, scale, format])
-  const [preview, setPreview] = useState<Result>()
-  const [final, setFinal] = useState<Result>()
-  const [status, note] = useState<{ job: Job; progress: number; error?: string }>()
-  const controller = useRef<{ job: Job; aborter: AbortController } | undefined>(undefined)
-  const confirmed = final && final.job === target ? final : undefined
-  const fallback = preview && preview.job === draft ? preview : undefined
-  const result = confirmed ?? fallback
-  const output = result?.output
+  // The first file is a small, quick proof. The definitive file starts
+  // automatically, and can be inspected while looking at either page.
+  const [result, setResult] = useState<Result>()
+  const [status, note] = useState<{ target: Job; job: Job; progress: number; error?: string }>()
+  const [retry, again] = useState(0)
+  const controller = useRef<AbortController | undefined>(undefined)
+  const output =
+    result && (result.job === draft || result.job === target) ? result.output : undefined
   const done = result && result.job === target ? result.output : undefined
-  const running = status && (status.job === draft || status.job === target) ? status : undefined
+  const running = status && status.target === target ? status : undefined
   const active = running && !running.error ? running : undefined
   const error = layoutError ?? (fit && 'error' in fit ? fit.error : undefined) ?? running?.error
   const sheet = useMemo<Design | undefined>(
     () => (output?.flat && layout ? { ...output.flat, fitted: layout.lines } : undefined),
     [output, layout],
   )
-
-  async function process(job?: Job) {
-    if (!job) return
-    controller.current?.aborter.abort()
-    const task = (controller.current = { job, aborter: new AbortController() })
-    const { signal } = task.aborter
-    const progress = (v: number) => {
-      if (!signal.aborted) note({ job, progress: v })
-    }
-    progress(0)
-    try {
-      const value = await checkPrint(job, mesh, art.binding, { signal, progress })
-      signal.throwIfAborted()
-      if (job === draft) setPreview({ job, output: value })
-      else setFinal({ job, output: value })
+  useEffect(() => {
+    if (!target || !draft || !art) {
+      setResult(undefined)
       note(undefined)
-    } catch (e) {
-      if (!signal.aborted)
-        note({ job, progress: 0, error: e instanceof Error ? e.message : '转印失败，请重试。' })
-    } finally {
-      if (controller.current === task) controller.current = undefined
+      return
     }
-  }
-  useEffect(() => {
-    setFinal(undefined)
-    setPreview(undefined)
-    note(undefined)
-    void process(draft)
-    return () => controller.current?.aborter.abort()
-  }, [draft])
-  useEffect(() => {
-    // The previous render's status may still refer to another paper.
-    // Only cancel the live task if the user actually replaced its target.
-    const job = controller.current?.job
-    if (job && job !== draft && job !== target) cancel()
-  }, [target])
+    const next = target,
+      design = art
+    const job = new AbortController()
+    controller.current = job
+    const { signal } = job
+    const first = result && result.job === draft && draft !== target ? undefined : draft
+    async function renderFile(page: Job) {
+      const progress = (v: number) => {
+        if (!signal.aborted) note({ target: next, job: page, progress: v })
+      }
+      progress(0)
+      try {
+        const value = await checkPrint(page, mesh, design.binding, { signal, progress })
+        signal.throwIfAborted()
+        setResult({ job: page, output: value })
+        return true
+      } catch (e) {
+        if (!signal.aborted && page === next)
+          note({
+            target: next,
+            job: page,
+            progress: 0,
+            error: e instanceof Error ? e.message : '展开失败，请重试。',
+          })
+        return false
+      }
+    }
+    async function start() {
+      // Skip a failed optional preview. Only the requested final output
+      // can authorize a download, even if both checks used the same pixels.
+      if (first && first !== next) await renderFile(first)
+      if (!signal.aborted && (await renderFile(next)) && !signal.aborted) note(undefined)
+    }
+    if (!result || result.job !== draft) setResult(undefined)
+    void start()
+    return () => job.abort()
+  }, [draft, target, retry])
   function cancel() {
-    controller.current?.aborter.abort()
-    controller.current = undefined
-    note(undefined)
+    controller.current?.abort()
+    if (target) note({ target, job: target, progress: 0, error: '已停止生成版图。' })
   }
   return {
     layout,
@@ -113,12 +119,12 @@ export function useTransfer(
     done,
     error,
     active,
-    preparing: trial && !fit && !layoutError,
-    previewing: !!active && active.job === draft,
+    // The layout can become available one frame before the worker starts.
+    // Never show the Retry action during that normal hand-off.
+    preparing: (!!trial && !fit && !layoutError) || (!!target && !done && !running),
+    previewing: !!active && active.job === draft && draft !== target,
     target,
-    draft,
     cancel,
-    prepare: () => process(target),
-    retry: () => process(running?.job ?? draft),
+    retry: () => again((n) => n + 1),
   }
 }

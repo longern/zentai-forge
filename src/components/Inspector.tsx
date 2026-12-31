@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import {
   ChevronRight,
   ChevronDown,
-  ChevronUp,
   ChevronLeft,
   Download,
   Minus,
@@ -12,7 +11,15 @@ import {
   CircleX,
   Ruler,
 } from 'lucide-preact'
-import { common, groups, fields, invalid, keys, type Key, type Inputs } from '../engine/measurements'
+import {
+  common,
+  groups,
+  fields,
+  invalid,
+  keys,
+  type Key,
+  type Inputs,
+} from '../engine/measurements'
 import type { MeshData } from '../engine/mesh'
 import { amount, type Unit } from './StudioView'
 import MeasureIcon from './MeasureIcon'
@@ -20,9 +27,9 @@ import MeasurementDiagram from './MeasurementDiagram'
 
 interface Props {
   mobile: boolean
-  full: boolean
   reset: boolean
   setReset: (show: boolean) => void
+  clear: () => Promise<boolean>
   inputs: Inputs
   mesh: MeshData
   preview: (v?: Inputs) => void
@@ -34,8 +41,8 @@ interface Props {
   setUnit: (v: Unit) => void
   focus?: Key
   pick: (k?: Key) => void
+  confirmed: boolean
   download: () => void
-  expand: () => void
   busy: boolean
   fitting: boolean
 }
@@ -136,7 +143,11 @@ function Editor({
           mesh={mesh}
           showBody={showBody}
           reading={
-            !value.trim() ? '≈ ' + estimate + ' ' + unit : inRange ? amount(cm, unit) + ' ' + unit : '—'
+            !value.trim()
+              ? '≈ ' + estimate + ' ' + unit
+              : inRange
+                ? amount(cm, unit) + ' ' + unit
+                : '—'
           }
         />
         <p class="measure-tip">{tip}</p>
@@ -213,10 +224,10 @@ function Editor({
 }
 
 export function Inspector(props: Props) {
-  const { inputs, mesh, change, unit, setUnit, focus, pick, download, expand, busy, fitting } = props
+  const { inputs, mesh, change, unit, setUnit, focus, pick, download, busy, fitting } = props
   const [tab, setTab] = useState(0)
   const [search, searchFor] = useState('')
-  const { mobile, reset, setReset, selected } = props
+  const { mobile, reset, setReset } = props
   const filter = search.trim().toLowerCase()
   const filled = keys.filter((k) => inputs[k] !== undefined)
   const sections: [string, Key[]][] =
@@ -233,29 +244,25 @@ export function Inspector(props: Props) {
   const order = sections.flatMap(([, items]) => items)
   // Keep the list mounted to preserve the scroll position when returning.
   const list = useRef<HTMLDivElement>(null)
-  // A pull up from the short list opens the searchable directory. Explicit
-  // tab choices remain available while the sheet is already open.
-  useLayoutEffect(() => {
-    if (mobile && props.full && tab === 0) select(1)
-  }, [props.full])
-  // Keep the pinned row visible as the sheet shrinks after Done. Use the
+  // Keep the selected row visible after Done. Use the
   // scroll container only, so this never moves the page under the keyboard.
   useLayoutEffect(() => {
     const box = list.current
-    if (!box || focus || !props.selected || props.full) return
+    if (!box || focus || !props.selected) return
     const row = box.querySelector<HTMLElement>('[aria-current="true"]')
     if (!row) return
     const observer = new ResizeObserver(() => {
       const bounds = box.getBoundingClientRect()
       const item = row.getBoundingClientRect()
       if (bounds.height < item.height || box.closest('.peek, [data-dragging]')) return
-      const top = bounds.top + (tab === 0 ? 0 : Math.min(35, Math.max(0, bounds.height - item.height)))
+      const top =
+        bounds.top + (tab === 0 ? 0 : Math.min(35, Math.max(0, bounds.height - item.height)))
       if (item.bottom > bounds.bottom) box.scrollTop += item.bottom - bounds.bottom
       else if (item.top < top) box.scrollTop -= top - item.top
     })
     observer.observe(box)
     return () => observer.disconnect()
-  }, [focus, props.selected, tab, props.full])
+  }, [focus, props.selected, tab])
   // Mobile Safari keeps the layout viewport tall while the keyboard covers
   // it. Keep Done, the focused field and the next-item control reachable.
   useLayoutEffect(() => {
@@ -276,7 +283,6 @@ export function Inspector(props: Props) {
     }
   }, [])
   function select(t: number) {
-    if (t !== 0) expand()
     setTab(t)
     searchFor('')
     if (list.current) list.current.scrollTop = 0
@@ -300,20 +306,6 @@ export function Inspector(props: Props) {
                   <option value="in">英寸 (in)</option>
                 </select>
               </label>
-              <span class="peek-reading">
-                {selected ? (
-                  <>
-                    {fields[selected][0]}{' '}
-                    <strong>
-                      {inputs[selected] === undefined && '≈ '}
-                      {amount(inputs[selected] ?? mesh.values[selected], unit)} {unit}
-                    </strong>
-                  </>
-                ) : (
-                  '已填 ' + filled.length + ' / ' + keys.length
-                )}
-                <ChevronUp size={16} />
-              </span>
             </>
           ) : (
             <div class="units" aria-label="单位">
@@ -339,10 +331,15 @@ export function Inspector(props: Props) {
               type="search"
               aria-label="搜索尺寸"
               placeholder="搜索尺寸或部位"
-              onFocus={expand}
               value={search}
               onInput={(e) => {
-                searchFor(e.currentTarget.value)
+                const text = e.currentTarget.value
+                searchFor(text)
+                const query = text.trim().toLowerCase()
+                const matches = keys.filter(
+                  (k) => fields[k][0] === query || k.toLowerCase() === query,
+                )
+                if (matches.length === 1) props.pin(matches[0])
                 if (list.current) list.current.scrollTop = 0
               }}
             />
@@ -353,7 +350,7 @@ export function Inspector(props: Props) {
             )}
           </div>
         )}
-        <div ref={list} class="panel-scroll measure-scroll">
+        <div ref={list} class={'panel-scroll measure-scroll' + (tab === 0 ? ' frequent' : '')}>
           {sections.map(
             ([title, items]) =>
               items.length > 0 && (
@@ -370,7 +367,9 @@ export function Inspector(props: Props) {
                         key={k}
                         onClick={() => pick(k)}
                         disabled={busy}
-                        aria-label={label + '，' + (auto ? '自动估算' : '已填写') + shown + ' ' + unit}
+                        aria-label={
+                          label + '，' + (auto ? '自动估算' : '已填写') + shown + ' ' + unit
+                        }
                       >
                         <MeasureIcon name={k} />
                         {label}
@@ -394,7 +393,7 @@ export function Inspector(props: Props) {
               </button>
             </div>
           )}
-          {mobile && order.length > 0 && <p class="estimate-key">≈ 表示自动估算</p>}
+
           {tab === 0 && (
             <button class="all-sizes" onClick={() => select(1)}>
               查看全部 {keys.length} 项<ChevronRight size={16} />
@@ -402,15 +401,17 @@ export function Inspector(props: Props) {
           )}
         </div>
         <footer class="actions">
-          {!mobile && (
+          {mobile ? (
+            <p class="estimate-key">≈ 自动估算　·　尺寸只保存在本机</p>
+          ) : (
             <div class="measure-notes">
               <span>≈ 表示自动估算</span>
-              {filled.length > 0 && <button onClick={() => setReset(true)}>清空已填尺寸</button>}
+              {filled.length > 0 && <button onClick={() => setReset(true)}>清空尺寸和版型</button>}
             </div>
           )}
           <button class="primary" onClick={download} disabled={busy || fitting}>
-            <Download size={20} />
-            {busy ? '正在生成…' : '下载标准 GLB'}
+            {!props.confirmed && <Download size={20} />}
+            {busy ? '正在生成模型…' : props.confirmed ? '继续上传设计' : '确认并下载标准 GLB'}
           </button>
         </footer>
       </div>
@@ -421,11 +422,11 @@ export function Inspector(props: Props) {
             class="dialog"
             role="alertdialog"
             aria-modal="true"
-            aria-label="清空已填尺寸"
+            aria-label="清空尺寸和版型"
             onClick={(e) => e.stopPropagation()}
           >
-            <h2>清空已填尺寸？</h2>
-            <p>本机已填的 {filled.length} 项尺寸将恢复为自动估算。</p>
+            <h2>清空尺寸和版型？</h2>
+            <p>这台设备上保存的尺寸和版型将被移除，当前设计也会关闭。</p>
             <div>
               <button autoFocus onClick={() => setReset(false)}>
                 取消
@@ -433,7 +434,7 @@ export function Inspector(props: Props) {
               <button
                 class="danger"
                 onClick={async () => {
-                  if (await change({})) {
+                  if (await props.clear()) {
                     setReset(false)
                     select(0)
                   }

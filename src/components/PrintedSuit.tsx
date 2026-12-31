@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useState } from 'preact/hooks'
+import { useLayoutEffect, useMemo, useState, useEffect } from 'preact/hooks'
 import { ChevronDown, Focus, Scan, ScanLine, Shirt, StretchHorizontal } from 'lucide-preact'
 import type { Artwork, Design } from '../engine/art'
 import type { Readback } from '../print/plan'
@@ -11,17 +11,20 @@ import {
   type StretchTarget,
 } from '../print/stretch'
 import StretchReview from './StretchReview'
+import type { ComponentChildren } from 'preact'
 import type { Field } from '../simulation/field'
 import { wornSeam } from '../simulation/sewn/labels'
 import { atClosure } from '../simulation/sewn/frames'
 import type { Trial } from '../simulation/sewn/trial'
 import { overlay, type Proof } from '../print/proof'
 
-export type PrintView = Artwork & { field?: Field; sheet?: Design; zoom?: Field['focus'] }
+export type PrintView = Artwork & { field?: Field; complete?: boolean; zoom?: Field['focus'] }
 
 type Props = {
   art: Design
-  active: boolean
+  reset: number
+  details: () => void
+  children?: ComponentChildren
   trial: Trial
   proof?: Proof
   net?: Float32Array
@@ -77,7 +80,9 @@ function framePart(part: Part, trial: Trial): Field['focus'] {
 
 export default function PrintedSuit({
   art,
-  active,
+  reset,
+  details,
+  children,
   trial,
   proof,
   net,
@@ -101,14 +106,13 @@ export default function PrintedSuit({
   const pressure = layer === 'load' && spot ? trial.report.load : undefined
   const close = useMemo(() => framePart(part, trial), [part, trial])
   const frame = useMemo(() => {
-    if (!active || layer !== 'art' || stage === 1) return
+    if (layer !== 'art' || stage === 1) return
     return atClosure(trial, stage * (trial.waypoint ? 3 : 2))
-  }, [active, trial, layer, stage])
+  }, [trial, layer, stage])
   const detail = useMemo(() => {
-    if (active && layer === 'stretch' && target) return stretchDetail(trial, target)
-  }, [active, layer, trial, target])
+    if (layer === 'stretch' && target) return stretchDetail(trial, target)
+  }, [layer, trial, target])
   const preview = useMemo(() => {
-    if (!active) return
     try {
       if (layer === 'source') return { art }
       if (layer === 'errors' || layer === 'distortion')
@@ -129,12 +133,15 @@ export default function PrintedSuit({
     } catch (e) {
       return { error: e instanceof Error ? e.message : '无法显示试穿效果。' }
     }
-  }, [active, art, trial, layer, seam, frame, detail, pressure, net, readback, proof])
+  }, [art, trial, layer, seam, frame, detail, pressure, net, readback, proof])
   useLayoutEffect(() => {
-    if (!active) return
-    show(preview?.art ? { ...preview.art, zoom: close } : undefined)
+    show(
+      preview?.art
+        ? { ...preview.art, zoom: close, complete: layer === 'art' && stage === 1 }
+        : undefined,
+    )
     return () => show()
-  }, [active, preview, close, show])
+  }, [preview, close, show, layer, stage])
   function change(next: Layer) {
     locatePressure(false)
     styleAs(next)
@@ -157,9 +164,22 @@ export default function PrintedSuit({
     seek(1)
     reveal()
   }
-  if (!active) return null
+  useEffect(() => {
+    if (reset) {
+      change('art')
+      select(-2)
+    }
+  }, [reset])
   return (
-    <section class="garment" aria-label="试穿效果">
+    <section class="garment" aria-label="缝合检查">
+      <div class="fit-tabs" role="group" aria-label="对照图案">
+        <button aria-pressed={layer === 'source'} onClick={() => change('source')}>
+          原设计
+        </button>
+        <button aria-pressed={layer === 'art'} disabled={!ink} onClick={() => change('art')}>
+          缝合后
+        </button>
+      </div>
       {preview?.error && (
         <p role="alert" class="error">
           {preview.error}
@@ -181,185 +201,195 @@ export default function PrintedSuit({
             ))}
           </select>
         </label>
-        <label class="pocket">
-          <Shirt size={17} />
-          {layer === 'source'
-            ? '原设计'
-            : layer === 'errors'
-              ? '色差'
-              : layer === 'distortion'
-                ? '形变'
-                : layers[layer]}{' '}
-          <ChevronDown size={14} />
-          <select
-            aria-label="显示内容"
-            value={layer}
-            onChange={(e) => change(e.currentTarget.value as Layer)}
-          >
-            {(Object.keys(layers) as PrintedLayer[]).map((k) => (
-              <option key={k} value={k} disabled={k === 'art' && !ink}>
-                {layers[k]}
-              </option>
-            ))}
-            <option value="source">原设计</option>
-            {ink && (
-              <optgroup label="在原设计上标出">
-                <option value="errors">色差</option>
-                <option value="distortion">形变</option>
-              </optgroup>
-            )}
-          </select>
-        </label>
-        {ink ? (
-          <button
-            class="compare-suit"
-            aria-pressed={layer === 'source'}
-            onClick={() => change(layer === 'source' ? 'art' : 'source')}
-          >
-            {layer === 'source' ? '看试穿' : '看原设计'}
-          </button>
-        ) : (
-          <button
-            class="compare-suit"
-            onClick={() => change(layer === 'pieces' ? 'source' : 'pieces')}
-          >
-            {layer === 'pieces' ? '看原设计' : '看裁片'}
-          </button>
-        )}
+        <button
+          class="quick-seams"
+          aria-pressed={!compare && seam !== -2}
+          onClick={() => {
+            if (compare || layer !== 'art') change('art')
+            select(!compare && seam !== -2 ? -2 : -1)
+            reveal()
+          }}
+        >
+          <ScanLine size={17} />
+          {!compare && seam !== -2 ? '隐藏缝线' : '显示缝线'}
+        </button>
       </div>
-      {layer === 'stretch' || layer === 'load' ? (
-        <>
-          <div class="suit-key">
-            <span>0</span>
-            <i />
-            <span>{layer === 'stretch' ? '拉长 50% 及以上' : '3 kPa 以上'}</span>
-          </div>
-          {pressure ? (
-            <>
-              <div class="fit-row">
-                <strong>{pressure.hotspot.zone} · 压力最高</strong>
-                <button onClick={() => choosePart('all')}>查看全身</button>
-              </div>
-              <details class="readings">
-                <summary>
-                  查看压力估算<span>约 {pressure.peak.toFixed(2)} kPa</span>
-                </summary>
-                <p>黄圈标出站立时估算压力最高的点。单点数值受网格疏密影响，实际压力需试穿测量。</p>
-                {pressure.hotspot.patches.map((patch) => (
-                  <div key={patch.radiusMm} class="fit-row">
-                    <span>周围 {patch.radiusMm} 毫米内平均</span>
-                    <span>
-                      {patch.nodes > 1 ? patch.meanKPa.toFixed(2) + ' kPa' : '仅一个测点'}
-                    </span>
-                  </div>
-                ))}
-              </details>
-            </>
-          ) : layer === 'load' ? (
-            <p>暖色区域受力更大。颜色来自静止站姿的估算，实际压力需试穿测量。</p>
-          ) : null}
-        </>
-      ) : layer === 'errors' && proof ? (
-        <p>橙红色表示有采样点与原图颜色不符，共 {proof.overall.failed.toLocaleString()} 个点。</p>
-      ) : layer === 'distortion' ? (
-        <p>橙红色标出图案摊平后变形较大的位置。想看哪里最紧，请选「拉伸」。</p>
-      ) : null}
-      {detail && (
-        <>
-          <div class="fit-row">
-            <strong>{detail.row?.title ?? '局部拉伸'}</strong>
-            <button onClick={() => review()}>查看全身</button>
-          </div>
-          {detail.peak && (
-            <p>
-              这里拉伸最多。10 厘米的布相当于拉到 {(10 * (1 + detail.peak.extension)).toFixed(1)}{' '}
-              厘米。
-            </p>
-          )}
-          <details class="readings">
-            <summary>查看测量数据</summary>
-            <StretchReview detail={detail} change={review} />
-          </details>
-        </>
-      )}
-      {layer === 'art' && trial.report.digitalPass && (
-        <label class="progress-sew">
-          <button type="button" onClick={() => seek(stage === 1 ? 0 : 1)}>
-            {stage === 1 ? '拆开' : '缝合'}
-          </button>
-          <input
-            aria-label="缝合进度"
-            type="range"
-            min="0"
-            max="1"
-            step=".005"
-            value={stage}
-            onInput={(e) => seek(+e.currentTarget.value)}
-          />
-          <span>
-            {stage === 1 ? '已缝合' : stage === 0 ? '已拆开' : (frame?.label ?? '缝合中')}
-          </span>
-        </label>
-      )}
-      <div class="inspect-extra">
-        {layer === 'load' ? (
-          !spot && (
+      <details
+        class="readings expert-check"
+        onToggle={(e) => {
+          if (e.currentTarget.open) details()
+        }}
+      >
+        <summary>更多检查</summary>
+        <div class="inspect-tools">
+          <label class="pocket">
+            <Shirt size={17} />
+            {layer === 'source'
+              ? '原设计'
+              : layer === 'errors'
+                ? '色差'
+                : layer === 'distortion'
+                  ? '形变'
+                  : layers[layer]}{' '}
+            <ChevronDown size={14} />
+            <select
+              aria-label="显示内容"
+              value={layer}
+              onChange={(e) => change(e.currentTarget.value as Layer)}
+            >
+              {(Object.keys(layers) as PrintedLayer[]).map((k) => (
+                <option key={k} value={k} disabled={k === 'art' && !ink}>
+                  {layers[k]}
+                </option>
+              ))}
+              <option value="source">原设计</option>
+              {ink && (
+                <optgroup label="在原设计上标出">
+                  <option value="errors">色差</option>
+                  <option value="distortion">形变</option>
+                </optgroup>
+              )}
+            </select>
+          </label>
+          <span class="expert-caption">显示内容</span>
+        </div>
+        {layer === 'stretch' || layer === 'load' ? (
+          <>
+            <div class="suit-key">
+              <span>0</span>
+              <i />
+              <span>{layer === 'stretch' ? '拉长 50% 及以上' : '3 kPa 以上'}</span>
+            </div>
+            {pressure ? (
+              <>
+                <div class="fit-row">
+                  <strong>{pressure.hotspot.zone} · 压力最高</strong>
+                  <button onClick={() => choosePart('all')}>查看全身</button>
+                </div>
+                <details class="readings">
+                  <summary>
+                    查看压力估算<span>约 {pressure.peak.toFixed(2)} kPa</span>
+                  </summary>
+                  <p>
+                    黄圈标出站立时估算压力最高的点。单点数值受网格疏密影响，实际压力需试穿测量。
+                  </p>
+                  {pressure.hotspot.patches.map((patch) => (
+                    <div key={patch.radiusMm} class="fit-row">
+                      <span>周围 {patch.radiusMm} 毫米内平均</span>
+                      <span>
+                        {patch.nodes > 1 ? patch.meanKPa.toFixed(2) + ' kPa' : '仅一个测点'}
+                      </span>
+                    </div>
+                  ))}
+                </details>
+              </>
+            ) : layer === 'load' ? (
+              <p>暖色区域受力更大。颜色来自静止站姿的估算，实际压力需试穿测量。</p>
+            ) : null}
+          </>
+        ) : layer === 'errors' && proof ? (
+          <p>橙红色表示有采样点与原图颜色不符，共 {proof.overall.failed.toLocaleString()} 个点。</p>
+        ) : layer === 'distortion' ? (
+          <p>橙红色标出图案摊平后变形较大的位置。想看哪里最紧，请选「拉伸」。</p>
+        ) : null}
+        {detail && (
+          <>
+            <div class="fit-row">
+              <strong>{detail.row?.title ?? '局部拉伸'}</strong>
+              <button onClick={() => review()}>查看全身</button>
+            </div>
+            {detail.peak && (
+              <p>
+                这里拉伸最多。10 厘米的布相当于拉到 {(10 * (1 + detail.peak.extension)).toFixed(1)}{' '}
+                厘米。
+              </p>
+            )}
+            <details class="readings">
+              <summary>查看测量数据</summary>
+              <StretchReview detail={detail} change={review} />
+            </details>
+          </>
+        )}
+        {layer === 'art' && trial.report.digitalPass && (
+          <label class="progress-sew">
+            <button type="button" onClick={() => seek(stage === 1 ? 0 : 1)}>
+              {stage === 1 ? '拆开' : '缝合'}
+            </button>
+            <input
+              aria-label="缝合进度"
+              type="range"
+              min="0"
+              max="1"
+              step=".005"
+              value={stage}
+              onInput={(e) => seek(+e.currentTarget.value)}
+            />
+            <span>
+              {stage === 1 ? '已缝合' : stage === 0 ? '已拆开' : (frame?.label ?? '缝合中')}
+            </span>
+          </label>
+        )}
+        <div class="inspect-extra">
+          {layer === 'load' ? (
+            !spot && (
+              <button
+                onClick={() => {
+                  choosePart('all')
+                  locatePressure(true)
+                }}
+              >
+                <Focus size={18} />
+                查看受力点
+              </button>
+            )
+          ) : (
             <button
-              onClick={() => {
-                choosePart('all')
-                locatePressure(true)
+              onClick={() => review(detail ? undefined : 'peak')}
+              disabled={!!detail && !!detail.peak}
+            >
+              <StretchHorizontal size={18} />
+              {detail?.peak ? '已定位' : '查看最紧处'}
+            </button>
+          )}
+          <label class="pocket">
+            <ScanLine size={16} />
+            {!compare && (seam !== -2 || detail?.row) ? '已显示缝线' : '查看缝线'}{' '}
+            <ChevronDown size={14} />
+            <select
+              aria-label="成衣缝线"
+              value={String(compare ? -2 : (detail?.row?.seam ?? seam))}
+              onChange={(e) => {
+                const next = +e.currentTarget.value
+                locatePressure(false)
+                if (layer === 'stretch' && next >= 0) return review(tightestStep(trial, next))
+                if (compare) change(ink ? 'art' : 'pieces')
+                zoom('all')
+                locate(undefined)
+                select(next)
+                reveal()
               }}
             >
-              <Focus size={18} />
-              查看受力点
-            </button>
-          )
-        ) : (
-          <button
-            onClick={() => review(detail ? undefined : 'peak')}
-            disabled={!!detail && !!detail.peak}
-          >
-            <StretchHorizontal size={18} />
-            {detail?.peak ? '已定位' : '查看最紧处'}
-          </button>
-        )}
-        <label class="pocket">
-          <ScanLine size={16} />
-          {!compare && (seam !== -2 || detail?.row) ? '已显示缝线' : '查看缝线'}{' '}
-          <ChevronDown size={14} />
-          <select
-            aria-label="成衣缝线"
-            value={String(compare ? -2 : (detail?.row?.seam ?? seam))}
-            onChange={(e) => {
-              const next = +e.currentTarget.value
-              locatePressure(false)
-              if (layer === 'stretch' && next >= 0) return review(tightestStep(trial, next))
-              if (compare) change(ink ? 'art' : 'pieces')
-              zoom('all')
-              locate(undefined)
-              select(next)
-              reveal()
-            }}
-          >
-            <option value="-2">隐藏缝线</option>
-            <option value="-1">全部缝线</option>
-            {trial.block.seams.map(({ key }, i) => (
-              <option key={key} value={i}>
-                {wornSeam(key)}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      {!compare && !detail && seam >= 0 && (
-        <div class="fit-row">
-          <span>{wornSeam(trial.block.seams[seam].key)}</span>
-          <button onClick={() => review(tightestStep(trial, seam))}>
-            <Focus size={16} />
-            看拉伸
-          </button>
+              <option value="-2">隐藏缝线</option>
+              <option value="-1">全部缝线</option>
+              {trial.block.seams.map(({ key }, i) => (
+                <option key={key} value={i}>
+                  {wornSeam(key)}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
-      )}
+        {!compare && !detail && seam >= 0 && (
+          <div class="fit-row">
+            <span>{wornSeam(trial.block.seams[seam].key)}</span>
+            <button onClick={() => review(tightestStep(trial, seam))}>
+              <Focus size={16} />
+              看拉伸
+            </button>
+          </div>
+        )}
+        {children}
+      </details>
     </section>
   )
 }
