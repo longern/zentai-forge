@@ -13,6 +13,7 @@ import {
 } from 'lucide-preact'
 import {
   common,
+  matchingSizes,
   groups,
   fields,
   invalid,
@@ -31,6 +32,7 @@ interface Props {
   setReset: (show: boolean) => void
   clear: () => Promise<boolean>
   inputs: Inputs
+  warning: string
   mesh: MeshData
   preview: (v?: Inputs) => void
   selected?: Key
@@ -48,6 +50,7 @@ interface Props {
 }
 
 function Editor({
+  warning,
   inputs,
   mesh,
   preview,
@@ -120,7 +123,7 @@ function Editor({
         updated[focus] = cm
       }
       const message = invalid(updated)
-      if (message) return setError(message)
+      if (message && !warning) return setError(message)
       if (!(await change(updated))) return setError('与其他尺寸不匹配，请检查测量位置和数值。')
     }
     if (!next) pin(focus)
@@ -225,22 +228,18 @@ function Editor({
 
 export function Inspector(props: Props) {
   const { inputs, mesh, change, unit, setUnit, focus, pick, download, busy, fitting } = props
-  const [tab, setTab] = useState(0)
+  const [tab, setTab] = useState(() =>
+    props.warning ? 2 : focus && !common.includes(focus) ? 1 : 0,
+  )
   const [search, searchFor] = useState('')
   const { mobile, reset, setReset } = props
-  const filter = search.trim().toLowerCase()
   const filled = keys.filter((k) => inputs[k] !== undefined)
   const sections: [string, Key[]][] =
     tab === 0
       ? [['常用', common]]
-      : groups.map(([title, items]) => [
-          title,
-          items.filter((k) =>
-            tab === 2
-              ? inputs[k] !== undefined
-              : [fields[k][0], k.toLowerCase(), title].some((s) => s.includes(filter)),
-          ),
-        ])
+      : tab === 1
+        ? matchingSizes(search)
+        : groups.map(([title, items]) => [title, items.filter((k) => inputs[k] !== undefined)])
   const order = sections.flatMap(([, items]) => items)
   // Keep the list mounted to preserve the scroll position when returning.
   const list = useRef<HTMLDivElement>(null)
@@ -262,7 +261,7 @@ export function Inspector(props: Props) {
     })
     observer.observe(box)
     return () => observer.disconnect()
-  }, [focus, props.selected, tab])
+  }, [focus, props.selected, tab, search])
   // Mobile Safari keeps the layout viewport tall while the keyboard covers
   // it. Keep Done, the focused field and the next-item control reachable.
   useLayoutEffect(() => {
@@ -282,6 +281,11 @@ export function Inspector(props: Props) {
       app.style.removeProperty('--visible-height')
     }
   }, [])
+  function checkDraft() {
+    select(2)
+    const named = filled.find((k) => props.warning.includes(fields[k][0]))
+    pick(named ?? filled[0])
+  }
   function select(t: number) {
     setTab(t)
     searchFor('')
@@ -336,10 +340,13 @@ export function Inspector(props: Props) {
                 const text = e.currentTarget.value
                 searchFor(text)
                 const query = text.trim().toLowerCase()
-                const matches = keys.filter(
-                  (k) => fields[k][0] === query || k.toLowerCase() === query,
-                )
-                if (matches.length === 1) props.pin(matches[0])
+                if (query) {
+                  const matches = matchingSizes(query).flatMap(([, items]) => items)
+                  const first =
+                    matches.find((k) => fields[k][0] === query || k.toLowerCase() === query) ??
+                    matches[0]
+                  if (first) props.pin(first)
+                }
                 if (list.current) list.current.scrollTop = 0
               }}
             />
@@ -401,7 +408,11 @@ export function Inspector(props: Props) {
           )}
         </div>
         <footer class="actions">
-          {mobile ? (
+          {props.warning ? (
+            <p class="estimate-key draft-notice" role="alert">
+              参考人台 · {props.warning}
+            </p>
+          ) : mobile ? (
             <p class="estimate-key">≈ 自动估算　·　尺寸只保存在本机</p>
           ) : (
             <div class="measure-notes">
@@ -409,10 +420,16 @@ export function Inspector(props: Props) {
               {filled.length > 0 && <button onClick={() => setReset(true)}>清空尺寸和版型</button>}
             </div>
           )}
-          <button class="primary" onClick={download} disabled={busy || fitting}>
-            {!props.confirmed && <Download size={20} />}
-            {busy ? '正在生成模型…' : props.confirmed ? '继续上传设计' : '确认并下载标准 GLB'}
-          </button>
+          {props.warning ? (
+            <button class="primary" onClick={checkDraft} disabled={busy || fitting}>
+              核对已填尺寸
+            </button>
+          ) : (
+            <button class="primary" onClick={download} disabled={busy || fitting}>
+              {!props.confirmed && <Download size={20} />}
+              {busy ? '正在生成模型…' : props.confirmed ? '继续上传设计' : '确认并下载标准 GLB'}
+            </button>
+          )}
         </footer>
       </div>
       {focus && <Editor {...props} focus={focus} order={order.includes(focus) ? order : common} />}

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
+import type { Key } from '../engine/measurements'
 import type { ComponentChildren } from 'preact'
 import { Box, CircleAlert, Download, RotateCw, ScanLine, Shirt, X } from 'lucide-preact'
 import { download, type Design } from '../engine/art'
@@ -8,7 +9,7 @@ import { presets, plan, type Format } from '../print/plan'
 import type { GuideMode } from '../print/guides'
 import { exportGuides, saveChecked, canSaveDirectly, type Controls } from '../print/client'
 import { sewnPrintGLB } from '../print/sewn'
-import { Option, Result, TrialDetails, issue, rejected } from './PrintDetails'
+import { Option, Result, TrialDetails, rejected } from './PrintDetails'
 import type { PatternState } from './usePattern'
 import { allowExport } from './flow'
 import './print.css'
@@ -22,7 +23,7 @@ type Props = {
   details: () => void
   art: Design
   back: () => void
-  measure: () => void
+  measure: (key?: Key) => void
   inspect: () => void
   busy: boolean
   error: string
@@ -87,17 +88,9 @@ export default function PrintPanel({
   const file = done?.proof.ok && fit.valid ? done.file : undefined
   const fail = done && !done.proof.ok
   const working = busy || !!active || fit.running || !!preparing
-  const pair = fit.selected
-  const failed =
-    pair &&
-    (!pair.contact.report.digitalPass
-      ? pair.contact
-      : !pair.supported.report.digitalPass
-        ? pair.supported
-        : undefined)
   const problem = fit.error || transfer.error || error
   const message =
-    problem || (!working && failed ? issue(failed.report) : fail ? rejected(done.proof) : '')
+    problem || (!working && fit.warning ? fit.warning.message : fail ? rejected(done.proof) : '')
   // The review has to show the exact, verified readback from the current
   // job, after the renderer has actually displayed the closed garment.
   const rendered = !!(done && frame?.complete && frame.readback === done.readback)
@@ -205,8 +198,8 @@ export default function PrintPanel({
     )
   } else if (!fit.valid) {
     action = (
-      <button class="primary" onClick={measure}>
-        检查身体尺寸
+      <button class="primary" onClick={() => measure(fit.warning?.key)}>
+        {fit.checkLabel}
       </button>
     )
   } else if (!layout) {
@@ -252,6 +245,7 @@ export default function PrintPanel({
       <CircleAlert />
       <div>
         <strong>{message}</strong>
+        {fit.warning && !problem && <p>尺寸无误时，可在「印花设置」中核对面料。</p>}
         {fail && <p>印花文件没有通过检查，暂时无法保存。</p>}
       </div>
     </div>

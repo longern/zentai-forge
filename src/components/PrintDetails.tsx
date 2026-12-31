@@ -1,23 +1,9 @@
 import type { ComponentChildren } from 'preact'
 import { ChevronDown, RotateCw } from 'lucide-preact'
-import type { Trial } from '../simulation/sewn/trial'
+import { fitIssue } from './fitIssue'
 import { panelNames, wornSeam } from '../simulation/sewn/labels'
 import type { Proof } from '../print/proof'
 import type useFitting from './useFitting'
-
-export function issue(r: Trial['report']) {
-  if (r.closed.body || r.open.body || !r.coverage.enclosed)
-    return '有些地方没能包住身体，暂时无法判断松紧。'
-  if (r.open.self || r.closed.self || r.closed.reversed)
-    return '有些裁片叠在了一起，暂时无法判断松紧。'
-  if (Math.max(r.closed.peak, r.open.peak) > r.thresholds.extensionMax)
-    return '部分位置拉得太紧，可能影响活动。'
-  if (r.seams.maxFeed > r.thresholds.feedMax || r.seams.gapMax > r.thresholds.gapMaxMm)
-    return '部分缝边长短相差过大，直接缝合可能起皱。'
-  if (!r.corePass) return '胸、腰或臀部的松紧不合适。'
-  if (!r.bandPass) return '领口或四肢的松紧不合适。'
-  return '还无法确认所有裁片都能顺利缝合。'
-}
 
 export function rejected(proof: Proof) {
   const invalid = proof.hands.find((h) => !h.paired)
@@ -189,7 +175,7 @@ export function TrialDetails({
               ...new Set(
                 [pair.supported, pair.contact]
                   .filter((t) => !t.report.digitalPass)
-                  .map((t) => issue(t.report)),
+                  .map((t) => fitIssue(t.report).message),
               ),
             ].map((m) => <p class="warn">{m}</p>)}
           {!!r?.tightAnkles.length && <p>脚踝比常规目标更紧，仍在设定的拉伸范围内。</p>}

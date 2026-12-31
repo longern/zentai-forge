@@ -5,6 +5,8 @@ import type { Fabric } from '../simulation/stitch'
 import { runRevision, runTrial } from '../simulation/sewn/client'
 import { materialSupport } from '../simulation/sewn/criteria'
 import { checkPrintScale } from '../print/sewn'
+import { fields } from '../engine/measurements'
+import { fitIssue } from './fitIssue'
 import type { Pair } from '../simulation/sewn/savedFit'
 
 type Action = 'reuse' | 'solve'
@@ -72,6 +74,10 @@ export default function useFitting(
   const current = job && status?.job === job ? status : undefined
   const data = model?.cache.get(fabric)
   const selected = data?.pair ?? current?.failed
+  const failed = current?.failed
+  const warning =
+    failed &&
+    fitIssue(failed.contact.report.digitalPass ? failed.supported.report : failed.contact.report)
   function command(kind: Action) {
     if (kind === 'solve') model?.cache.delete(fabric)
     run({ model, fabric, kind })
@@ -177,6 +183,8 @@ export default function useFitting(
   }, [job])
   return {
     selected,
+    warning,
+    checkLabel: warning?.key ? '核对' + fields[warning.key][0] : '检查身体尺寸',
     valid: !!data,
     recorded: data?.recorded,
     command,

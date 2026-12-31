@@ -53,6 +53,21 @@ export const groups: [string, Key[]][] = [
   ['腿部', ['inseam', 'thigh', 'midThigh', 'knee', 'kneeHeight', 'calf', 'ankle']],
   ['脚部', ['foot', 'footWidth', 'ball']],
 ]
+// A short query such as 腰 should find 腰围 and 腰高 before considering
+// the section title 肩胸与腰臀. Full group names still find a whole section.
+export function matchingSizes(input: string): typeof groups {
+  const query = input.trim().toLowerCase()
+  if (!query) return groups
+  const matches: typeof groups = []
+  for (const [title, items] of groups) {
+    const found = items.filter(
+      (k) => fields[k][0].includes(query) || k.toLowerCase().includes(query),
+    )
+    if (found.length) matches.push([title, found])
+  }
+  return matches.length ? matches : groups.filter(([title]) => title.includes(query))
+}
+
 // The original 15-dimensional fit is the centre of the optional controls.
 export const defaults = {
   height: 175,
@@ -121,10 +136,32 @@ export function loadMeasures(): Inputs {
     const m = JSON.parse(
       localStorage.getItem(storageKey) ?? localStorage.getItem('zf-measures-v1') ?? '{}',
     )
-    const known = Object.fromEntries(keys.filter((k) => Object.hasOwn(m, k)).map((k) => [k, m[k]]))
-    if (!invalid(known)) return known
+    // A former release may have allowed a different range or combination.
+    // Keep numeric entries visible for correction even if the fit is invalid.
+    return Object.fromEntries(
+      keys.filter((k) => Object.hasOwn(m, k) && Number.isFinite(m[k])).map((k) => [k, m[k]]),
+    )
   } catch {
     /* Private browsing may disable local storage. */
   }
   return {}
+}
+
+export async function restoreMeasurements<T extends { residual: number }>(
+  values: Inputs,
+  make: (sizes: Inputs) => Promise<T>,
+) {
+  const warning = invalid(values)
+  if (!warning) {
+    try {
+      const mesh = await make(values)
+      if (Number.isFinite(mesh.residual) && mesh.residual <= 1) return { mesh, warning }
+    } catch (e) {
+      if (!Object.keys(values).length) throw e
+    }
+  }
+  if (!Object.keys(values).length) throw Error('无法载入参考人台')
+  // This placeholder is for the tape illustrations only. Never enable
+  // download or start a fit until all retained measurements are usable.
+  return { mesh: await make({}), warning: warning || '这些尺寸暂时无法生成模型' }
 }

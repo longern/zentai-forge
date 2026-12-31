@@ -21,6 +21,7 @@ import {
   loadMeasures,
   saveMeasures,
   resumeBody,
+  restoreMeasurements,
   type Key,
   type Inputs,
   keys,
@@ -31,6 +32,7 @@ import './style.css'
 import './components/measurements.css'
 import './components/simulation.css'
 import './components/flow.css'
+import './components/compact.css'
 
 const mobileLayout = matchMedia('(max-width:800px)')
 const entry = new URLSearchParams(location.search).get('view')
@@ -86,16 +88,19 @@ function App({
   makeSuit,
   first,
   initial,
+  initialWarning,
 }: {
+  initialWarning: string
   makeSuit: Awaited<ReturnType<typeof createTemplate>>
   first: MeshData
   initial: Inputs
 }) {
   const [inputs, setInputs] = useState(initial),
     [unit, setUnit] = useState<Unit>('cm')
-  const [guide, setGuide] = useState(entry === 'pattern')
-  const [lab, setLab] = useState(entry === 'simulation' || entry === 'sewn')
-  const [confirmed, confirm] = useState(() => resumeBody(initial))
+  const [warning, setWarning] = useState(initialWarning)
+  const [guide, setGuide] = useState(!initialWarning && entry === 'pattern')
+  const [lab, setLab] = useState(!initialWarning && (entry === 'simulation' || entry === 'sewn'))
+  const [confirmed, confirm] = useState(() => !initialWarning && resumeBody(initial))
   const [example, setExample] = useState<MeshData>()
   const [focus, setFocus] = useState<Key>(),
     [pinned, setPinned] = useState<Key | null>()
@@ -133,12 +138,20 @@ function App({
   )
   const measuring = !lab && !guide && page === 'body'
   const review = page === 'review' && !lab && !guide
+  const checkSize = useRef<Key | undefined>(undefined)
+  function checkMeasurements(key?: Key) {
+    checkSize.current = example ? undefined : key
+    measure()
+  }
   function leave(next: Page) {
     setExpanded(false)
     setProofArt(undefined)
     onDisplay(undefined)
     setSheet('medium')
-    setFocus(undefined)
+    const field = next === 'body' ? checkSize.current : undefined
+    checkSize.current = undefined
+    setFocus(field)
+    if (field) setPinned(field)
     setError('')
     if (next === 'body' || next === 'upload') {
       cancel()
@@ -152,6 +165,7 @@ function App({
     setGuide(false)
   }
   function tools(dest?: 'simulation' | 'pattern') {
+    if (dest && warning && !example) return toast('请先核对已填尺寸')
     setExpanded(false)
     setFocus(undefined)
     setSheet('medium')
@@ -205,9 +219,16 @@ function App({
     if (keys.every((k) => next[k] === inputs[k])) return true
     setFitting(true)
     try {
-      const nextMesh =
-        live && keys.every((k) => next[k] === live.inputs[k]) ? live.mesh : await makeSuit(next)
+      // When recovering an old draft, allow one correction at a time.
+      // During normal edits, keep rejecting a change that cannot fit.
+      const recovering = warning && (await restoreMeasurements(next, makeSuit))
+      const nextMesh = recovering
+        ? recovering.mesh
+        : live && keys.every((k) => next[k] === live.inputs[k])
+          ? live.mesh
+          : await makeSuit(next)
       if (!Number.isFinite(nextMesh.residual) || nextMesh.residual > 1) return false
+      if (recovering) setWarning(recovering.warning)
       if (!Object.keys(next).length) setPinned(undefined)
       setInputs(next)
       setMesh(nextMesh)
@@ -247,6 +268,7 @@ function App({
     return true
   }
   function downloadStandard() {
+    if (warning) return
     if (confirmed) {
       push('upload')
       return
@@ -410,7 +432,7 @@ function App({
                   focus={measuring ? (focus ?? selected) : undefined}
                   editing={!!focus}
                   select={(k) => setPinned(k ?? null)}
-                  inputs={measuring ? (live?.inputs ?? inputs) : undefined}
+                  inputs={measuring ? (live?.inputs ?? (warning ? undefined : inputs)) : undefined}
                   onPick={setFocus}
                   expanded={expanded}
                   expand={() => setExpanded(!expanded)}
@@ -431,6 +453,7 @@ function App({
                   ) : page === 'body' ? (
                     <Inspector
                       mesh={viewMesh}
+                      warning={warning}
                       mobile={mobile}
                       reset={reset}
                       setReset={setReset}
@@ -464,7 +487,7 @@ function App({
                       open={() => input.current?.click()}
                       load={load}
                       next={() => push('pattern')}
-                      back={back}
+                      measure={checkMeasurements}
                     />
                   ) : art ? (
                     <PrintPanel
@@ -482,7 +505,7 @@ function App({
                       cancel={cancel}
                       saved={() => toast('已写入所选文件')}
                       back={back}
-                      measure={measure}
+                      measure={checkMeasurements}
                       inspect={() => push('review', !!example)}
                       task={task}
                       error={error}
@@ -521,14 +544,13 @@ fetch('/garment.bin')
   })
   .then(async (data) => {
     const makeSuit = await createTemplate(data)
-    let initial = loadMeasures()
-    let first = await makeSuit(initial)
-    if (!Number.isFinite(first.residual) || first.residual > 1) {
-      initial = {}
-      first = await makeSuit(initial)
-    }
+    const initial = loadMeasures()
+    const { mesh: first, warning } = await restoreMeasurements(initial, makeSuit)
     root.dataset.fit = first.backend
-    render(<App first={first} initial={initial} makeSuit={makeSuit} />, root)
+    render(
+      <App first={first} initial={initial} initialWarning={warning} makeSuit={makeSuit} />,
+      root,
+    )
   })
   .catch(() =>
     render(

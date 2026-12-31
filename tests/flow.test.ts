@@ -1,13 +1,32 @@
 import { strict as assert } from 'node:assert'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { fitIssue } from '../src/components/fitIssue.ts'
 import { accessiblePage, allowExport, type Page } from '../src/components/flow.ts'
-import { loadMeasures, saveMeasures, resumeBody, storageKey } from '../src/engine/measurements.ts'
+import {
+  loadMeasures,
+  saveMeasures,
+  resumeBody,
+  restoreMeasurements,
+  storageKey,
+  matchingSizes,
+  groups,
+} from '../src/engine/measurements.ts'
 import { createTemplate } from '../src/engine/mesh.ts'
 import { pattern } from '../src/simulation/pattern.ts'
 import { decodeBlock } from '../src/simulation/sewn/template.ts'
 import { decodeTrial } from '../src/simulation/sewn/snapshot.ts'
 import { fitId, packFit, restoreFit } from '../src/simulation/sewn/savedFit.ts'
+
+test('size search gives individual measurements priority over a group name', () => {
+  const fields = (s: string) => matchingSizes(s).flatMap(([, rows]) => rows)
+  assert.deepEqual(fields(' 腰 '), ['waist', 'waistHeight'])
+  assert.deepEqual(fields('waistHEIGHT'), ['waistHeight'])
+  assert.deepEqual(fields('脚部'), ['foot', 'footWidth', 'ball'])
+  assert.deepEqual(fields('腰臀'), groups[1][1])
+  assert.deepEqual(fields('不存在'), [])
+  assert.deepEqual(matchingSizes('  '), groups)
+})
 
 test('history cannot restore a lost upload, design or sewn preview', () => {
   const pages: Page[] = ['body', 'upload', 'pattern', 'review']
@@ -60,10 +79,71 @@ test('old measurements survive upgrade, only an unchanged confirmation resumes',
     assert.deepEqual(loadMeasures(), {})
     assert(!values.has('zf-measures-v1'))
   }
+  const old = { height: 141, inseam: 91, foot: 23 }
+  values.set(storageKey, JSON.stringify({ ...old, confirmed: true }))
+  assert.deepEqual(loadMeasures(), old)
+  const fallback = await restoreMeasurements(loadMeasures(), async (sizes) => ({
+    residual: 0,
+    sizes,
+  }))
+  assert.deepEqual(fallback.mesh.sizes, {})
+  assert.match(fallback.warning, /内腿长/)
+  assert.deepEqual(loadMeasures(), old)
   values.set(storageKey, '{')
   assert.deepEqual(loadMeasures(), {})
   assert(!resumeBody({}))
 })
+test('a body generation error cannot silently turn saved measurements into an empty confirmed model', async () => {
+  const sizes = { height: 180, arm: 59 }
+  const working = await restoreMeasurements(sizes, async (m) => ({ sizes: m, residual: 0 }))
+  assert.equal(working.warning, '')
+  assert.deepEqual(working.mesh.sizes, sizes)
+  for (const residual of [2, Infinity, NaN, null]) {
+    const draft = await restoreMeasurements(sizes, async (m) => {
+      if (m.height && residual === null) throw Error('invalid mesh')
+      return { sizes: m, residual: m.height ? residual! : 0 }
+    })
+    assert(draft.warning)
+    assert.deepEqual(draft.mesh.sizes, {})
+  }
+  assert.deepEqual(sizes, { height: 180, arm: 59 })
+  await assert.rejects(
+    restoreMeasurements({}, async () => {
+      throw Error('broken template')
+    }),
+  )
+})
+
+test('fit feedback names a size only for measured tightness or slack', () => {
+  const file = (path: string) => readFileSync(new URL('../public/' + path, import.meta.url))
+  const block = decodeBlock(file('cuts/ZF-Atlas-6.zfsew'))
+  const index = JSON.parse(file('examples/sewn/index.json').toString())
+  const { report } = decodeTrial(
+    new Uint8Array(file('examples/sewn/' + index.contact + '.zfr')),
+    block,
+    0,
+  )
+  const waist = report.rings.find((row) => row.key === 'waist')!
+  const ankle = report.bands.find((row) => row.key === 'ankle')!
+  const wrist = report.bands.find((row) => row.key === 'wrist')!
+  const seam = report.seams.runs.find((row) => row.key.startsWith('heel'))!
+  const { thresholds } = report
+  waist.extension = thresholds.coreMin - 0.01
+  assert.deepEqual(fitIssue(report), { key: 'waist', message: '试穿时腰部偏松。' })
+  waist.extension = thresholds.coreMin
+  ankle.extension = thresholds.bandMax + 0.01
+  wrist.extension = thresholds.bandMax + 0.01
+  assert.deepEqual(fitIssue(report), { key: 'wrist', message: '试穿时腕部偏紧。' })
+  wrist.extension = thresholds.bandMax
+  seam.gapMax = thresholds.gapMaxMm + 1
+  assert.equal(fitIssue(report).key, undefined)
+  assert.match(fitIssue(report).message, /脚后跟.*合拢/)
+  report.closed.travelMax = thresholds.travelMaxMm
+  assert.match(fitIssue(report).message, /滑动/)
+  report.closed.body = 1
+  assert.match(fitIssue(report).message, /包住身体/)
+})
+
 test('the local blank is bound to its body, material and both unmodified trial files', async () => {
   const file = (path: string) => readFileSync(new URL('../public/' + path, import.meta.url))
   const block = decodeBlock(file('cuts/ZF-Atlas-6.zfsew'))

@@ -160,6 +160,18 @@
 .design-file > p:is(.error, .warn) {
   color: #a04318;
 }
+.design-file .remedy {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: center;
+}
+.design-file .remedy button {
+  color: #006bd8;
+  flex: none;
+  min-height: 44px;
+  font-size: 15px;
+}
 .drop-callout {
   flex: 1 0 130px;
   max-height: 224px;
@@ -746,4 +758,14 @@
   .measuring.editing .panel {
     animation: none !important;
   }
+}
+
+.measuring .measure-list .actions .draft-notice {
+  color: #9a4417;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.4;
+  display: grid;
+  align-items: center;
+  min-height: 28px;
 }
