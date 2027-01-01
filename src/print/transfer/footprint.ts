@@ -5,7 +5,7 @@ import type { Projection } from './project.ts'
 import type { Source, Size } from '../plan.ts'
 
 // The measured colour of a resolved pixel of a bitmap corresponds to
-// four source texels. Comparing it with the texel underneath a single
+// an area on the original surface. Comparing it with the texel underneath a single
 // continuous point counts every sharp edge as a colour substitution.
 // Reconstruct its footprint on the CPU from the original mesh and the
 // two barycentric coordinates. Never use the renderer’s UV attributes,
@@ -16,6 +16,7 @@ const samples = [
   [1, 5],
   [5, 7],
 ]
+const density = 4 * samples.length
 const columns = 192,
   rows = 256
 const bin = (s: number, size: number) => Math.min(size - 1, Math.max(0, Math.floor(s * size)))
@@ -43,25 +44,26 @@ export function footprints(
   mapping: Pick<Projection, 'probes' | 'model'>,
   size: Size,
   center: Float64Array,
+  cells = triangles(mapping),
 ) {
   const { probes, model } = mapping
-  const v = model.vertices,
-    cells = triangles(mapping)
+  const v = model.vertices
   const { borders, parents } = model.transfer!
   const interior = parents.length - borders.length / 4
   const count = probes.length / 2
-  // The four samples cover all pixels, including the seam probes. Append
+  // Cover the whole pixel, including at seam probes. Append
   // original design centres for the independent opaque-to-transparent test.
-  const uv = new Float64Array(count * 8 + center.length)
-  const parent = new Uint32Array(count * 4)
-  const local = new Float32Array(count * 8)
-  uv.set(center, count * 8)
+  const uv = new Float64Array(count * density * 2 + center.length)
+  const parent = new Uint32Array(count * density)
+  const local = new Float32Array(count * density * 2)
+  uv.set(center, count * density * 2)
   for (let i = 0; i < count; i++) {
     const u = Math.floor(probes[i * 2] * size.width),
       w = Math.floor(probes[i * 2 + 1] * size.height)
-    for (let k = 0; k < 4; k++) {
-      const x = (u + samples[k][0] / 8) / size.width,
-        y = (w + samples[k][1] / 8) / size.height
+    for (let k = 0; k < density; k++) {
+      const [sx, sy] = samples[k % 4]
+      const x = (u + ((k >> 2) & 1) * 0.5 + sx / 16) / size.width,
+        y = (w + (k >> 3) * 0.5 + sy / 16) / size.height
       const faces = cells[bin(y, rows) * columns + bin(x, columns)]
       let found = false,
         best = Infinity
@@ -93,7 +95,7 @@ export function footprints(
           best = distance
         }
         const f = parents[id]
-        const at = 4 * i + k
+        const at = density * i + k
         parent[at] = f
         const m = (local[2 * at] = t * v[q + 2] + r * v[q + 8] + s * v[q + 14])
         const n = (local[2 * at + 1] = t * v[q + 3] + r * v[q + 9] + s * v[q + 15])
@@ -122,26 +124,28 @@ const channel = (v: number) =>
   )
 
 export function resolvePixels(texels: Uint8Array, count: number) {
+  if (texels.length < 4 * density * count) throw Error('回贴样点不足。')
   const pixels = new Uint8Array(4 * count)
   for (let j = 0; j < count; j++) {
-    const i = 16 * j
-    const a = texels[i + 3],
-      b = texels[i + 7],
-      c = texels[i + 11],
-      d = texels[i + 15]
-    const alpha = a + b + c + d
+    let alpha = 0,
+      red = 0,
+      green = 0,
+      blue = 0
+    const end = 4 * density * (j + 1)
+    for (let i = end - 4 * density; i < end; i += 4) {
+      const a = texels[i + 3]
+      alpha += a
+      red += a * texels[i]
+      green += a * texels[i + 1]
+      blue += a * texels[i + 2]
+    }
     if (!alpha) continue
-    for (let l = 0; l < 3; l++)
-      pixels[4 * j + l] = Math.round(
-        (a * texels[i + l] +
-          b * texels[i + 4 + l] +
-          c * texels[i + 8 + l] +
-          d * texels[i + 12 + l]) /
-          alpha,
-      )
-    pixels[4 * j + 3] = Math.round(alpha / 4)
+    pixels[4 * j] = Math.round(red / alpha)
+    pixels[4 * j + 1] = Math.round(green / alpha)
+    pixels[4 * j + 2] = Math.round(blue / alpha)
+    pixels[4 * j + 3] = Math.round(alpha / density)
   }
-  return { pixels, points: texels.subarray(count * 16) }
+  return { pixels, points: texels.subarray(4 * density * count) }
 }
 
 type Read = (
@@ -152,7 +156,7 @@ type Read = (
 export async function referencePixels(
   mesh: MeshData,
   source: Source,
-  projection: Projection,
+  projection: Pick<Projection, 'model' | 'probes'>,
   size: Size,
   center: Float64Array,
   bary: number[][],
@@ -160,10 +164,46 @@ export async function referencePixels(
   progress: (n: number) => void,
   binding?: SurfaceBinding,
 ) {
-  const footprint = footprints(mesh, projection, size, center)
-  const { uv, count } = footprint
+  // Bound memory independently of print size and sample density. Reuse
+  // the spatial index, and check the original sub-pixel centres once.
+  const cells = triangles(projection)
+  const material = indexMaterials(source, mesh.index.length / 3, binding)
+  const total = projection.probes.length / 2
+  const pixels = new Uint8Array(4 * total)
+  const points = new Uint8Array(2 * center.length)
+  const chunk = 32768
+  for (let i = 0; i < total; i += chunk) {
+    const end = Math.min(total, i + chunk)
+    const probes = projection.probes.subarray(2 * i, 2 * end)
+    const footprint = footprints(
+      mesh,
+      { model: projection.model, probes },
+      size,
+      i ? new Float64Array() : center,
+      cells,
+    )
+    const texels = await materialSamples(
+      source,
+      footprint,
+      bary,
+      read,
+      (v) => progress((i + (end - i) * v) / total),
+      material,
+    )
+    const block = resolvePixels(texels, footprint.count)
+    pixels.set(block.pixels, 4 * i)
+    if (!i) points.set(block.points)
+    progress(end / total)
+  }
+  return { pixels, points }
+}
+
+// Source topology, texture ids and wrap modes are shared by every chunk.
+// Keep one compact list of children per original parent. Iteration order
+// matches the GLB even when two children touch a probe on a shared edge.
+function indexMaterials(source: Source, faces: number, binding?: SurfaceBinding) {
   const model = source.model
-  if (!model && !binding) return resolvePixels(await read(source, uv, progress), count)
+  if (!model && !binding) return
   const textures = model?.textures ?? []
   const surface =
     model?.surface ??
@@ -181,7 +221,33 @@ export async function referencePixels(
     byTexture.fill(g.texture ?? -1, g.start / 3, (g.start + g.count) / 3)
     address.fill(g.wrap ?? 0, g.start / 3, (g.start + g.count) / 3)
   }
-  const { triangle, weights } = sourceTriangles(footprint, surface, bary)
+  let children
+  if (surface.parentOf) {
+    const offsets = new Uint32Array(faces + 1)
+    const ids = new Uint32Array(surface.parentOf.length)
+    for (const f of surface.parentOf) offsets[f + 1]++
+    for (let i = 1; i < offsets.length; i++) offsets[i] += offsets[i - 1]
+    const cursor = offsets.slice()
+    surface.parentOf.forEach((f, i) => {
+      ids[cursor[f]++] = i
+    })
+    children = { offsets, ids }
+  }
+  return { surface, textures, byTexture, address, children }
+}
+
+async function materialSamples(
+  source: Source,
+  footprint: Footprint,
+  bary: number[][],
+  read: Read,
+  progress: (n: number) => void,
+  material: ReturnType<typeof indexMaterials>,
+) {
+  if (!material) return read(source, footprint.uv, progress)
+  const { surface, textures, byTexture, address } = material
+  const v = surface.vertices
+  const { triangle, weights } = sourceTriangles(footprint, material, bary)
   const pixels = new Uint8Array(triangle.length * 4)
   // Count once, then read only the samples used by each material. Rebuild
   // UVs from the imported GLB, independently of the transfer shader.
@@ -230,33 +296,35 @@ export async function referencePixels(
       }
     }
   }
-  return resolvePixels(pixels, count)
+  return pixels
 }
 
 function sourceTriangles(
   footprint: Footprint,
-  surface: NonNullable<NonNullable<Source['model']>['surface']>,
+  material: NonNullable<ReturnType<typeof indexMaterials>>,
   bary: number[][],
 ) {
   const { parent, local, uv } = footprint
   const triangle = new Uint32Array(uv.length / 2),
     weights = new Float32Array(uv.length)
-  const { parentOf, local: xy } = surface
-  const byParent: Array<number[]> = []
-  if (parentOf) parentOf.forEach((p, i) => (byParent[p] ??= []).push(i))
+  const {
+    surface: { local: xy },
+    children,
+  } = material
   for (let i = 0; i < triangle.length; i++) {
     const j = i - parent.length
     const p = j < 0 ? parent[i] : Math.floor(j / bary.length)
     const a = j < 0 ? local[2 * i] : bary[j % bary.length][0],
       b = j < 0 ? local[2 * i + 1] : bary[j % bary.length][1]
-    if (!parentOf || !xy) {
+    if (!children || !xy) {
       triangle[i] = p
       weights[2 * i] = a
       weights[2 * i + 1] = b
       continue
     }
     let found = false
-    for (const f of byParent[p]) {
+    for (let j = children.offsets[p]; j < children.offsets[p + 1]; j++) {
+      const f = children.ids[j]
       const o = 6 * f
       const u = xy[o + 2] - xy[o],
         v = xy[o + 3] - xy[o + 1],

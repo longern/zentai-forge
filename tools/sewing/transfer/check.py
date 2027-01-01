@@ -188,7 +188,7 @@ def main():
     parser.add_argument("--block", type=Path, default=CUTS / "ZF-Atlas-6.zfsew")
     parser.add_argument("--map", type=Path, default=CUTS / "ZF-Atlas-6.zfmap")
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--design", type=Path, help="Reapply the matching design GLB, including closed colour boundaries")
+    parser.add_argument("--design", type=Path, help="Measure any closed solid-colour boundaries on a matching GLB without changing the fit")
     parser.add_argument(
         "--wear",
         action="append",

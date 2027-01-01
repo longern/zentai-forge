@@ -319,12 +319,12 @@ export async function verifyFile(
   const paper = new Float64Array(target.probes.length + target.stitches.uv.length)
   paper.set(target.probes)
   paper.set(target.stitches.uv, target.probes.length)
-  // For vertex colours the original design has an exact point test.
-  // At the seam and on bitmap designs compare whole pixel footprints.
+  // Compare the same complete pixel footprint for every source. Retain
+  // the independent design point test for lost opaque details.
   const refs = await referencePixels(
     mesh,
     source,
-    { ...target, probes: binding ? target.stitches.uv : paper },
+    { ...target, probes: paper },
     size,
     binding ? new Float64Array() : probes(mesh),
     bary,
@@ -332,14 +332,13 @@ export async function verifyFile(
     (v) => progress(v / 2),
     binding,
   )
-  const actual = await sample(output, paper, (v) => progress(binding ? v : 0.5 + v / 2), read)
+  const actual = await sample(output, paper, (v) => progress(0.5 + v / 2), read)
   const end = target.probes.length * 2
-  const expected = binding
-    ? originalColors(binding, target.probes.length / 2)
-    : refs.pixels.subarray(0, end)
-  const seamReference = binding ? refs.pixels : refs.pixels.subarray(end)
+  const expected = refs.pixels.subarray(0, end)
+  const points = binding ? originalColors(binding, target.probes.length / 2) : refs.points
+  const seamReference = refs.pixels.subarray(end)
   const stitches = compareStitches(target.stitches, seamReference, actual.subarray(end))
-  return compare(mesh, expected, actual.subarray(0, end), target, refs.points, stitches)
+  return compare(mesh, expected, actual.subarray(0, end), target, points, stitches)
 }
 
 // Pair identical UV half-edges including both sides of a folded finger slit.

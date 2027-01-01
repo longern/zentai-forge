@@ -9,18 +9,19 @@ import { bridge } from '../src/print/transfer/template.ts'
 import { project } from '../src/print/transfer/project.ts'
 import { printLayout } from '../src/print/transfer/layout.ts'
 import { partitionDraws } from '../src/print/transfer/pages.ts'
-import { footprints, resolvePixels } from '../src/print/transfer/footprint.ts'
+import { footprints, resolvePixels, referencePixels } from '../src/print/transfer/footprint.ts'
 import { stitchSamples, compareStitches } from '../src/print/transfer/stitches.ts'
 import { checkMaterial } from '../src/print/sewn.ts'
 import { encode } from '../src/print/png.ts'
 import { probes, printedFingers, compare, verifyFile } from '../src/print/proof.ts'
 import { gzipSync } from 'fflate'
 import fingers from '../src/engine/fingertips.json' with { type: 'json' }
-import { manifest, checkPack } from '../src/print/plan.ts'
+import { manifest, checkPack, type InkMesh, type Source } from '../src/print/plan.ts'
 import { cutLayout } from '../src/simulation/sewn/allowance.ts'
 import { decodeBlock } from '../src/simulation/sewn/template.ts'
 import { decodeTrial } from '../src/simulation/sewn/snapshot.ts'
 import { Vector3 } from 'three'
+import { distortion } from '../src/print/transfer/distortion.ts'
 import info from '../public/examples/sewn/index.json' with { type: 'json' }
 
 const read = (p: string) => new Uint8Array(readFileSync(new URL('../public/' + p, import.meta.url)))
@@ -244,6 +245,36 @@ test('each pair of sewn lips intersects the same 3-D design curve, including sol
   const size = { width: 12000, height: 16000 }
   const output = project(mesh, block, blank, { ...size, layers: [] }, undefined, body, cloth, cm)
   assert.equal(output.registration.faces, cov.faces)
+  assert.ok(output.registration.addedVertices > 0)
+  const { areaMm2, meanRmsScaleError, axisRatioAboveTwoAreaFraction } = output.registration.worn
+  assert.ok(areaMm2 > 1e6 && areaMm2 < 3e6)
+  assert.ok(meanRmsScaleError < 0.05 && axisRatioAboveTwoAreaFraction < 0.01)
+  // Deliberately split the material down the middle of a welded surface.
+  // No colour, gradient or alpha can move a point on the sewn surface.
+  const paint = new Float32Array(6 * t.length)
+  for (let i = 0; i < t.length; i++)
+    paint.set([1, 0, Math.sin(i) ** 2, 0, 1, Number(mesh.positions[t[i] * 3] > 0)], 6 * i)
+  const model = {
+    vertices: paint,
+    panels: new Uint8Array(t.length / 3),
+    groups: [{ start: 0, count: t.length }],
+    textures: [],
+  }
+  const switched = project(
+    mesh,
+    block,
+    blank,
+    { ...size, layers: [], model },
+    { vertices: paint },
+    body,
+    cloth,
+    cm,
+  )
+  assert.deepEqual(switched.registration, output.registration)
+  assert.deepEqual(switched.probes, output.probes)
+  assert.deepEqual(switched.model.transfer!.parents, output.model.transfer!.parents)
+  assert.deepEqual(switched.model.vertices, output.model.vertices)
+  assert.deepEqual(switched.stitches, output.stitches)
   assert.ok(
     output.registration.median < 2 && output.registration.p95 < 4 && output.registration.max < 17,
   )
@@ -350,7 +381,13 @@ test('page eviction preserves the order of all triangles and never splits a prim
   )
   assert.ok(large.every((b) => b.draws.length === 1 && b.draws[0].count === 3))
   const { pixels, points } = resolvePixels(
-    Uint8Array.of(255, 0, 0, 255, 0, 255, 0, 0, 0, 0, 255, 255, 255, 0, 0, 0, 10, 20, 30, 255),
+    Uint8Array.of(
+      ...Array(4).fill([255, 0, 0, 255, 0, 255, 0, 0, 0, 0, 255, 255, 255, 0, 0, 0]).flat(),
+      10,
+      20,
+      30,
+      255,
+    ),
     1,
   )
   assert.deepEqual([...pixels], [128, 0, 128, 128])
@@ -390,8 +427,11 @@ test('overlapping allowances select the closest seam per sample in either draw o
     [1, 2],
     [2, 1],
   ]) {
-    assert.deepEqual(sample(order), [1, 2, 1, 2])
-    assert.deepEqual(sample(order, true), [3, 3, 3, 3])
+    assert.deepEqual(
+      sample(order),
+      [1, 2, 1, 2].flatMap((id) => Array(4).fill(id)),
+    )
+    assert.deepEqual(sample(order, true), Array(16).fill(3))
   }
 })
 
@@ -434,4 +474,211 @@ test('seam checks follow the same sewn fractions, allow intentional colour chang
     () => stitchSamples(block, { ...fabric, settled: new Float32Array(12) }),
     /缝线位置/,
   )
+})
+
+test('a single pixel spans two UV islands, different image sizes and a translucent edge', async () => {
+  const points = [
+    [0, 0],
+    [0.5, 0],
+    [0, 1],
+    [0.5, 1],
+    [1, 0],
+    [1, 1],
+  ]
+  const ids = [0, 1, 2, 2, 1, 3, 1, 4, 3, 3, 4, 5]
+  const vertices = Float32Array.from(
+    ids.flatMap((id, k) => [...points[id], Number(k % 3 === 1), Number(k % 3 === 2), 99, 99]),
+  )
+  const model: InkMesh = {
+    vertices,
+    panels: new Uint8Array(4).fill(1),
+    textures: [],
+    groups: [{ start: 0, count: 12 }],
+    transfer: {
+      parents: Uint32Array.of(0, 1, 2, 3),
+      borders: new Float32Array(),
+      offsets: new Uint32Array(1),
+      pigments: new Float32Array(),
+      bitmaps: [],
+    },
+  }
+  const blank = new Blob()
+  const material: Source = {
+    width: 20,
+    height: 30,
+    layers: [],
+    model: {
+      vertices,
+      groups: [],
+      panels: model.panels,
+      textures: [
+        { x: 0, y: 0, width: 7, height: 59, blob: blank },
+        { x: 0, y: 0, width: 301, height: 10, blob: blank },
+      ],
+      surface: {
+        vertices: Float32Array.from(
+          ids.flatMap((_, k) => (k < 6 ? [1.125, -0.125, 1, 1, 1, 1] : [-0.25, 1.75, 1, 1, 1, 1])),
+        ),
+        groups: [
+          { start: 0, count: 6, texture: 0, wrap: 5 },
+          { start: 6, count: 6, texture: 1, wrap: 10 },
+        ],
+      },
+    },
+  }
+  const addresses = Float64Array.of(0.5, 0.5)
+  const visited: number[] = []
+  const { pixels } = await referencePixels(
+    mesh,
+    material,
+    { model, probes: addresses },
+    { width: 3, height: 3 },
+    new Float64Array(),
+    [],
+    async (s, coords) => {
+      const a = s.width === 7
+      assert.equal(coords.length, 16)
+      visited.push(s.height)
+      for (let i = 0; i < coords.length; i++)
+        assert.equal(coords[i], a ? (i % 2 ? 0.875 : 0.125) : 0.25)
+      return Uint8Array.from(
+        Array(8)
+          .fill(a ? [255, 0, 0, 255] : [0, 0, 255, 128])
+          .flat(),
+      )
+    },
+    () => {},
+  )
+  assert.deepEqual(visited, [59, 10])
+  assert.deepEqual([...pixels], [170, 0, 85, 192])
+  assert.throws(() => resolvePixels(new Uint8Array(15 * 4), 1), /不足/)
+})
+
+test('batched colour proof keeps subdivided parent order across chunks and samples centres once', async () => {
+  // Two children in reverse spatial order. The common edge is owned by
+  // the first one when sampled exactly at a design centre.
+  const binding = {
+    parentOf: Uint32Array.of(0, 0),
+    local: Float32Array.of(0.5, 0, 1, 0, 0, 1, 0, 0, 0.5, 0, 0, 1),
+    vertices: Float32Array.from([0, 0, 0, 1, 1, 1].flatMap((r) => [0, 0, r, 0, 1 - r, 1])),
+  }
+  const source: Source = { width: 256, height: 256, layers: [] }
+  const model: InkMesh = {
+    vertices: Float32Array.of(0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0),
+    groups: [{ start: 0, count: 3 }],
+    panels: Uint8Array.of(1),
+    textures: [],
+    transfer: {
+      parents: Uint32Array.of(0),
+      offsets: new Uint32Array(),
+      pigments: new Float32Array(),
+      bitmaps: [],
+      borders: new Float32Array(),
+    },
+  }
+  const stations = 32771
+  const probes = Float64Array.from({ length: 2 * stations }, (_, i) => (i % 4 === 2 ? 0.625 : 0.1))
+  const updates: number[] = []
+  const proof = await referencePixels(
+    mesh,
+    source,
+    { model, probes },
+    source,
+    Float64Array.of(0.25, 0.5),
+    [[0.25, 0.5]],
+    async () => {
+      throw Error('Unexpected bitmap access')
+    },
+    (u) => updates.push(u),
+    binding,
+  )
+  assert.ok(updates.length > 1 && updates.at(-1) === 1)
+  assert.deepEqual([...proof.points], [0, 0, 255, 255])
+  for (let i = 0; i < stations; i++) assert.equal(proof.pixels[i * 4], i % 2 ? 0 : 255)
+})
+
+test('pixel coverage follows an open oblique stroke with no closed contours', () => {
+  const faces = [
+    [0, 0],
+    [1, 0],
+    [0, 1],
+    [1, 1],
+    [0, 1],
+    [1, 0],
+  ]
+  const model: InkMesh = {
+    vertices: Float32Array.from(faces.flatMap(([x, y]) => [x, y, x, y, 0, 0])),
+    panels: Uint8Array.of(1, 1),
+    textures: [],
+    groups: [{ start: 0, count: 6 }],
+    transfer: {
+      parents: Uint32Array.of(0, 1),
+      borders: new Float32Array(),
+      offsets: new Uint32Array(1),
+      pigments: new Float32Array(),
+      bitmaps: [],
+    },
+  }
+  const grid = footprints(
+    mesh,
+    { model, probes: Float64Array.of(0.5, 0.5) },
+    { width: 1, height: 1 },
+    new Float64Array(),
+  )
+  const sample = Array.from({ length: grid.parent.length }, (_, i) => [
+    grid.local[2 * i],
+    grid.local[2 * i + 1],
+  ])
+  assert.equal(new Set(sample.map((q) => q.join(','))).size, 16)
+  // Exact coverage of a stripe by the CDF of a*U + V on a unit square.
+  const positive = (x: number) => Math.max(x, 0) ** 2
+  let n = 0,
+    squares = 0
+  for (const slope of [0.27, 0.52, 0.83, 1.17, 1.65]) {
+    const below = (h: number) =>
+      (positive(h) - positive(h - slope) - positive(h - 1) + positive(h - slope - 1)) / (2 * slope)
+    for (let t = 0; t < 200; t++) {
+      const start = (t / 200) * (1 + slope)
+      const coverage = below(start + 0.45) - below(start)
+      const included = sample.filter(
+        ([x, y]) => slope * x + y >= start && slope * x + y < start + 0.45,
+      ).length
+      squares += (included / sample.length - coverage) ** 2
+      n++
+    }
+  }
+  assert.ok(Math.sqrt(squares / n) < 0.05, 'oblique coverage RMSE ' + Math.sqrt(squares / n))
+})
+
+test('geometric audit measures both directions on the whole worn area, independently of colour', () => {
+  const index = Uint16Array.of(0, 1, 2)
+  const xyz = [new Vector3(0, 0, 0), new Vector3(2, 0, 0), new Vector3(0, 3, 0)]
+  for (const scale of [1, 1.5, 3]) {
+    const moved = xyz.map((v) =>
+      v
+        .clone()
+        .multiply(new Vector3(scale, 1, 1))
+        .applyAxisAngle(new Vector3(0, 1, 0), 0.81)
+        .add(new Vector3(4, 8, 2)),
+    )
+    const test = distortion(
+      {
+        index,
+        points: Float64Array.from(xyz.flatMap((v) => v.toArray().map((x) => x / 1000))),
+        stride: 3,
+        mmPerUnit: 1000,
+      },
+      {
+        index,
+        points: Float64Array.from(moved.flatMap((v) => [...v.toArray(), -1])),
+        stride: 4,
+        mmPerUnit: 1,
+      },
+    )
+    test.visit(0, 0, Float64Array.of(0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1), 3)
+    const report = test.result()
+    assert.equal(report.areaMm2, 3)
+    assert.equal(report.axisRatioAboveTwoAreaFraction, Number(scale > 2))
+    assert.ok(Math.abs(report.meanRmsScaleError - (scale - 1) / Math.SQRT2) < 1e-7)
+  }
 })

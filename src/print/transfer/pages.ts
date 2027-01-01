@@ -19,7 +19,7 @@ export function partitionDraws(
   if (limit < 1) throw Error('设备无法载入贴图分块。')
   if (n <= 1) {
     // A single face may cover an entire 8K image. Visit consecutive page
-    // ranges in separate passes, retaining depth and all 4 MSAA samples.
+    // ranges in separate passes, retaining depth and all four samples per quadrant.
     const ids = Array.from(needs).sort((a, b) => a - b),
       parts: Batch[] = []
     for (let i = 0; i < ids.length; i += limit)

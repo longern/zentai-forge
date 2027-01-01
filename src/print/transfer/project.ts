@@ -5,9 +5,8 @@ import type { Block } from '../../simulation/sewn/template.ts'
 import type { Source, InkMesh } from '../plan.ts'
 import { bary } from '../proof.ts'
 import { type Chart, intersectCharts } from './common.ts'
+import { distortion } from './distortion.ts'
 import { pigment, materialUV } from './pigment.ts'
-import { closedMarks } from './marks.ts'
-import { preserve } from './preserve.ts'
 import { stitchSamples } from './stitches.ts'
 import type { Blank } from './template.ts'
 
@@ -132,7 +131,8 @@ export function project(
   const names = Object.keys(regions),
     ids = panels.map((p) => names.indexOf(p) + 1)
   if (ids.includes(0)) throw Error('转印裁片与模板不同。')
-  const surface = new Triangles((5 * (t.length + h.length)) / 3),
+  const clothIndices = cloth.detail?.chart.index.length ?? h.length
+  const surface = new Triangles((5 * (t.length + clothIndices)) / 3),
     edge = new Triangles(24000)
   const borders: number[] = []
   const collar = margin(block, net, ((blank.allowance * 1.06 + 1) * 120) / cm, edge, borders)
@@ -145,12 +145,13 @@ export function project(
   const total = new Float64Array(t.length / 3)
   const ratio = new Float32Array(total.length)
   const transfer = pigment(source, binding, t.length / 3)
-  // Keep artwork corrections out of the blank-garment cache. The original
-  // per-corner data, not the preview or its resolution, supplies outlines.
-  const marks =
-    binding && source.model && !source.model.textures.length ? closedMarks(mesh, binding) : []
-  const charts = preserve(mesh, body, cloth, settled, marks)
-  const stats = intersectCharts(charts.body, charts.cloth, (f, g, p, n) => {
+  const worn = distortion(
+    { index: t, points: positions, stride: 3, mmPerUnit: 1000 },
+    { index: sewn, points: settled, stride: 4, mmPerUnit: 1 },
+  )
+  // Neither the source nor its UV layout participates in registration.
+  const stats = intersectCharts(body, cloth, (f, g, p, n) => {
+    worn.visit(f, g, p, n)
     const owner = ids[owners[g]]
     const a = 3 * f,
       b = 3 * g
@@ -273,7 +274,7 @@ export function project(
   const deformation = stretched.map((value, i) => value / coverage[i])
   return {
     model,
-    charts,
+    charts: { body, cloth },
     probes,
     panelAt,
     stitches: stitchSamples(block, blank),
@@ -282,7 +283,8 @@ export function project(
     total,
     registration: {
       ...stats,
-      outlines: charts.body === body ? 0 : marks.length,
+      worn: worn.result(),
+      addedVertices: cloth.detail ? (cloth.detail.chart.nodes.length - cloth.nodes.length) / 3 : 0,
       median: distances[distances.length >> 1],
       p95: distances[Math.floor(0.95 * distances.length)],
       max: distances.at(-1)!,

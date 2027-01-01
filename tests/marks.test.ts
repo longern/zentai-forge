@@ -1,22 +1,22 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Vector3, Ray } from 'three'
+import { Vector3 } from 'three'
 import { auditSphere, intersectCharts, type Chart } from '../src/print/transfer/common.ts'
-import { closedMarks } from '../src/print/transfer/marks.ts'
+import { closedMarks } from '../tools/sewing/transfer/marks.ts'
 import { auditMarks } from '../tools/sewing/transfer/contours.ts'
-import { extentConstraint } from '../src/print/transfer/extent.ts'
-import { preserve } from '../src/print/transfer/preserve.ts'
+import { refine } from '../src/print/transfer/motion.ts'
+import { subdivide } from '../src/print/transfer/subdivide.ts'
 import { xyz } from '../src/simulation/sewn/surface.ts'
 
 // A colour cap on a sphere with every original UV edge split. The
 // registration is tested in physical millimetres without rendering it.
 const N = 16
-function fixture() {
+function fixture(latitudes = N / 2) {
   const points = [0, 0, 1, 0, 0, -1]
   const faces: number[] = []
   const ring = (i: number, j: number) => 2 + (i - 1) * N + (j % N)
-  for (let i = 1; i < N / 2; i++) {
-    const lat = (i * Math.PI * 2) / N
+  for (let i = 1; i < latitudes; i++) {
+    const lat = (i * Math.PI) / latitudes
     for (let j = 0; j < N; j++) {
       const lon = (j * Math.PI * 2) / N
       points.push(Math.sin(lat) * Math.cos(lon), Math.sin(lat) * Math.sin(lon), Math.cos(lat))
@@ -28,7 +28,7 @@ function fixture() {
           d = ring(i - 1, j + 1)
         faces.push(c, a, d, a, b, d)
       }
-      if (i === N / 2 - 1) faces.push(1, b, a)
+      if (i === latitudes - 1) faces.push(1, b, a)
     }
   }
   const chart = {
@@ -62,7 +62,7 @@ test('colour contours use welded topology and physical length across UV splits',
   assert.ok(Math.abs(loop.sites.reduce((v, p) => v + p.weight, 0) - loop.length) < 1e-9)
   assert.ok(loop.sites.every((p) => Math.abs(p.point.z - 25 * Math.cos((2 * Math.PI) / N)) < 1e-5))
   // Smooth pigment, two triangles meeting only at a point, an open rim
-  // and a hole in a painted surface must not generate shape constraints.
+  // and a hole in a painted surface must not count as measured contours.
   assert.deepEqual(
     closedMarks(
       mesh,
@@ -93,47 +93,9 @@ test('a wrap with no dominant front has one continuous boundary, independent of 
   const marks = closedMarks(mesh, ink)
   assert.equal(marks.length, 1)
   assert.ok(marks[0].curved)
-  const q = preserve(mesh, chart, chart, worn(28), marks)
+  const q = refine(chart, chart, worn(28), mesh)
   auditSphere(q.body)
   auditSphere(q.cloth)
-})
-
-test('projected spans have the right gradient even on a wrapping contour far from the origin', () => {
-  const shift = new Vector3(-0.41, 1.33, 0.72)
-  const points = [1.7, 0.9, 3.1, 4.2, 2.8].map((weight, i) => {
-    const point = new Vector3(
-      871 + Math.sin(i * 1.5) * 4,
-      -1455 + Math.cos(i * 1.5) * 3,
-      122 + 2 * i,
-    )
-    return { point, weight, y: point.clone(), gradient: new Vector3() }
-  })
-  for (const curved of [true, false]) {
-    const energy = extentConstraint(
-      points,
-      points.reduce((a, b) => a + b.weight, 0),
-      curved,
-    )
-    points.forEach((p) => p.y.copy(p.point))
-    assert.equal(energy(new Vector3()), 0)
-    points.forEach((p, i) => p.y.addScaledVector(shift, 0.23 * i))
-    const before = energy(shift)
-    assert.ok(before > 0 && Number.isFinite(before))
-    const gradients = points.map((p) => p.gradient.clone())
-    points.forEach((p, i) => {
-      for (const coord of ['x', 'y', 'z'] as const) {
-        const initial = p.y[coord],
-          h = 0.00002
-        p.y[coord] = initial + h
-        const plus = energy(shift)
-        p.y[coord] = initial - h
-        const minus = energy(shift)
-        p.y[coord] = initial
-        assert.ok(Math.abs((plus - minus) / (4 * h) - gradients[i][coord]) < 1e-5)
-      }
-    })
-    assert.equal(energy(shift), before)
-  }
 })
 
 test('a small inserted facet lives in the parent face, even with no original corner', () => {
@@ -165,36 +127,6 @@ test('a small inserted facet lives in the parent face, even with no original cor
   }
 })
 
-function ringRadius(body: Chart, cloth: Chart, physical: Float32Array) {
-  const d = xyz(body.nodes),
-    q = xyz(cloth.nodes)
-  const world = xyz(physical, 1, 4)
-  const hits: number[] = []
-  for (let j = 0; j < N; j++) {
-    const ray = new Ray(new Vector3(), d[2 + j])
-    for (let i = 0; i < cloth.index.length; i += 3) {
-      const [a, b, c] = cloth.index.subarray(i, i + 3)
-      const hit = ray.intersectTriangle(q[a], q[b], q[c], false, new Vector3())
-      if (!hit) continue
-      const u = q[b].clone().sub(q[a]),
-        v = q[c].clone().sub(q[a]),
-        r = hit.sub(q[a])
-      const n = u.clone().cross(v)
-      const x = n.dot(r.clone().cross(v)) / n.lengthSq()
-      const y = n.dot(u.cross(r)) / n.lengthSq()
-      const p = world[a]
-        .clone()
-        .multiplyScalar(1 - x - y)
-        .addScaledVector(world[b], x)
-        .addScaledVector(world[c], y)
-      hits.push(Math.hypot(p.x, p.y))
-      break
-    }
-  }
-  assert.equal(hits.length, N)
-  return hits.reduce((a, b) => a + b, 0) / N
-}
-
 test('the outline audit recovers the shared edge of separately rounded GLB coordinates', () => {
   const { mesh, cap, chart, worn } = fixture()
   const marks = closedMarks(mesh, cap)
@@ -209,31 +141,90 @@ test('the outline audit recovers the shared edge of separately rounded GLB coord
   assert.throws(() => auditMarks(marks, chart, chart, world))
 })
 
-test('a larger garment can keep the cap size without editing the blank, stitches or design', () => {
-  const { mesh, cap, chart, worn } = fixture()
-  const body = structuredClone(chart),
-    cloth = structuredClone(chart)
-  const marks = closedMarks(mesh, cap)
-  assert.equal(preserve(mesh, body, cloth, worn(25), []).body, body)
-  assert.equal(preserve(mesh, body, cloth, worn(25), marks).cloth, cloth)
-  const actual = worn(28)
-  const moved = preserve(mesh, body, cloth, actual, marks)
-  const delta = Math.abs(
-    ringRadius(moved.body, moved.cloth, actual) - 25 * Math.sin((2 * Math.PI) / N),
-  )
-  assert.ok(delta < 0.2, `ring radius error ${delta} mm`)
-  const world = xyz(actual, 1, 4)
-  const [before] = auditMarks(marks, body, cloth, world)
-  const [after] = auditMarks(marks, moved.body, moved.cloth, world)
-  assert.equal(before.axisCount, 321)
-  assert.equal(before.segments, N)
-  assert.ok(after.segments > N)
-  assert.ok(after.absoluteWidthDifferenceMm.mean < before.absoluteWidthDifferenceMm.mean * 0.2)
-  auditSphere(moved.body)
-  auditSphere(moved.cloth)
-  intersectCharts(moved.body, moved.cloth, () => {})
-  assert.deepEqual(body, chart)
-  assert.deepEqual(cloth, chart)
-  assert.deepEqual(actual, worn(28))
-  assert.deepEqual(preserve(mesh, body, cloth, actual, marks), moved)
+test('all edge split combinations tile the same physical parents across UV cuts', () => {
+  const { chart } = fixture()
+  const trio = Array.from(chart.index.slice(0, 3))
+  for (let mask = 0; mask < 8; mask++) {
+    const edges: [number, number][] = []
+    for (let i = 0; i < 3; i++) if (mask & (1 << i)) edges.push([trio[i], trio[(i + 1) % 3]])
+    const detail = subdivide(chart, edges)
+    auditSphere(detail.chart)
+    const areas = new Float64Array(chart.index.length / 3)
+    const counts = new Uint32Array(areas.length)
+    intersectCharts(chart, { ...chart, detail }, (f, g, p, n) => {
+      assert.equal(f, g)
+      counts[g]++
+      for (let i = 0; i < n; i++) {
+        const j = i * 4,
+          k = 4 * ((i + 1) % n)
+        areas[g] += p[j + 2] * p[k + 3] - p[k + 2] * p[j + 3]
+        assert.ok(Math.abs(p[j + 2] - p[j]) < 1e-10)
+        assert.ok(Math.abs(p[j + 3] - p[j + 1]) < 1e-10)
+      }
+    })
+    assert.equal(counts[0], edges.length + 1)
+    assert.ok(areas.every((v) => Math.abs(v - 1) < 1e-10))
+  }
+})
+
+test('the registration follows a translated, tilted surface without reading any artwork', () => {
+  const { chart, mesh, worn } = fixture()
+  const tilt = new Vector3(0.5, -0.2, 0.7).normalize()
+  const z = new Vector3(0, 0, 1).applyAxisAngle(tilt, 0.65)
+  const center = new Vector3(370, 610, 412)
+  const physical = worn(65)
+  const nodes = xyz(chart.nodes)
+  for (let i = 0; i < nodes.length; i++) {
+    const q = nodes[i]
+    const ripple = 1.3 * Math.sin(3 * Math.atan2(q.y, q.x)) * (1 - q.z * q.z)
+    q.clone()
+      .multiplyScalar(65)
+      .applyAxisAngle(tilt, 0.65)
+      .add(center)
+      .addScaledVector(z, ripple)
+      .toArray(physical, 4 * i)
+  }
+  for (let i = 0; i < mesh.index.length; i++) {
+    nodes[chart.index[i]]
+      .clone()
+      .multiplyScalar(65)
+      .applyAxisAngle(tilt, 0.65)
+      .add(center)
+      .multiplyScalar(0.001)
+      .toArray(mesh.positions, 3 * i)
+  }
+  const saved = physical.slice()
+  const untouched = structuredClone(chart)
+  const adjusted = refine(chart, chart, physical, mesh)
+  assert.ok(adjusted.cloth.detail)
+  assert.deepEqual(physical, saved)
+  assert.deepEqual(chart, untouched)
+  assert.deepEqual(adjusted, refine(chart, chart, physical, mesh))
+  const world = xyz(physical, 1, 4)
+  function verify(body: Chart, cloth: Chart) {
+    const fractions = new Float64Array(chart.index.length / 3)
+    let worst = 0
+    intersectCharts(body, cloth, (f, g, p, n) => {
+      for (let j = 0; j < n * 4; j += 4) {
+        // The child addresses must be in the original face for both
+        // forward colour and inverse file checks, including split edges.
+        const h = (j + 4) % (n * 4)
+        fractions[f] += p[j] * p[h + 1] - p[j + 1] * p[h]
+        const bary = [1 - p[j] - p[j + 1], p[j], p[j + 1]]
+        assert.ok(Math.min(...bary) > -1e-9)
+        const at = bary.reduce((s, b, k) => s + b * nodes[chart.index[3 * f + k]].z, 0)
+        if (Math.abs(at) > 1e-9) continue
+        const q = new Vector3().sub(center)
+        ;[1 - p[j + 2] - p[j + 3], p[j + 2], p[j + 3]].forEach((b, k) =>
+          q.addScaledVector(world[chart.index[3 * g + k]], b),
+        )
+        worst = Math.max(worst, Math.abs(q.dot(z)))
+      }
+    })
+    assert.ok(fractions.every((x) => Math.abs(x - 1) < 1e-9))
+    return worst
+  }
+  const before = verify(chart, chart)
+  const after = verify(adjusted.body, adjusted.cloth)
+  assert.ok(before > 1 && after < before * 0.25, `tilted rim drift ${before} -> ${after}`)
 })

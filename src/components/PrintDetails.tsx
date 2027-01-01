@@ -48,13 +48,11 @@ export function Result({ proof }: { proof: Proof }) {
       )}
       {registration && (
         <>
-          {registration.outlines > 0 && (
-            <p>
-              已按 {registration.outlines}{' '}
-              处封闭色块的轮廓调整图案，尽量保留它们穿上后的大小和位置。
-              切换「原设计」和「缝合后」即可对照。
-            </p>
-          )}
+          <p>
+            缝合后，约 {(registration.worn.axisRatioAboveTwoAreaFraction * 100).toFixed(1)}%
+            的设计区域可能明显变形。比如，圆点会变成长度超过宽度两倍的椭圆。
+            请切换「原设计」和「缝合后」对照图案。
+          </p>
           <p>
             人台与布面上对应的点，95% 相距不超过 {registration.p95.toFixed(1)} mm，最远{' '}
             {registration.max.toFixed(1)} mm。这个距离也包含衣服和身体之间的空隙。

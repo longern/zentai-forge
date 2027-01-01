@@ -59,7 +59,7 @@ fn samplePoint(t:u32,xy:vec2f,s:u32,source:u32)->PrintSample{
   let q=corner(base);
   let r=corner(base+6u);
   let p=corner(base+12u);
-  let pt=(floor(xy)+pattern[s]*.125)/cfg.size;
+  let pt=(floor(xy*2.)+pattern[s]*.125)*.5/cfg.size;
   let dir=sign(determinant2(r-q,p-q));
   let b=vec3f(edge(r,p,pt),edge(p,q,pt),edge(q,r,pt))*dir;
   if(min(min(b.x,b.y),b.z)<0. || dir==0. || b.x+b.y+b.z==0.) {discard;}
@@ -98,13 +98,65 @@ struct Output {
  return Output(vec4f(p*vec2f(2.,-2.)+vec2f(-1.,1.),.5,1.),paint,tile,panel,vid/3u);
 }
 @fragment fn fs(o:Output${mapped ? ',@builtin(sample_index) si:u32' : ''})->${mapped ? 'PrintSample' : '@location(0) vec4f'}{
- let xy=o.pos.xy+o.tile;
+ let xy=o.pos.xy${mapped ? '*.5' : ''}+o.tile;
  let p=vec2u(xy)-cfg.origin;
  let i=p.y*cfg.stride+p.x;
  let owner=(owners[i/4u]>>((i%4u)*8u))&255u;
  if(owner!=255u && owner!=(o.panel&255u)){discard;}
  return ${mapped ? 'samplePoint(o.triangle,xy,si,o.panel>>8u)' : 'shade(o.ink)'};}
 `
+
+// Four rotated samples in each of four quadrants. Keep depth and
+// premultiplied ink for the entire tile until all materials have drawn.
+// The 16 samples can belong to different triangles, UVs and textures.
+// Read individual samples so partial coverage is rounded only once.
+async function coveragePass(device: GPUDevice, ink: GPUTexture, format: GPUTextureFormat) {
+  const module = device.createShaderModule({
+    code: `
+@group(0) @binding(0) var ink:texture_multisampled_2d<f32>;
+@vertex fn vs(@builtin(vertex_index) i:u32)->@builtin(position) vec4f{
+  let p=array<vec2f,3>(vec2f(-1.,-1.),vec2f(3.,-1.),vec2f(-1.,3.));
+  return vec4f(p[i],0.,1.);
+}
+@fragment fn fs(@builtin(position) pos:vec4f)->@location(0) vec4f{
+  let p=vec2i(pos.xy)*2;
+  var sum=vec4f(0.);
+  for(var i=0;i<4;i++){
+    sum+=textureLoad(ink,p,i)+textureLoad(ink,p+vec2i(1,0),i)
+        +textureLoad(ink,p+vec2i(0,1),i)+textureLoad(ink,p+vec2i(1,1),i);
+  }
+  return vec4f(sum.rgb/max(sum.a,1e-8),sum.a*(1./16.));
+}`,
+  })
+  const pipe = await device.createRenderPipelineAsync({
+    layout: 'auto',
+    vertex: { module, entryPoint: 'vs' },
+    fragment: { module, entryPoint: 'fs', targets: [{ format }] },
+  })
+  const group = device.createBindGroup({
+    layout: pipe.getBindGroupLayout(0),
+    entries: [{ binding: 0, resource: ink.createView() }],
+  })
+  return (
+    cmd: GPUCommandEncoder,
+    out: GPUTexture,
+    left: number,
+    top: number,
+    width: number,
+    height: number,
+  ) => {
+    const pass = cmd.beginRenderPass({
+      colorAttachments: [
+        { view: out.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] },
+      ],
+    })
+    pass.setScissorRect(left, top, width, height)
+    pass.setPipeline(pipe)
+    pass.setBindGroup(0, group)
+    pass.draw(3)
+    pass.end()
+  }
+}
 
 type Draw = { first: number; count: number; texture?: number }
 function bins(model: InkMesh, size: Size) {
@@ -230,17 +282,19 @@ export async function rasterize(model: InkMesh, size: Size) {
       layout: pipe.getBindGroupLayout(0),
       entries: resources.flatMap((b, binding) => (b ? [{ binding, resource: { buffer: b } }] : [])),
     })
+    const scale = map ? 2 : 1
     const ms = device.createTexture({
-      size: [W, H],
+      size: [W * scale, H * scale],
       format,
       sampleCount: 4,
-      usage: GPUTextureUsage.RENDER_ATTACHMENT,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | (map ? GPUTextureUsage.TEXTURE_BINDING : 0),
     })
+    const resolve = map && (await coveragePass(device, ms, format))
     const depth =
       map &&
       device
         .createTexture({
-          size: [W, H],
+          size: [W * scale, H * scale],
           format: 'depth24plus',
           sampleCount: 4,
           usage: GPUTextureUsage.RENDER_ATTACHMENT,
@@ -285,7 +339,7 @@ export async function rasterize(model: InkMesh, size: Size) {
             const last = bi === batches.length - 1
             if (needs && pages && pages.changes(needs, span)) {
               // Queue the current pass before overwriting any resident page.
-              // Keep all four colour samples alive until the final resolve.
+              // Keep all coverage samples alive until the final resolve.
               if (col > first || bi > 0) {
                 device.queue.submit([cmd.finish()])
                 cmd = device.createCommandEncoder()
@@ -302,14 +356,19 @@ export async function rasterize(model: InkMesh, size: Size) {
               colorAttachments: [
                 {
                   view: ms.createView(),
-                  resolveTarget: last ? out.createView() : undefined,
+                  resolveTarget: last && !resolve ? out.createView() : undefined,
                   loadOp: bi === 0 ? 'clear' : 'load',
-                  storeOp: last ? 'discard' : 'store',
+                  storeOp: last && !resolve ? 'discard' : 'store',
                   clearValue: [0, 0, 0, 0],
                 },
               ],
             })
-            pass.setScissorRect(left, y % H, right - left, height)
+            pass.setScissorRect(
+              left * scale,
+              (y % H) * scale,
+              (right - left) * scale,
+              height * scale,
+            )
             pass.setPipeline(pipe)
             pass.setVertexBuffer(0, vertex)
             pass.setVertexBuffer(1, panel)
@@ -320,6 +379,7 @@ export async function rasterize(model: InkMesh, size: Size) {
             }
             pass.end()
           }
+          resolve?.(cmd, out, left, y % H, right - left, height)
           cmd.copyTextureToBuffer(
             { texture: out, origin: [0, y % H] },
             { buffer: stage, offset: (col - first) * W * 4, bytesPerRow: columns * W * 4 },
@@ -339,8 +399,8 @@ export async function rasterize(model: InkMesh, size: Size) {
             const begin = j * columns * W + (x % W)
             result.set(src.subarray(begin, begin + width), j * width)
           }
-          // Resolve returns premultiplied colour. Apply the independent
-          // analytic panel coverage after restoring straight PNG alpha.
+          // The transfer pass unpremultiplies before rounding to RGBA8.
+          // Only the basic viewer path still uses a hardware resolve.
           const rgba = new Uint8Array(result.buffer)
           for (let i = 0; i < result.length; i++) {
             const a = result[i] >>> 24
@@ -348,7 +408,7 @@ export async function rasterize(model: InkMesh, size: Size) {
               result[i] = 0
               continue
             }
-            if (a !== 255)
+            if (!resolve && a !== 255)
               for (let k = 4 * i; k < 4 * i + 3; k++)
                 rgba[k] = Math.min(255, Math.round((rgba[k] * 255) / a))
             if (mask) rgba[i * 4 + 3] = Math.min(a, mask[i])

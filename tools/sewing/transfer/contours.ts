@@ -1,10 +1,10 @@
 // This offline check uses the piecewise affine overlay actually sent to
 // print. It measures complete colour edges, including newly inserted
-// crossings, independently of the spherical fit and its soft extents.
+// crossings, independently of the spherical fit and artwork sampling.
 import assert from 'node:assert/strict'
 import { Vector3 } from 'three'
 import { intersectCharts, type Chart } from '../../../src/print/transfer/common.ts'
-import type { Mark } from '../../../src/print/transfer/marks.ts'
+import type { Mark } from './marks.ts'
 
 type Segment = { a: Vector3; b: Vector3 }
 type Interval = Segment & { lo: number; hi: number }

@@ -16,5 +16,8 @@ The generated GLB is a modified surface in a fitted shape. These modifications a
 maintained or endorsed by Google.
 
 The example Surface.glb uses the GNM-derived 175 cm shell, linear
-subdivision and vertex colours based on the S18 Live 1.0 colour scheme
-from longern/husky-hood. The head has transparent vertex colours.
+subdivision and vertex colours. The coat and paw markings are based on
+S18 Live 1.0 from longern/husky-hood, adapted to the glove and foot
+proportions of the human shell. The outer toe pads fan back around a
+lobed central pad. Vertex colours above the fitted neckline are transparent.
+Reference https://github.com/longern/husky-hood/blob/5bb7aced7e37ed9a392ad560037e04a8ee363aaf/live/S18-Live-1.0.vrm

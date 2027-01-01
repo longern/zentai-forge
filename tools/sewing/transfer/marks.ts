@@ -1,6 +1,6 @@
 import { Vector3 } from 'three'
-import type { MeshData } from '../../engine/mesh.ts'
-import type { SurfaceBinding } from '../../engine/surface.ts'
+import type { MeshData } from '../../../src/engine/mesh.ts'
+import type { SurfaceBinding } from '../../../src/engine/surface.ts'
 
 // A site belongs to the original design triangle even when the colour edge
 // was introduced by a finer mesh. All coordinates and weights are in mm.
@@ -17,8 +17,8 @@ const next = (i: number) => (i % 3 === 2 ? i - 2 : i + 1)
 
 // Only a closed, unbranched, opaque colour boundary supplies a measurable
 // outline. A hole, texture seam, gradient, or missing neighbour does not.
-// Keep the fit bounded for dense assets. Skipping this optional constraint
-// leaves the continuous material registration and all colours untouched.
+// Offline measurements only. No detected outlines are used by the app.
+
 export function closedMarks(
   mesh: Pick<MeshData, 'positions' | 'index' | 'weld'>,
   art: SurfaceBinding,

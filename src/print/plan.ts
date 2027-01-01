@@ -191,7 +191,7 @@ export function manifest(job: Job) {
         : {}
       : { sourceWidth: job.source.width, sourceHeight: job.source.height }),
     rendering: job.blank
-      ? 'Simulated cloth transfer, 4x MSAA'
+      ? 'Simulated cloth transfer, 16 samples per pixel'
       : job.source.model
         ? 'UV raster, 4x MSAA'
         : 'bitmap',

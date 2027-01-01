@@ -115,7 +115,7 @@ export function couple(
     // tiny slivers or a single coarse patch from dominating the solve.
     const anisotropyWeight = 1 + 1.1 * focus
     const alpha =
-      0.23 * strength * mix * anisotropyWeight * Math.sqrt(m[a + 19] * w[b + 19]) * 0.5 * (1 + cos)
+      0.45 * strength * mix * anisotropyWeight * Math.sqrt(m[a + 19] * w[b + 19]) * 0.5 * (1 + cos)
     for (let k = 0; k < 3; k++) {
       ids[k] = cloth.index[3 * g + k] + split
       ids[k + 3] = body.index[3 * f + k]

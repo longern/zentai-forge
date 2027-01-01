@@ -1,5 +1,7 @@
 import type { MeshData } from '../../engine/mesh.ts'
 import { Surface, xyz } from '../../simulation/sewn/surface.ts'
+import { fair } from './fair.ts'
+import { adapt } from './subdivide.ts'
 import { couple } from './tangent.ts'
 import { side, type Chart } from './common.ts'
 
@@ -166,13 +168,37 @@ function penalty(x: number) {
 // Both embeddings move. Express each vertex as its closest-face barycentre
 // on the opposite surface. Penalise the jump in the first derivative of the
 // address map across physical edges (unfolded locally without scaling).
-export function refine(body: Chart, cloth: Chart, worn: Float32Array, mesh: MeshData) {
+export function refine(
+  body: Chart,
+  cloth: Chart,
+  worn: Float32Array,
+  mesh: Pick<MeshData, 'weld' | 'positions'>,
+) {
   const src = new Float64Array(body.nodes.length)
   mesh.weld.forEach((v, i) => {
     for (let axis = 0; axis < 3; axis++) src[3 * v + axis] = 1000 * mesh.positions[3 * i + axis]
   })
   const A = new Surface(xyz(src), body.index)
-  const B = new Surface(xyz(worn, 1, 4), cloth.index)
+  const points = xyz(worn, 1, 4)
+  const refinement = adapt(body, cloth, A, points)
+  const leaf = refinement?.detail.chart ?? cloth
+  const lifted = refinement?.points ?? points
+  const result = align(body, leaf, A, new Surface(lifted, leaf.index))
+  const junctions = fair(result.body, result.cloth, A.points, lifted)
+  if (!refinement) return { body: result.body, cloth: { ...result.cloth, junctions } }
+  // Keep the physical topology as the public domain of the map. Only
+  // the overlay uses the fitted child directions and their exact parents.
+  return {
+    body: result.body,
+    cloth: {
+      ...cloth,
+      junctions,
+      detail: { ...refinement.detail, chart: result.cloth },
+    },
+  }
+}
+
+function align(body: Chart, cloth: Chart, A: Surface, B: Surface) {
   const p = A.points.concat(B.points)
   const n = p.length,
     split = A.points.length
@@ -274,11 +300,11 @@ export function refine(body: Chart, cloth: Chart, worn: Float32Array, mesh: Mesh
     row(indices, weights, weight * ratio * total)
   }
   for (let i = 0; i < n; i++) {
-    match([i], [1], sigma[i], i < split ? targets[i] : A.nearest(p[i]), i < split ? 0.5 : 1)
+    match([i], [1], sigma[i], i < split ? targets[i] : A.nearest(p[i]), i < split ? 0.25 : 1)
     diag[i] += reg * sigma[i]
   }
-  // Three degree-two quadrature sites per worn triangle give the
-  // material interior a voice even if the design edge misses all three
+  // Each of the three degree-two sites gets the same weight as a worn
+  // vertex. This gives the material interior a voice even if the design edge misses all three
   // corners. These rows guide the fit. Exact clipping follows in project.
   for (let j = body.index.length; j < t.length; j += 3) {
     const i = t[j],
@@ -294,7 +320,7 @@ export function refine(body: Chart, cloth: Chart, worn: Float32Array, mesh: Mesh
       const hit = A.nearest(center.clone().lerp(p[t[j + s]], 0.5))
       const w = [1 / 6, 1 / 6, 1 / 6]
       w[s] = 2 / 3
-      match([i, l, k], w, m, hit, 1 / 3)
+      match([i, l, k], w, m, hit, 1)
     }
   }
   for (const [id, k] of edge) {

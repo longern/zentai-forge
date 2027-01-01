@@ -9,7 +9,7 @@ import { materialSource } from '../../../src/print/ink.ts'
 import { bridge } from '../../../src/print/transfer/template.ts'
 import { transport, refine } from '../../../src/print/transfer/motion.ts'
 import { intersectCharts } from '../../../src/print/transfer/common.ts'
-import { closedMarks } from '../../../src/print/transfer/marks.ts'
+import { closedMarks } from './marks.ts'
 import { xyz } from '../../../src/simulation/sewn/surface.ts'
 import { auditMarks } from './contours.ts'
 import { project } from '../../../src/print/transfer/project.ts'
@@ -64,8 +64,8 @@ const base = transport(original.cloth, blank.initial, blank.settled)
 const neutral = refine(original.body, base, blank.settled, mesh)
 const design = artwork ? readGarment(read(artwork).buffer, mesh) : undefined
 assert.ok(!design?.coverage, 'Incomplete designs are only available in the model preview')
-// Bitmaps share the geometry-only map. Colour contours are fitted only
-// for untextured material and vertex colours, as in the print worker.
+// The position solve is artwork-blind. Optional colours below are used
+// for independent offline measurements only.
 const source =
   design?.paint && !design.paint.images.length
     ? await materialSource(design.paint)
@@ -78,14 +78,11 @@ const {
 } = project(mesh, block, blank, source, design?.binding, neutral.body, neutral.cloth, cm)
 assert.deepEqual(printedFingers({ panelAt, probes }), Array(10).fill(true))
 
+const world = xyz(blank.settled, 1, 4)
 let contours
 if (design?.binding && source.model && !source.model.textures.length) {
   const marks = closedMarks(mesh, design.binding)
-  const world = xyz(blank.settled, 1, 4)
-  contours = {
-    fitted: auditMarks(marks, neutral.body, neutral.cloth, world),
-    printed: auditMarks(marks, body, cloth, world),
-  }
+  contours = { printed: auditMarks(marks, body, cloth, world) }
 }
 
 // Verify the *entire* piecewise affine correspondence along every stitch.
@@ -192,6 +189,7 @@ writeFileSync(
     cm,
     registration,
     contours,
+    distortion: registration.worn,
     stitches: seams.size,
     segments,
     maxJumpMm,

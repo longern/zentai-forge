@@ -1,10 +1,27 @@
 // Overlay two closed triangulations on the same auxiliary unit sphere.
-// Each intersection polygon is convex in BOTH barycentric domains. Its
-// fan is one mesh with two coordinate sets, including across panel cuts.
+// Clip convex regions in BOTH barycentric domains. Their oriented fans
+// form one mesh with two coordinate sets, including across panel cuts.
 // The sphere is never used to look up a colour.
 import type { Indices } from '../../simulation/sewn/surface.ts'
+import { correct, type Junctions } from './junctions.ts'
 
-export type Chart = { nodes: Float64Array; index: Indices }
+// Only the transfer coordinates are subdivided. Each child triangle has
+// one original parent and three exact dyadic addresses in its simplex.
+type Triangulation = { nodes: Float64Array; index: Indices }
+export type Detail = {
+  chart: Triangulation
+  parent: Uint32Array
+  corners: Uint8Array
+}
+export type Chart = Triangulation & { detail?: Detail; junctions?: Junctions }
+const simplex = [
+  [0, 0],
+  [1, 0],
+  [0, 1],
+  [0.5, 0],
+  [0.5, 0.5],
+  [0, 0.5],
+] as const
 export type Visit = (body: number, cloth: number, polygon: Float64Array, count: number) => void
 
 // Signed volume relative to a directed great-circle edge. The difference
@@ -41,7 +58,13 @@ export function auditSphere({ nodes: s, index: t }: Chart) {
   if (Math.abs(total - 4 * Math.PI) > 1e-8) throw Error('图案未能与整件衣服一一对应')
 }
 
-type Branch = { bounds: Float64Array; start: number; end: number; left?: Branch; right?: Branch }
+type Branch = {
+  bounds: Float64Array
+  start: number
+  end: number
+  left?: Branch
+  right?: Branch
+}
 function bounds({ nodes: v, index: t }: Chart) {
   const box = new Float64Array(t.length * 2)
   for (let f = 0; f < t.length; f += 3) {
@@ -92,7 +115,13 @@ function hierarchy(box: Float64Array) {
 // Use exactly opposite signs for the two incident half-edges, even
 // on a nearly collinear triple where roundoff could change ownership.
 function halfEdge(x: Float64Array, i: number, j: number, y: Float64Array, v: number) {
-  return i < j ? side(x, i, j, y, v) : -side(x, j, i, y, v)
+  const det = i < j ? side(x, i, j, y, v) : -side(x, j, i, y, v)
+  // Normalising an exact midpoint rounds its direction to unit length.
+  // Classify only roundoff-sized signed distances as on-edge. The
+  // determinant is a distance times the edge length on the sphere.
+  if (Math.abs(det) > 32 * Number.EPSILON) return det
+  const edge = Math.abs(x[i] - x[j]) + Math.abs(x[i + 1] - x[j + 1]) + Math.abs(x[i + 2] - x[j + 2])
+  return Math.abs(det) <= 8 * Number.EPSILON * edge ? 0 : det
 }
 const next = [1, 2, 0]
 const overlaps = (p: Float64Array, i: number, q: Float64Array, j: number) =>
@@ -106,7 +135,76 @@ const overlaps = (p: Float64Array, i: number, q: Float64Array, j: number) =>
 // At most six corners. Store (x1,x2,y1,y2) with x0 and y0 implicit.
 // Ray barycentrics align the two meshes, then BOTH maps are affine on
 // the very same fan. No UV-nearest, resampling or projection on return.
-export function intersectCharts(body: Chart, cloth: Chart, visit: Visit) {
+export function intersectCharts(
+  body: Chart,
+  cloth: Chart,
+  visit: Visit,
+): { faces: number; regions: number; residual: number } {
+  if (!body.detail && !cloth.detail) return overlay(body, cloth, visit, cloth.junctions)
+  const design = lift(body, 0),
+    fabric = lift(cloth, 2)
+  const stats = overlay(
+    body.detail?.chart ?? body,
+    cloth.detail?.chart ?? cloth,
+    (i, j, p, n) => {
+      const f = design ? design.restore(i, p, n) : i
+      const g = fabric ? fabric.restore(j, p, n) : j
+      visit(f, g, p, n)
+    },
+    cloth.junctions,
+  )
+  // Check total coverage in the unsplit coordinates as well as on the
+  // leaves. The paper, the source and both checks use the same polygon.
+  for (const layer of [design, fabric])
+    if (layer)
+      for (const area of layer.areas) stats.residual = Math.max(stats.residual, Math.abs(area - 1))
+  if (!(stats.residual < 1e-9)) throw Error('转印面细分后覆盖不完整。')
+  return stats
+}
+
+function lift(base: Chart, offset: number) {
+  if (!base.detail) return
+  const { parent, corners } = base.detail
+  const areas = new Float64Array(base.index.length / 3)
+  function restore(face: number, p: Float64Array, n: number) {
+    const a = corners[3 * face],
+      b = corners[3 * face + 1],
+      c = corners[3 * face + 2]
+    if (a !== 0 || b !== 1 || c !== 2) {
+      const [ax, ay] = simplex[a],
+        [bx, by] = simplex[b],
+        [cx, cy] = simplex[c]
+      for (let j = offset; j < n * 4; j += 4) {
+        const y = p[j],
+          z = p[j + 1],
+          x = 1 - y - z
+        p[j] = ax * x + bx * y + cx * z
+        p[j + 1] = ay * x + by * y + cy * z
+      }
+    }
+    const f = parent[face]
+    for (let k = 2; k < n; k++) {
+      const q = 4 * k + offset
+      areas[f] +=
+        (p[q - 4] - p[offset]) * (p[q + 1] - p[offset + 1]) -
+        (p[q] - p[offset]) * (p[q - 3] - p[offset + 1])
+    }
+    return f
+  }
+  return { areas, restore }
+}
+// Corner identity survives sorting. 0..2 is an original body vertex,
+// 3..5 a cloth vertex, and 6 + 3i + j their intersecting local edges.
+// Fixed vertices on a shared edge or vertex also carry bit 16.
+export function overlay(
+  body: Triangulation,
+  cloth: Triangulation,
+  visit: (f: number, g: number, p: Float64Array, n: number, roles: Uint8Array) => void,
+  fitted?: Junctions,
+) {
+  const adjustment = fitted && correct(fitted, body, cloth)
+  const codes = new Uint8Array(6),
+    roles = new Uint8Array(6)
   auditSphere(body)
   auditSphere(cloth)
   const { nodes: u, index: t } = body,
@@ -155,6 +253,8 @@ export function intersectCharts(body: Chart, cloth: Chart, visit: Visit) {
         const d = w[j] + w[j + 1] + w[j + 2]
         const pos = 4 * n + (k ? 2 : 0),
           other = 4 * n + (k ? 0 : 2)
+        const shared = w[j] === 0 || w[j + 1] === 0 || w[j + 2] === 0
+        codes[n] = 3 * k + i + (shared ? 16 : 0)
         corners[pos] = Number(i === 1)
         corners[pos + 1] = Number(i === 2)
         corners[other] = w[j + 1] / d
@@ -176,6 +276,7 @@ export function intersectCharts(body: Chart, cloth: Chart, visit: Visit) {
         // same unsigned determinants, so edge positions agree exactly.
         const ca = Math.abs(p) + Math.abs(q),
           cb = Math.abs(r) + Math.abs(s)
+        codes[n] = 6 + i * 3 + j
         const o = n++ * 4
         corners[o] = (i === 1 ? Math.abs(q) : m === 1 ? Math.abs(p) : 0) / ca
         corners[o + 1] = (i === 2 ? Math.abs(q) : m === 2 ? Math.abs(p) : 0) / ca
@@ -195,12 +296,17 @@ export function intersectCharts(body: Chart, cloth: Chart, visit: Visit) {
       let j = i
       while (j && alpha < angles[j - 1]) {
         angles[j] = angles[j - 1]
+        roles[j] = roles[j - 1]
         for (let k = 0; k < 4; k++) sorted[4 * j + k] = sorted[4 * (j - 1) + k]
         j--
       }
       angles[j] = alpha
+      roles[j] = codes[i]
       for (let k = 0; k < 4; k++) sorted[4 * j + k] = corners[4 * i + k]
     }
+    // Apply the shared shifts only after choosing the original fan.
+    // The coverage and orientation tests below see the final coordinates.
+    adjustment?.move(f, g, sorted, n, roles)
     for (let j = 8; j < 4 * n; j += 4) {
       for (let d = 0; d <= 2; d += 2) {
         const p = j - 4 + d,
@@ -213,7 +319,7 @@ export function intersectCharts(body: Chart, cloth: Chart, visit: Visit) {
         else areaA[f] += area
       }
     }
-    visit(f, g, sorted, n)
+    visit(f, g, sorted, n, roles)
     faces += n - 2
     regions++
   }
@@ -230,6 +336,7 @@ export function intersectCharts(body: Chart, cloth: Chart, visit: Visit) {
     }
   }
   for (let i = 0; i < areaA.length; i++) walk(i, root)
+  adjustment?.finish()
   let residual = 0
   for (const parts of [areaA, areaB])
     for (const v of parts) residual = Math.max(residual, Math.abs(1 - v))
