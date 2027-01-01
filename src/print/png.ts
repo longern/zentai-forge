@@ -143,16 +143,30 @@ async function* idat(blob: Blob) {
 }
 
 function paeth(a: number, b: number, c: number) {
+  if (b === c || a === b) return a
+  if (a === c) return b
   const da = Math.abs(b - c),
     db = Math.abs(a - c),
     dc = Math.abs(a + b - 2 * c)
   return da <= db && da <= dc ? a : db <= dc ? b : c
 }
-export async function* decode(blob: Blob, width: number, height: number, channels: number) {
+// Band assembly consumes each yielded row immediately. Other consumers
+// own their rows and must not see a later scanline written into them.
+export async function* decode(
+  blob: Blob,
+  width: number,
+  height: number,
+  channels: number,
+  transient = false,
+) {
   const stream = from(idat(blob)).pipeThrough(new DecompressionStream('deflate'))
   const stride = width * channels + 1
-  let row = new Uint8Array(stride),
-    prev = new Uint8Array(stride),
+  // Align the RGBA bytes (after the filter byte) for packed, lossless
+  // channel arithmetic. A carry must never propagate to the next channel.
+  const scratch = channels === 3 && transient ? new Uint8Array(width * 4) : undefined
+  const makeRow = () => new Uint8Array(stride + 3).subarray(3)
+  let row = makeRow(),
+    prev = makeRow(),
     filled = 0,
     count = 0
   for await (const part of chunks(stream)) {
@@ -165,16 +179,31 @@ export async function* decode(blob: Blob, width: number, height: number, channel
       if (filled < stride) continue
       const f = row[0]
       if (++count > height || f > 4) invalid()
-      if (f)
+      if (channels === 4 && (f === 1 || f === 2)) {
+        const dst = new Uint32Array(row.buffer, 4, width)
+        const up = new Uint32Array(prev.buffer, 4, width)
+        let left = 0
+        for (let i = 0; i < width; i++) {
+          const word = dst[i],
+            adjacent = f === 1 ? left : up[i]
+          const rb = (word & 0x00ff00ff) + (adjacent & 0x00ff00ff)
+          const ga = (word & 0xff00ff00) + (adjacent & 0xff00ff00)
+          dst[i] = left = (rb & 0x00ff00ff) | (ga & 0xff00ff00)
+        }
+      } else if (f === 1) {
+        for (let i = channels + 1; i < stride; i++) row[i] += row[i - channels]
+      } else if (f === 2) {
+        for (let i = 1; i < stride; i++) row[i] += prev[i]
+      } else if (f)
         for (let i = 1; i < stride; i++) {
           const a = i > channels ? row[i - channels] : 0,
             b = prev[i],
             c = i > channels ? prev[i - channels] : 0
-          row[i] += f === 1 ? a : f === 2 ? b : f === 3 ? (a + b) >>> 1 : paeth(a, b, c)
+          row[i] += f === 3 ? (a + b) >>> 1 : paeth(a, b, c)
         }
-      if (channels === 4) yield row.slice(1)
+      if (channels === 4) yield transient ? row.subarray(1) : row.slice(1)
       else {
-        const rgba = new Uint8Array(width * 4)
+        const rgba = scratch ?? new Uint8Array(width * 4)
         for (let i = 1, j = 0; i < stride; i += 3, j += 4) {
           rgba[j] = row[i]
           rgba[j + 1] = row[i + 1]

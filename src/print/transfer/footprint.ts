@@ -1,3 +1,4 @@
+import { wrap } from '../../engine/texture.ts'
 import type { MeshData } from '../../engine/mesh.ts'
 import type { SurfaceBinding } from '../../engine/surface.ts'
 import type { Projection } from './project.ts'
@@ -168,34 +169,64 @@ export async function referencePixels(
     model?.surface ??
     (binding && {
       ...binding,
-      groups: [{ start: 0, count: binding.vertices.length / 6, texture: undefined }],
+      groups: [
+        { start: 0, count: binding.vertices.length / 6, texture: undefined, wrap: undefined },
+      ],
     })
   if (!surface) throw Error('未找到原模型的材质信息。')
   const { vertices: v, groups } = surface
-  const byTexture = new Int32Array(v.length / 18).fill(-1)
-  for (const g of groups) byTexture.fill(g.texture ?? -1, g.start / 3, (g.start + g.count) / 3)
+  const byTexture = new Int32Array(v.length / 18).fill(-1),
+    address = new Uint8Array(v.length / 18)
+  for (const g of groups) {
+    byTexture.fill(g.texture ?? -1, g.start / 3, (g.start + g.count) / 3)
+    address.fill(g.wrap ?? 0, g.start / 3, (g.start + g.count) / 3)
+  }
   const { triangle, weights } = sourceTriangles(footprint, surface, bary)
   const pixels = new Uint8Array(triangle.length * 4)
+  // Count once, then read only the samples used by each material. Rebuild
+  // UVs from the imported GLB, independently of the transfer shader.
+  const offsets = new Uint32Array(textures.length + 2)
+  for (const f of triangle) offsets[byTexture[f] + 2]++
+  for (let k = 1; k < offsets.length; k++) offsets[k] += offsets[k - 1]
+  const cursors = offsets.slice(),
+    order = new Uint32Array(triangle.length)
+  for (let i = 0; i < triangle.length; i++) order[cursors[byTexture[triangle[i]] + 1]++] = i
   for (let k = -1; k < textures.length; k++) {
-    const layer = textures[k]
-    const raw = layer
-      ? await read({ width: layer.width, height: layer.height, layers: [layer] }, uv, (t) =>
-          progress((k + t) / textures.length),
-        )
-      : undefined
-    for (let i = 0; i < triangle.length; i++) {
-      const f = triangle[i]
-      if (byTexture[f] !== k) continue
-      const a = weights[2 * i],
+    const layer = textures[k],
+      start = offsets[k + 1],
+      end = offsets[k + 2]
+    if (start === end) continue
+    let raw: Uint8Array | undefined
+    if (layer) {
+      const points = new Float64Array((end - start) * 2)
+      for (let j = start; j < end; j++) {
+        const i = order[j],
+          f = triangle[i],
+          a = weights[2 * i],
+          b = weights[2 * i + 1]
+        for (let c = 0; c < 2; c++) {
+          const base = f * 18 + c
+          const value = (1 - a - b) * v[base] + a * v[base + 6] + b * v[base + 12]
+          points[2 * (j - start) + c] = Math.min(
+            1 - Number.EPSILON,
+            wrap(value, c ? address[f] >> 2 : address[f] & 3),
+          )
+        }
+      }
+      raw = await read({ width: layer.width, height: layer.height, layers: [layer] }, points, (t) =>
+        progress((k + t) / textures.length),
+      )
+    }
+    for (let j = start; j < end; j++) {
+      const i = order[j],
+        f = triangle[i],
+        a = weights[2 * i],
         b = weights[2 * i + 1]
       for (let d = 0; d < 4; d++) {
-        const j = f * 18 + 2 + d,
-          id = i * 4 + d
-        const tint = (1 - a - b) * v[j] + a * v[j + 6] + b * v[j + 12]
-        pixels[id] =
-          d === 3
-            ? Math.round(tint * (raw?.[id] ?? 255))
-            : channel(tint * (raw ? linear[raw[id]] : 1))
+        const base = f * 18 + 2 + d
+        const tint = (1 - a - b) * v[base] + a * v[base + 6] + b * v[base + 12]
+        const texel = raw?.[4 * (j - start) + d] ?? 255
+        pixels[4 * i + d] = d === 3 ? Math.round(tint * texel) : channel(tint * linear[texel])
       }
     }
   }

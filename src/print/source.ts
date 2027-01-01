@@ -60,7 +60,7 @@ async function unpack(input: Blob, layout?: Layout) {
 
 // Native JPEG/WebP decoders allocate the complete frame. Read its size
 // first so that compressed, very large images never reach createImageBitmap.
-async function nativePixels(blob: Blob, head: Bytes) {
+async function nativeSize(blob: Blob, head: Bytes) {
   const v = new DataView(head.buffer)
   if (
     head.length >= 30 &&
@@ -69,12 +69,16 @@ async function nativePixels(blob: Blob, head: Bytes) {
   ) {
     const kind = String.fromCharCode(...head.slice(12, 16))
     if (kind === 'VP8X')
-      return ((v.getUint32(24, true) & 0xffffff) + 1) * ((v.getUint32(26, true) >>> 8) + 1)
+      return {
+        width: (v.getUint32(24, true) & 0xffffff) + 1,
+        height: (v.getUint32(26, true) >>> 8) + 1,
+      }
     if (kind === 'VP8L') {
       const n = v.getUint32(21, true)
-      return ((n & 16383) + 1) * (((n >>> 14) & 16383) + 1)
+      return { width: (n & 16383) + 1, height: ((n >>> 14) & 16383) + 1 }
     }
-    if (kind === 'VP8 ') return (v.getUint16(26, true) & 16383) * (v.getUint16(28, true) & 16383)
+    if (kind === 'VP8 ')
+      return { width: v.getUint16(26, true) & 16383, height: v.getUint16(28, true) & 16383 }
   }
   if (head[0] === 255 && head[1] === 216) {
     const bytes = new Uint8Array(await blob.slice(0, 1024 * 1024).arrayBuffer())
@@ -86,7 +90,7 @@ async function nativePixels(blob: Blob, head: Bytes) {
       const marker = bytes[offset++]
       if (marker === 0xda || marker === 0xd9) break
       if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker))
-        return jpeg.getUint16(offset + 3) * jpeg.getUint16(offset + 5)
+        return { width: jpeg.getUint16(offset + 5), height: jpeg.getUint16(offset + 3) }
       const size = jpeg.getUint16(offset)
       if (size < 2) break
       offset += size
@@ -97,8 +101,19 @@ async function nativePixels(blob: Blob, head: Bytes) {
 const nativeLimit = 17000000
 const largeImageError = '超过 1700 万像素请改用非交错的 8 位 RGB 或 RGBA PNG。'
 
-async function layer(blob: Blob, key?: string, rect?: Rect): Promise<Layer> {
+// A material texture has its own pixel grid. Only raw atlas/ZIP uploads
+// live in the 3:4 coordinate system of the template.
+export async function materialLayer(blob: Blob) {
+  if ((await blob.slice(37, 41).text()) === 'zfSP')
+    throw Error('这是已排版的印花。请使用设计模型或原始贴图，避免重复转印。')
+  return layer(blob, undefined, undefined, true)
+}
+async function layer(blob: Blob, key?: string, rect?: Rect, material = false): Promise<Layer> {
   const head = new Uint8Array(await blob.slice(0, 33).arrayBuffer())
+  const limit = material ? 8192 * 8192 : nativeLimit
+  const limitError = material
+    ? '大于 8192 × 8192 像素的贴图请用非交错 8 位 RGB 或 RGBA PNG。'
+    : largeImageError
   const png = signature.every((v, i) => head[i] === v)
   let width: number, height: number, channels: number | undefined
   if (png && head.length === 33) {
@@ -110,17 +125,19 @@ async function layer(blob: Blob, key?: string, rect?: Rect): Promise<Layer> {
     if (key && !channels) throw Error(key + ' 请使用非交错的 8 位 RGB 或 RGBA PNG。')
   } else {
     if (key) throw Error(key + ' 分区须为 PNG。')
-    if ((await nativePixels(blob, head)) > nativeLimit) throw Error(largeImageError)
-    const bitmap = await createImageBitmap(blob)
-    width = bitmap.width
-    height = bitmap.height
-    bitmap.close()
+    // Probe the header only. Native decoders materialise a full frame,
+    // so opening a bitmap here would decode the image twice.
+    ;({ width, height } = await nativeSize(blob, head))
+    if (width * height > limit) throw Error(limitError)
   }
   if (rect) {
     if (rect.width !== width || rect.height !== height)
       throw Error(key + ' 分区像素尺寸与清单不符。')
+  } else if (material) {
+    if (!width || !height || width > 32768 || height > 32768 || width * height > 18000 * 24000)
+      throw Error('GLB 单张贴图最长边不得超过 32768 像素，总像素不得超过 4.32 亿。')
   } else validateSize(width, height)
-  if (!channels && width * height > nativeLimit) throw Error(largeImageError)
+  if (!channels && width * height > limit) throw Error(limitError)
   return { x: rect?.x ?? 0, y: rect?.y ?? 0, width, height, blob, channels, key }
 }
 export async function inspect(input: Blob, pack: boolean, layout?: Layout): Promise<Source> {
@@ -134,12 +151,14 @@ export async function inspect(input: Blob, pack: boolean, layout?: Layout): Prom
 async function* rows(layer: Layer) {
   const { blob, width, height, channels } = layer
   if (channels) {
-    yield* decode(blob, width, height, channels)
+    yield* decode(blob, width, height, channels, true)
     return
   }
   const image = await createImageBitmap(blob)
-  const ctx = new OffscreenCanvas(width, 128).getContext('2d', { willReadFrequently: true })!
   try {
+    if (image.width !== width || image.height !== height)
+      throw Error('贴图的旋转信息改变了宽高。请按实际方向另存为 PNG 后重试。')
+    const ctx = new OffscreenCanvas(width, 128).getContext('2d', { willReadFrequently: true })!
     for (let y = 0; y < height; y += 128) {
       const h = Math.min(128, height - y)
       ctx.clearRect(0, 0, width, h)

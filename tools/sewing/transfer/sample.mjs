@@ -64,7 +64,6 @@ const base = transport(original.cloth, blank.initial, blank.settled)
 const neutral = refine(original.body, base, blank.settled, mesh)
 const design = artwork ? readGarment(read(artwork).buffer, mesh) : undefined
 assert.ok(!design?.coverage, 'Incomplete designs are only available in the model preview')
-// A single texture on the original UVs returns { image } with no paint.
 // Bitmaps share the geometry-only map. Colour contours are fitted only
 // for untextured material and vertex colours, as in the print worker.
 const source =

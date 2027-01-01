@@ -41,8 +41,7 @@ function run(request: Request, controls?: Controls) {
       close()
       reject(Error('浏览器无法启动图像处理，请更新浏览器后重试。'))
     }
-    const transfer = 'input' in request && request.model ? [request.model.data] : []
-    worker.postMessage(request, transfer)
+    worker.postMessage(request)
   })
 }
 

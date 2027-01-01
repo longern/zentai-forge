@@ -1,3 +1,4 @@
+import { samplePages, stored } from './transfer/cache.ts'
 import { referencePixels } from './transfer/footprint.ts'
 import { compareStitches, difference } from './transfer/stitches.ts'
 import type { MeshData } from '../engine/mesh.ts'
@@ -266,27 +267,39 @@ async function sample(
   progress: (v: number) => void,
   read?: ReadBand,
 ) {
+  const store = stored(source)
+  if (store && !read) return samplePages(source, store, coords, progress)
   const n = coords.length / 2
-  const pixels = new Uint8Array(4 * n)
-  const list = Uint32Array.from({ length: n }, (_, i) => i)
-  list.sort((a, b) => coords[a * 2 + 1] - coords[b * 2 + 1])
-  let next = 0
+  const pixels = new Uint8Array(n * 4)
+  // Bucket probes by scanline in O(points + height). Keep decoding the
+  // entire actual exported file, including rows with no probes at all.
+  const first = new Int32Array(source.height).fill(-1),
+    next = new Int32Array(n),
+    column = new Uint32Array(n)
+  for (let i = 0; i < n; i++) {
+    const x = Math.floor(source.width * coords[2 * i]),
+      y = Math.floor(source.height * coords[2 * i + 1])
+    if (!(x >= 0 && x < source.width && y >= 0 && y < source.height))
+      throw Error('回贴坐标超出版图。')
+    column[i] = x
+    next[i] = first[y]
+    first[y] = i
+  }
+  let found = 0
   for await (const band of bands(source, 128)) {
     const end = band.y + band.height
-    while (next < n) {
-      const i = list[next],
-        x = Math.floor(source.width * coords[2 * i]),
-        y = Math.floor(source.height * coords[2 * i + 1])
-      if (y >= end) break
-      if (y < band.y || x < 0 || x >= source.width) throw Error('回贴坐标超出版图。')
-      const start = 4 * ((y - band.y) * source.width + x)
-      pixels.set(band.pixels.subarray(start, start + 4), 4 * i)
-      next++
+    for (let y = band.y; y < end; y++) {
+      const offset = (y - band.y) * source.width
+      for (let i = first[y]; i >= 0; i = next[i]) {
+        const k = 4 * (offset + column[i])
+        for (let c = 0; c < 4; c++) pixels[4 * i + c] = band.pixels[k + c]
+        found++
+      }
     }
     await read?.(band.y, band.height, band.pixels)
     progress(end / source.height)
   }
-  if (next !== n) throw Error('回贴采样不完整。')
+  if (found !== n) throw Error('回贴采样不完整。')
   return pixels
 }
 export async function verifyFile(

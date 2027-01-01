@@ -336,10 +336,19 @@ test('page eviction preserves the order of all triangles and never splits a prim
     pages.flatMap((p) => Array.from(required(p.draws))),
     Array.from(required(draws)),
   )
-  assert.throws(
-    () => partitionDraws([{ first: 3, count: 3 }], 1, () => new Set([1, 2])),
-    /单个三角面/,
+  const large = partitionDraws([{ first: 3, count: 3 }], 1, () => new Set([1, 2]))
+  assert.deepEqual(
+    large.map((b) => Array.from(b.needs)),
+    [[1], [2]],
   )
+  assert.deepEqual(
+    large.map((b) => b.span),
+    [
+      [0, 2],
+      [2, 0xffffffff],
+    ],
+  )
+  assert.ok(large.every((b) => b.draws.length === 1 && b.draws[0].count === 3))
   const { pixels, points } = resolvePixels(
     Uint8Array.of(255, 0, 0, 255, 0, 255, 0, 0, 0, 0, 255, 255, 255, 0, 0, 0, 10, 20, 30, 255),
     1,

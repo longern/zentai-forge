@@ -4,13 +4,13 @@ import { solvedCharts } from './transfer/template.ts'
 import { project } from './transfer/project.ts'
 import { guideFile } from './guides.ts'
 import { rimPixels, verifyFile } from './proof.ts'
-import { readGarment } from '../engine/glb.ts'
+import { readDesign } from '../engine/glb.ts'
 import { materialSource, previewInk } from './ink.ts'
 import { mannequinColor } from '../engine/atlas.ts'
-import { inspect, mask } from './source.ts'
+import { inspect, mask, materialLayer } from './source.ts'
 import { pyramid, pyramidSink } from './pyramid.ts'
 import { produce } from './export.ts'
-import type { Request, Reply } from './plan.ts'
+import type { Request, Reply, Source } from './plan.ts'
 import type { Bytes } from './png.ts'
 
 let last = -1
@@ -30,16 +30,34 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
       return
     }
     if ('input' in data) {
-      const imported = data.model && readGarment(data.model.data, data.model.mesh)
-      const source = imported?.paint
-        ? await materialSource(imported.paint)
-        : await inspect(imported?.image ?? data.input, data.pack)
-      const reduced = source.model ? await previewInk(source) : source
-      const { preview, tiles, onlyCoverage } = await pyramid(
-        reduced,
-        progress,
-        Boolean(source.model),
-      )
+      const imported = data.model && (await readDesign(data.input, data.model.mesh))
+      // A single original, aligned texture can use the same path as
+      // an uploaded UV guide image. Non-atlas GLBs always keep materials.
+      let source: Source
+      if (imported) {
+        const bitmap = imported.image && (await materialLayer(imported.image))
+        if (
+          bitmap &&
+          bitmap.width >= 96 &&
+          bitmap.width <= 18000 &&
+          bitmap.width * 4 === bitmap.height * 3 &&
+          (bitmap.channels || bitmap.width * bitmap.height <= 17000000)
+        ) {
+          source = { width: bitmap.width, height: bitmap.height, layers: [bitmap] }
+        } else
+          source = await materialSource(
+            imported.paint,
+            (v) => progress(v * 0.72),
+            !!imported.image,
+            data.model?.mesh,
+          )
+      } else source = await inspect(data.input, data.pack)
+      const { preview, tiles, onlyCoverage } = source.model
+        ? await previewInk(
+            source,
+            source.model.textures.length ? (v) => progress(0.72 + 0.28 * v) : progress,
+          )
+        : await pyramid(source, progress)
       if (onlyCoverage) source.alpha = 'uv-coverage'
       const binding = imported?.binding
       const transfer = new Set<Transferable>([preview])
@@ -61,7 +79,7 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
           binding,
           preview,
           tiles,
-          previewSize: { width: reduced.width, height: reduced.height },
+          previewSize: { width: source.width, height: source.height },
           coverage: imported?.coverage,
         },
         [...transfer],

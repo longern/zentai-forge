@@ -1,3 +1,4 @@
+import type { PageStore } from './transfer/cache.ts'
 import type { Proof } from './proof.ts'
 import type { SurfaceBinding } from '../engine/surface.ts'
 import type { MeshData } from '../engine/mesh.ts'
@@ -20,12 +21,18 @@ export type FittedReadback = Readback & {
   print: Size & { cm: number; allowanceMm: number; checked: boolean }
 }
 export type Rect = Size & { x: number; y: number }
-export type Layer = Rect & { blob: Blob; channels?: number; key?: string; path?: string }
+export type Layer = Rect & {
+  blob: Blob
+  cache?: PageStore
+  channels?: number
+  key?: string
+  path?: string
+}
 // Six floats per triangle corner: sheet UV followed by linear RGBA.
 export type InkMesh = {
   panels: Uint8Array
   vertices: Float32Array
-  groups: { start: number; count: number; texture?: number }[]
+  groups: { start: number; count: number; texture?: number; wrap?: number }[]
   textures: Layer[]
   // Original triangle data, before any UV raster support or subdivision
   // conformity edits in the design viewer.
@@ -36,12 +43,14 @@ export type InkMesh = {
     // material triangles. A corner fan uses the same point twice.
     borders: Float32Array
     offsets: Uint32Array
+    plain?: boolean
     pigments: Float32Array
     bitmaps: Source[]
   }
 }
 export type Source = Size & {
   layers: Layer[]
+  cache?: PageStore
   model?: InkMesh
   // Set only after comparing the entire imported alpha plane to the UV cut.
   alpha?: 'uv-coverage'
@@ -57,7 +66,7 @@ export type Job = {
   blank?: Blank
 }
 export type PrintJob = Job & { blank: Blank }
-export type ModelInput = { data: ArrayBuffer; mesh: MeshData }
+export type ModelInput = { mesh: MeshData }
 export type Request =
   | { guides: Size; cm: number; inferred: boolean; lines?: Lines }
   | { input: Blob; pack: boolean; model?: ModelInput }
@@ -170,8 +179,17 @@ export function manifest(job: Job) {
     ...job.size,
     printWidthCm: job.cm,
     printHeightCm: (job.cm * job.size.height) / job.size.width,
-    sourceWidth: directInk(job.source) ? undefined : job.source.width,
-    sourceHeight: directInk(job.source) ? undefined : job.source.height,
+    ...(job.source.model
+      ? job.source.model.textures.length
+        ? {
+            sourceTextures: job.source.model.textures.map(({ width, height }) => ({
+              width,
+              height,
+            })),
+            estimatedSheet: { width: job.source.width, height: job.source.height },
+          }
+        : {}
+      : { sourceWidth: job.source.width, sourceHeight: job.source.height }),
     rendering: job.blank
       ? 'Simulated cloth transfer, 4x MSAA'
       : job.source.model

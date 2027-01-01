@@ -5,7 +5,7 @@ import type { Block } from '../../simulation/sewn/template.ts'
 import type { Source, InkMesh } from '../plan.ts'
 import { bary } from '../proof.ts'
 import { type Chart, intersectCharts } from './common.ts'
-import { pigment } from './pigment.ts'
+import { pigment, materialUV } from './pigment.ts'
 import { closedMarks } from './marks.ts'
 import { preserve } from './preserve.ts'
 import { stitchSamples } from './stitches.ts'
@@ -268,6 +268,7 @@ export function project(
     },
     textures: [],
   }
+  materialUV(model.vertices, model.transfer!)
   distances.sort()
   const deformation = stretched.map((value, i) => value / coverage[i])
   return {

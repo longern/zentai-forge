@@ -74,7 +74,9 @@ export default function UploadPanel({
               {art
                 ? art.coverage
                   ? '仅供预览'
-                  : '已选择设计'
+                  : art.source.model?.textures.length
+                    ? '已载入 ' + art.source.model.textures.length + ' 张贴图'
+                    : '已选择设计'
                 : '身高 ' + amount(mesh.values.height, 'cm') + ' cm　·　GLB'}
             </p>
           </div>
@@ -111,8 +113,8 @@ export default function UploadPanel({
         ) : (
           !art && (
             <p>
-              把标准模型和参考图交给你的设计工具。完成后，上传带图案的 GLB
-              或原尺寸贴图，版图会自动展开。
+              上传带图案的 GLB，版图会自动展开。支持重新展开 UV
+              和多张内嵌贴图。单独上传图片时，请使用原 UV 模板。
             </p>
           )
         )}

@@ -9,7 +9,7 @@ import type { SurfaceBinding } from './surface.ts'
 import type { MeshData } from './mesh.ts'
 
 export const hints =
-  '请以我上传的 Zentai GLB 为基础，将参考图的服装设计绘制到原 UV 对应的基础色贴图。保持网格、尺寸、姿势、节点、UV 和顶点位置不变，不要重拓扑或添加配件。优先交付遵循原 UV 排布的 3:4 高清 PNG，使用 sRGB、8 位 RGB 或 RGBA、非交错格式。建议 12000 × 16000 像素，请保留真实细节，勿仅放大低清图。也可以交付带内嵌 PNG 基础色贴图的单网格、未压缩 GLB，也支持按三角面分配多种基础色材质或使用 COLOR_0 顶点色，或按我提供的 11 分区 ZIP 原样保留 layout.json、文件名和尺寸后分别上色。请勿把 UV 线框、水印、内侧细线或参考轮廓画入贴图。'
+  '请把参考图的服装设计画到我上传的 Zentai 标准模型上，交付未压缩的静态 GLB，文件不超过 512 MiB。保留原尺寸、站姿和表面，允许重新展开 UV、拆分顶点、重排三角面和在原面内线性细分。可以使用多个材质、不同的 UV 通道和不同尺寸的高清基础色贴图。若按材质拆成多个网格，请保持原坐标，避免重复面。将所有贴图嵌入 GLB，使用 sRGB，优先用非交错 8 位 RGB 或 RGBA PNG。也可使用材质基础色和 COLOR_0 顶点色。不要改变体型、添加配件、移动原有顶点或烘焙光影、缝线和 UV 网格。仅交付图片时，必须按我提供的原 UV 模板排布，导出 3∶4 高清 PNG 或原样保留 layout.json、文件名和尺寸的 11 分区 ZIP。请保留真实细节，勿放大低清图。'
 export type Artwork = {
   canvas: HTMLCanvasElement
   surface?: HTMLCanvasElement
@@ -69,13 +69,13 @@ export async function loadFile(file: File, mesh: MeshData, controls?: Controls):
   const model = /\.glb$/i.test(file.name)
   const pack = /\.zip$/i.test(file.name)
   if (!file.size) throw Error('请选择非空文件。')
-  if (model && file.size > maxFile) throw Error('GLB 超过 48 MiB。请单独导入原 UV 高清 PNG。')
+  if (model && file.size > maxFile)
+    throw Error('GLB 超过 512 MiB，请压缩内嵌贴图或移除未使用的材质。')
   if (file.size > maxImage) throw Error('贴图或分区包请控制在 512 MiB 内。')
   if (!model && !pack && !/\.(png|jpe?g|webp)$/i.test(file.name))
     throw Error('请选择 GLB、PNG、JPEG、WebP 或标准分区 ZIP。')
   if (model) {
-    const data = await file.arrayBuffer()
-    const result = await prepare(file, false, controls, { data, mesh })
+    const result = await prepare(file, false, controls, { mesh })
     return { name: file.name, ...result, original: file }
   }
   return { name: file.name, ...(await prepare(file, pack, controls)) }

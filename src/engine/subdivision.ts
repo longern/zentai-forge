@@ -16,7 +16,8 @@ export function conformSubdivision(
   parents: Uint32Array,
   local: Float32Array,
 ) {
-  const { vertices, panels } = paint
+  const { panels } = paint
+  let vertices = paint.vertices
   const ids = new Map<string, number>()
   const uvId = Uint32Array.from(mesh.weld, (_, i) => {
     const key = mesh.uv[i * 2] + ',' + mesh.uv[i * 2 + 1]
@@ -45,6 +46,7 @@ export function conformSubdivision(
     }
   }
   const splits = new Map<number, number[][]>()
+  const equivalent = new Map<string, number>()
   for (const edges of paths.values()) {
     if (edges.length <= 2) continue
     const knots = edges
@@ -53,6 +55,19 @@ export function conformSubdivision(
         { i: next(e.corner), t: e.end },
       ])
       .sort((a, b) => a.t - b.t)
+    // Opposite sides of a folded slit can have identical template UVs
+    // but different 3D lengths. Match their rounded edge parameters only
+    // on the display copy. Never weld material coordinates or colours.
+    let anchor = knots[0]
+    for (const knot of knots) {
+      if (knot.t - anchor.t > eps) anchor = knot
+      else {
+        const i = knot.i * 6,
+          j = anchor.i * 6
+        if (vertices[i] !== vertices[j] || vertices[i + 1] !== vertices[j + 1])
+          equivalent.set(vertices[i] + ',' + vertices[i + 1], j)
+      }
+    }
     for (const { corner: i, start, end } of edges) {
       const lo = Math.min(start, end),
         hi = Math.max(start, end)
@@ -79,7 +94,23 @@ export function conformSubdivision(
       if (points.length) splits.set(i, start < end ? points : points.reverse())
     }
   }
-  if (!splits.size) return paint
+  if (equivalent.size) {
+    vertices = paint.vertices.slice()
+    for (let i = 0; i < vertices.length; i += 6) {
+      const j = equivalent.get(vertices[i] + ',' + vertices[i + 1])
+      if (j === undefined) continue
+      vertices[i] = paint.vertices[j]
+      vertices[i + 1] = paint.vertices[j + 1]
+    }
+    for (const set of splits.values())
+      for (const p of set) {
+        const j = equivalent.get(p[0] + ',' + p[1])
+        if (j === undefined) continue
+        p[0] = paint.vertices[j]
+        p[1] = paint.vertices[j + 1]
+      }
+  }
+  if (!splits.size) return { ...paint, vertices }
   // Fan only the affected triangles from their own barycentre, so this
   // also works when two or three of a triangle's edges were subdivided.
   const affected = new Set<number>()

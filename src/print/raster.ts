@@ -1,5 +1,5 @@
 import type { InkMesh, Size, Rect } from './plan.ts'
-import { texturePages, transferShader } from './transfer/pages.ts'
+import { texturePages, transferShader, packedMaterial } from './transfer/pages.ts'
 import type { Bytes } from './png.ts'
 
 // Resolve every tile on the same absolute pixel grid, including ZIP crops.
@@ -14,15 +14,8 @@ fn srgb(c:vec3f)->vec3f {
 }
 `
 const materialShader = `
-@group(0) @binding(1) var<storage,read> image:array<u32>;
-fn shade(attr:vec4f,xy:vec2f)->vec4f{
- var texel=vec4f(1.);
- if(arrayLength(&image)>1u){
-   let pixel=vec2u(xy)-cfg.origin;
-   texel=unpack4x8unorm(image[pixel.y*cfg.stride+pixel.x]);
- }
- let a=attr.a*texel.a;
- return vec4f(srgb(attr.rgb*linear(texel.rgb))*a,a);
+fn shade(attr:vec4f)->vec4f{
+ return vec4f(srgb(attr.rgb)*attr.a,attr.a);
 }`
 // Conservative candidate rasterization. Hardware may round an edge by
 // a fraction of a pixel and change the owning piece of a thin triangle.
@@ -76,7 +69,7 @@ fn samplePoint(t:u32,xy:vec2f,s:u32,source:u32)->PrintSample{
   // occupy the same part of a slit. Minimise distance to the generating
   // segment at each subpixel instead of allowing a later draw to win.
   var depth=0.;
-  let first=arrayLength(&verts)/18u-arrayLength(&borders);
+  let first=cfg.firstBorder;
   if(t>=first) {
     let ends=borders[t-first];
     let v=(ends.zw-ends.xy)*cfg.size;
@@ -88,7 +81,7 @@ fn samplePoint(t:u32,xy:vec2f,s:u32,source:u32)->PrintSample{
   return PrintSample(mapped(attr,source),depth);
 }`
 const program = (mapped: boolean) => `
-struct Config { size:vec2f, origin:vec2u, stride:u32, columns:u32 }
+struct Config { size:vec2f, origin:vec2u, stride:u32, columns:u32, firstBorder:u32 }
 @group(0) @binding(0) var<uniform> cfg:Config;
 @group(0) @binding(2) var<storage,read> owners:array<u32>;
 struct Output {
@@ -110,7 +103,7 @@ struct Output {
  let i=p.y*cfg.stride+p.x;
  let owner=(owners[i/4u]>>((i%4u)*8u))&255u;
  if(owner!=255u && owner!=(o.panel&255u)){discard;}
- return ${mapped ? 'samplePoint(o.triangle,xy,si,o.panel>>8u)' : 'shade(o.ink,xy)'};}
+ return ${mapped ? 'samplePoint(o.triangle,xy,si,o.panel>>8u)' : 'shade(o.ink)'};}
 `
 
 type Draw = { first: number; count: number; texture?: number }
@@ -163,8 +156,9 @@ export async function rasterize(model: InkMesh, size: Size) {
     const { columns, groups, indices } = bins(model, size)
 
     const map = model.transfer
+    const simple = !!map && (!!map.plain || map.offsets.length === 1)
     const module = device.createShaderModule({
-      code: program(!!map) + colors + (map ? coordinates + transferShader : materialShader),
+      code: program(!!map) + colors + (map ? coordinates + transferShader(simple) : materialShader),
     })
     const format = 'rgba8unorm'
     const pipe = await device.createRenderPipelineAsync({
@@ -211,39 +205,31 @@ export async function rasterize(model: InkMesh, size: Size) {
     const panel = upload(
       Uint32Array.from({ length: model.panels.length * 3 }, (_, i) => {
         const face = Math.floor(i / 3)
-        return model.panels[face] + (map ? map.parents[face] * 256 : 0)
+        return model.panels[face] + (map ? packedMaterial(map, face) * 256 : 0)
       }),
       GPUBufferUsage.VERTEX,
     )
     const owners = buffer(size.width * H, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
     const index = upload(indices, GPUBufferUsage.INDEX)
     const uniform = buffer(32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST)
-    const images = model.textures.map(() =>
-      buffer(size.width * H * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST),
-    )
-    const white = buffer(4, GPUBufferUsage.STORAGE)
     const pages = map ? await texturePages(device, model, indices) : undefined
     const faultFlag = buffer(4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC)
     const extra =
       map && pages
         ? [
             pages.lookup,
-            upload(map.offsets, GPUBufferUsage.STORAGE),
-            upload(map.pigments, GPUBufferUsage.STORAGE),
+            simple ? undefined : upload(map.offsets, GPUBufferUsage.STORAGE),
+            simple ? undefined : upload(map.pigments, GPUBufferUsage.STORAGE),
             faultFlag,
             vertex,
-            upload(map.borders, GPUBufferUsage.STORAGE),
+            upload(map.borders.length ? map.borders : new Float32Array(4), GPUBufferUsage.STORAGE),
           ]
         : []
-    const bindings = [pages?.texture ?? white, ...images].map((img) =>
-      device.createBindGroup({
-        layout: pipe.getBindGroupLayout(0),
-        entries: [uniform, img, owners, ...extra].map((buffer, binding) => ({
-          binding,
-          resource: { buffer },
-        })),
-      }),
-    )
+    const resources = [uniform, pages?.texture, owners, ...extra]
+    const bindings = device.createBindGroup({
+      layout: pipe.getBindGroupLayout(0),
+      entries: resources.flatMap((b, binding) => (b ? [{ binding, resource: { buffer: b } }] : [])),
+    })
     const ms = device.createTexture({
       size: [W, H],
       format,
@@ -268,6 +254,7 @@ export async function rasterize(model: InkMesh, size: Size) {
     const stage = buffer(columns * W * H * 4 + 4, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST)
     const config = new Uint32Array(8)
     new Float32Array(config.buffer).set([size.width, size.height])
+    if (map) config[6] = map.parents.length - map.borders.length / 4
     let fault = false
     device.addEventListener('uncapturederror', () => {
       fault = true
@@ -275,18 +262,13 @@ export async function rasterize(model: InkMesh, size: Size) {
     return {
       backend: 'WebGPU UV',
       close: () => device.destroy(),
-      async run(rect: Rect, layers: Bytes[], mask: Bytes, owner: Bytes) {
+      async run(rect: Rect, mask: Bytes, owner: Bytes) {
         const { x, y, width, height } = rect
-        if (
-          height > H ||
-          Math.floor(y / H) !== Math.floor((y + height - 1) / H) ||
-          layers.length !== images.length
-        )
+        if (height > H || Math.floor(y / H) !== Math.floor((y + height - 1) / H))
           throw Error('印花分块坐标无效。')
         config.set([x, y, width, columns], 2)
         device.queue.writeBuffer(uniform, 0, config)
         device.queue.writeBuffer(owners, 0, owner)
-        layers.forEach((layer, i) => device.queue.writeBuffer(images[i], 0, layer))
         let cmd = device.createCommandEncoder()
         const first = Math.floor(x / W),
           end = Math.ceil((x + width) / W)
@@ -297,18 +279,18 @@ export async function rasterize(model: InkMesh, size: Size) {
           const batches =
             pages && map?.bitmaps.length
               ? pages.batches(groups[tile])
-              : [{ draws: groups[tile], needs: undefined }]
+              : [{ draws: groups[tile], needs: undefined, span: undefined }]
           for (let bi = 0; bi < batches.length; bi++) {
-            const { draws, needs } = batches[bi]
+            const { draws, needs, span } = batches[bi]
             const last = bi === batches.length - 1
-            if (needs && pages) {
+            if (needs && pages && pages.changes(needs, span)) {
               // Queue the current pass before overwriting any resident page.
               // Keep all four colour samples alive until the final resolve.
               if (col > first || bi > 0) {
                 device.queue.submit([cmd.finish()])
                 cmd = device.createCommandEncoder()
               }
-              await pages.prepare(needs)
+              await pages.prepare(needs, span)
             }
             const pass = cmd.beginRenderPass({
               depthStencilAttachment: depth && {
@@ -332,8 +314,8 @@ export async function rasterize(model: InkMesh, size: Size) {
             pass.setVertexBuffer(0, vertex)
             pass.setVertexBuffer(1, panel)
             pass.setIndexBuffer(index, 'uint32')
+            pass.setBindGroup(0, bindings)
             for (const draw of draws) {
-              pass.setBindGroup(0, bindings[draw.texture === undefined ? 0 : draw.texture + 1])
               pass.drawIndexed(draw.count, 1, draw.first, 0, tile)
             }
             pass.end()

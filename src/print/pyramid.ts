@@ -1,3 +1,4 @@
+import { pageBuilder } from './transfer/cache.ts'
 import { bands, matchesUVMask } from './source.ts'
 import { tileSize, levels, type Source, type Size, type Tiles } from './plan.ts'
 
@@ -9,12 +10,15 @@ export async function pyramid(
   preserveAlpha = false,
 ) {
   const sink = pyramidSink(source, preserveAlpha)
+  const cache = preserveAlpha ? undefined : pageBuilder(source)
   let onlyCoverage = !preserveAlpha
   for await (const { y, height, pixels } of bands(source, tileSize)) {
     if (onlyCoverage) onlyCoverage = matchesUVMask(source, y, height, pixels)
+    cache?.add(y, height, pixels)
     await sink.add(y, height, pixels)
     progress((y + height) / source.height)
   }
+  if (cache) source.cache = cache.finish()
   return { ...sink.finish(), onlyCoverage }
 }
 
@@ -35,6 +39,9 @@ export function pyramidSink(source: Size, preserveAlpha = false) {
   const ctx = block.getContext('2d', { willReadFrequently: true })!
   const pending = new Map<string, OffscreenCanvas>()
   async function add(y: number, height: number, pixels: Uint8Array<ArrayBuffer>) {
+    // Overlap tile encoding with row assembly, bounded to a few 1 MiB
+    // canvases. No full-size intermediate or alternate source for proof.
+    const encoding: Promise<void>[] = []
     const rgba = new ImageData(
       new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.byteLength),
       source.width,
@@ -75,12 +82,19 @@ export function pyramidSink(source: Size, preserveAlpha = false) {
           (x + w === source.width || (x + w) % span === 0) &&
           (y + height === source.height || (y + height) % span === 0)
         ) {
-          tiles[id] = await tile.convertToBlob({ type: 'image/png' })
-          tile.width = 1
+          const ready = tile
           pending.delete(id)
+          encoding.push(
+            ready.convertToBlob({ type: 'image/png' }).then((blob) => {
+              tiles[id] = blob
+              ready.width = 1
+            }),
+          )
+          if (encoding.length >= 3) await Promise.all(encoding.splice(0))
         }
       }
     }
+    await Promise.all(encoding)
   }
   return { add, finish: () => ({ tiles, preview: preview.transferToImageBitmap() }) }
 }

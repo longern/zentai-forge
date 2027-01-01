@@ -25,12 +25,15 @@ function place(name: string) {
     : name
 }
 
+const agreement = (rate: number) =>
+  rate === 1 ? '100%' : rate > 0.9999 ? '>99.99%' : (rate * 100).toFixed(2) + '%'
+
 export function Result({ proof }: { proof: Proof }) {
   const { overall, registration, stitches } = proof
   return (
     <details class="readings">
       <summary>
-        文件抽查<span>{(100 * overall.rate).toFixed(2)}% 颜色相符</span>
+        文件抽查<span>{agreement(overall.rate)} 颜色相符</span>
       </summary>
       <p>
         从印花文件读回 {overall.total.toLocaleString('zh-CN')} 个点，按布面上的位置与原设计对照。
@@ -72,7 +75,7 @@ export function Result({ proof }: { proof: Proof }) {
                 ? '裁片不符'
                 : r.lost
                   ? r.lost + ' 点丢失'
-                  : (100 * r.rate).toFixed(2) + '%'}
+                  : agreement(r.rate)}
             </span>
             <span>{(100 * r.stretched).toFixed(1)}%</span>
           </div>

@@ -325,6 +325,12 @@ export default function PrintPanel({
                     ))}
                   </Option>
                 )}
+                {!!art.source.model?.textures.length && (
+                  <p>
+                    已按 {art.source.model.textures.length}{' '}
+                    张贴图的原始像素取色。各部位的细节取决于对应贴图的清晰度。
+                  </p>
+                )}
                 <Option
                   label="保存格式"
                   value={format}

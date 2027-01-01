@@ -1,3 +1,4 @@
+import { samplerMode, textureSet, textureTransform } from './texture.ts'
 import { conformSubdivision } from './subdivision.ts'
 import { facePanels } from '../simulation/pattern.ts'
 import { matchFaces } from './correspondence.ts'
@@ -8,7 +9,7 @@ const jsonTag = 0x4e4f534a,
   binTag = 0x004e4942,
   gltf = 0x46546c67
 const align = (n: number) => (n + 3) & ~3
-export const maxFile = 48 * 1024 * 1024
+export const maxFile = 512 * 1024 * 1024
 export function writeGLB(mesh: MeshData, image: Uint8Array, mimeType = 'image/png') {
   return texturedMesh(mesh, image, mimeType)
 }
@@ -118,26 +119,28 @@ function requireValue(ok: unknown, msg = 'GLB 文件结构不完整，请重新�
   if (!ok) throw new Error(msg)
 }
 // Compare every textured triangle, also allowing exporters that reorder vertices.
-function verify(mesh: MeshData, pos: Float32Array, uv: Float32Array, idx: Uint32Array) {
+function verify(mesh: MeshData, pos: Float32Array, idx: Uint32Array) {
   const same =
     idx.length === mesh.index.length &&
     pos.length === mesh.positions.length &&
     idx.every((v, i) => v === mesh.index[i])
-  if (same && uv.every((v, i) => Math.abs(v - mesh.uv[i]) < 1e-6)) {
+  if (same) {
     requireValue(
       pos.every((v, i) => Math.abs(v - mesh.positions[i]) < 1e-5),
       '模型尺寸或形状已改变。请恢复导出时的尺寸，或直接导入原 UV 贴图。',
     )
     return { coverage: undefined, parentOf: undefined, local: undefined }
   }
-  const { covered, parentOf, local } = matchFaces(mesh, { positions: pos, uv }, idx)
+  const { covered, parentOf, local } = matchFaces(mesh, { positions: pos }, idx)
   return { coverage: covered.includes(0) ? covered : undefined, parentOf, local }
 }
 
+// Extracting an atlas is only correct for a single unmodified template UV.
+// The actual importer below accepts independent per-material UVs.
 export function readGLB(data: ArrayBuffer, mesh: MeshData) {
   const { image, coverage } = readGarment(data, mesh)
   requireValue(!coverage, '模型有缺片，仅支持人台预览。')
-  requireValue(image, '材质或顶点色需要按 UV 渲染。')
+  requireValue(image, '该模型不能直接提取标准 UV 贴图。')
   return image
 }
 // The file's UVs address surface texels. For MSAA only, project the same
@@ -188,15 +191,20 @@ function rasterCorners(
   }
   return out
 }
-export function readGarment(data: ArrayBuffer, mesh: MeshData) {
+const integer = (n: number) => Number.isSafeInteger(n) && n >= 0
+const supported = new Set(['KHR_texture_transform', 'KHR_materials_unlit', 'EXT_texture_webp'])
+const identity = (v: number[] | undefined, expected: number[]) =>
+  v == null ||
+  (Array.isArray(v) && v.length === expected.length && v.every((a, i) => a === expected[i]))
+function documentOf(data: ArrayBuffer, size: number) {
   const dv = new DataView(data)
   const u = (i: number) => dv.getUint32(i, true)
   requireValue(
     data.byteLength >= 28 &&
-      data.byteLength <= maxFile &&
+      size <= maxFile &&
       u(0) === gltf &&
       u(4) === 2 &&
-      u(8) === data.byteLength &&
+      u(8) === size &&
       u(16) === jsonTag,
     '请选择 glTF 2.0 二进制文件（.glb）。',
   )
@@ -205,7 +213,7 @@ export function readGarment(data: ArrayBuffer, mesh: MeshData) {
     start <= data.byteLength &&
       start < 2e6 &&
       u(start - 4) === binTag &&
-      u(start - 8) + start === data.byteLength,
+      u(start - 8) + start === size,
   )
   let g: Record<string, any>
   try {
@@ -217,40 +225,129 @@ export function readGarment(data: ArrayBuffer, mesh: MeshData) {
     g?.asset?.version === '2.0' &&
       g.buffers?.length === 1 &&
       !g.buffers[0].uri &&
-      g.meshes?.length === 1 &&
-      Array.isArray(g.meshes[0].primitives) &&
-      g.meshes[0].primitives.length > 0 &&
-      g.meshes[0].primitives.length <= 256 &&
-      !g.extensionsRequired?.length,
-    '仅支持保留原 UV 的单网格、未压缩 GLB。',
-  )
-  const node = g.nodes?.find((n: { mesh: number }) => n.mesh === 0)
-  const identity = (v: number[] | undefined, expected: number[]) =>
-    v == null ||
-    (Array.isArray(v) && v.length === expected.length && v.every((a, i) => a === expected[i]))
-  requireValue(
-    node &&
-      node.skin == null &&
+      Array.isArray(g.meshes) &&
+      g.meshes.length > 0 &&
+      Array.isArray(g.nodes) &&
+      g.nodes.length > 0 &&
       !g.skins?.length &&
       !g.animations?.length &&
-      g.nodes.length === 1 &&
-      identity(node.matrix, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) &&
-      identity(node.rotation, [0, 0, 0, 1]) &&
-      identity(node.translation, [0, 0, 0]) &&
-      identity(node.scale, [1, 1, 1]),
-    '检测到骨骼或变换。请导出未变形的单网格 GLB。',
+      (!g.extensionsRequired ||
+        (Array.isArray(g.extensionsRequired) &&
+          g.extensionsRequired.every((k: string) => supported.has(k)))),
+    '请使用未压缩的静态 GLB，贴图需嵌入文件。',
   )
-  const integer = (n: number) => Number.isSafeInteger(n) && n >= 0
+  // Exporting separate material slots as separate mesh nodes is common.
+  // Read only the active scene. Every referenced node must still be in
+  // template space, and every original triangle must be covered just once.
+  const roots = g.scenes?.[g.scene ?? 0]?.nodes
+  requireValue(!g.scenes || Array.isArray(roots))
+  const children = new Set<number>()
+  if (!roots) for (const node of g.nodes) for (const i of node.children ?? []) children.add(i)
+  const pending: number[] =
+    roots?.slice() ??
+    g.nodes.map((_: unknown, i: number) => i).filter((i: number) => !children.has(i))
+  const visited = new Set<number>(),
+    used = new Set<number>()
+  const primitives: Record<string, any>[] = []
+  for (let j = 0; j < pending.length; j++) {
+    const i = pending[j],
+      node = g.nodes[i]
+    requireValue(integer(i) && node && !visited.has(i))
+    visited.add(i)
+    requireValue(
+      node.skin == null &&
+        identity(node.matrix, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) &&
+        identity(node.rotation, [0, 0, 0, 1]) &&
+        identity(node.translation, [0, 0, 0]) &&
+        identity(node.scale, [1, 1, 1]),
+      '检测到骨骼或变换。请按标准模型的尺寸和站姿导出。',
+    )
+    if (node.children) {
+      requireValue(Array.isArray(node.children))
+      for (const id of node.children) pending.push(id)
+    }
+    if (node.mesh == null) continue
+    const list = g.meshes[node.mesh]?.primitives
+    requireValue(
+      integer(node.mesh) && !used.has(node.mesh) && Array.isArray(list) && list.length > 0,
+    )
+    requireValue(primitives.length + list.length <= 256, '材质分组过多，请合并到 256 组以内。')
+    used.add(node.mesh)
+    for (const prim of list) primitives.push(prim)
+  }
+  requireValue(primitives.length > 0)
   function view(id: number) {
     const v = g.bufferViews?.[id]
     requireValue(
-      v?.buffer === 0 &&
+      integer(id) &&
+        v?.buffer === 0 &&
         integer(v.byteOffset ?? 0) &&
         integer(v.byteLength) &&
-        start + (v.byteOffset ?? 0) + v.byteLength <= data.byteLength,
+        start + (v.byteOffset ?? 0) + v.byteLength <= size,
     )
     return { offset: start + (v.byteOffset ?? 0), size: v.byteLength, stride: v.byteStride }
   }
+  return { g, view, primitives }
+}
+type DocumentData = ReturnType<typeof documentOf>
+type Range = ReturnType<DocumentData['view']>
+export function readGarment(data: ArrayBuffer, mesh: MeshData) {
+  return parse(
+    documentOf(data, data.byteLength),
+    mesh,
+    (_, v) => new DataView(data, v.offset, v.size),
+    (v, type) => new Blob([new Uint8Array(data, v.offset, v.size)], { type }),
+  )
+}
+
+// The texture payload usually dominates a large file. In the browser keep
+// these as Blob slices throughout import, instead of copying the entire GLB
+// into JS and then duplicating all of its embedded images.
+export async function readDesign(file: Blob, mesh: MeshData) {
+  requireValue(file.size >= 28 && file.size <= maxFile, 'GLB 为空或超过 512 MiB。')
+  const head = new DataView(await file.slice(0, 20).arrayBuffer())
+  const end = 28 + head.getUint32(12, true)
+  requireValue(end < 2e6 && end <= file.size)
+  const doc = documentOf(await file.slice(0, end).arrayBuffer(), file.size)
+  const { g, view, primitives } = doc
+  const ranges = new Map<number, Range>()
+  for (const prim of primitives) {
+    const tex = g.materials?.[prim.material]?.pbrMetallicRoughness?.baseColorTexture
+    const att = prim.attributes
+    for (const id of [
+      prim.indices,
+      att?.POSITION,
+      att?.COLOR_0,
+      tex ? att?.[textureSet(tex)] : undefined,
+    ]) {
+      if (id == null) continue
+      const ref = g.accessors?.[id]?.bufferView
+      ranges.set(ref, view(ref))
+    }
+  }
+  let bytes = 0
+  const blocks = new Map<number, DataView>()
+  for (const v of ranges.values()) bytes += v.size
+  requireValue(bytes <= 160 * 1024 * 1024, '网格数据过大，请减少细分或移除未使用的顶点。')
+  await Promise.all(
+    Array.from(ranges, async ([key, v]) => {
+      blocks.set(key, new DataView(await file.slice(v.offset, v.offset + v.size).arrayBuffer()))
+    }),
+  )
+  return parse(
+    doc,
+    mesh,
+    (key) => blocks.get(key)!,
+    (v, type) => file.slice(v.offset, v.offset + v.size, type),
+  )
+}
+
+function parse(
+  { g, view, primitives }: DocumentData,
+  mesh: MeshData,
+  access: (id: number, v: Range) => DataView,
+  imageBlob: (v: Range, mime: string) => Blob,
+) {
   const cache = new Map<string, Float32Array>()
   let decoded = 0
   function values(id: number, dim: number, color = false) {
@@ -273,8 +370,10 @@ export function readGarment(data: ArrayBuffer, mesh: MeshData) {
       idx
         ? [5121, 5123, 5125].includes(a.componentType) && !a.normalized
         : (a.componentType === 5126 && !a.normalized) ||
-            (color && a.normalized === true && [5121, 5123].includes(a.componentType)),
-      '请使用未量化的顶点和 UV。',
+            ((color || dim === 2) &&
+              a.normalized === true &&
+              [5121, 5123].includes(a.componentType)),
+      '请使用浮点顶点，UV 可使用浮点数或归一化无符号整数。',
     )
     const bytes = a.componentType === 5123 ? 2 : a.componentType === 5121 ? 1 : 4
     const v = view(a.bufferView),
@@ -286,10 +385,11 @@ export function readGarment(data: ArrayBuffer, mesh: MeshData) {
     )
     decoded += a.count * dim
     requireValue(decoded <= mesh.index.length * 16 * 12, '模型数据过大。')
+    const dv = access(a.bufferView, v)
     const result = new Float32Array(a.count * dim)
     for (let i = 0; i < a.count; i++)
       for (let j = 0; j < dim; j++) {
-        const off = v.offset + (a.byteOffset ?? 0) + i * stride + j * bytes
+        const off = (a.byteOffset ?? 0) + i * stride + j * bytes
         const x =
           a.componentType === 5126
             ? dv.getFloat32(off, true)
@@ -308,13 +408,14 @@ export function readGarment(data: ArrayBuffer, mesh: MeshData) {
   // Combine the primitives before checking coverage. Primitives often
   // share accessors and divide a single shell into different materials.
   const images: Blob[] = []
-  const imageIds = new Map<number, number>()
+  const imageIds = new Map<string, number>()
   const groups: InkMesh['groups'] = []
-  const blocks = new Map<string, { pos: Float32Array; uv: Float32Array; offset: number }>()
+  const blocks = new Map<number, { pos: Float32Array; offset: number }>()
   const corners: {
     idx: Float32Array
     offset: number
-    uv: Float32Array
+    uv?: Float32Array
+    matrix?: number[]
     color?: Float32Array
     dim: number
     factor: number[]
@@ -322,17 +423,15 @@ export function readGarment(data: ArrayBuffer, mesh: MeshData) {
   let total = 0,
     count = 0,
     identityPaint = true
-  for (const prim of g.meshes[0].primitives) {
+  for (const prim of primitives) {
     const att = prim.attributes
     requireValue(
-      (prim.mode ?? 4) === 4 && !prim.targets && att?.TEXCOORD_0 != null,
-      '模型缺少标准 UV 坐标或已改变拓扑。',
+      (prim.mode ?? 4) === 4 && !prim.targets && att?.POSITION != null,
+      '模型需要包含三角面和顶点位置。',
     )
-    const pos = values(att.POSITION, 3),
-      uv = values(att.TEXCOORD_0, 2)
-    const key = att.POSITION + '/' + att.TEXCOORD_0
-    if (!blocks.has(key)) {
-      blocks.set(key, { pos, uv, offset: count })
+    const pos = values(att.POSITION, 3)
+    if (!blocks.has(att.POSITION)) {
+      blocks.set(att.POSITION, { pos, offset: count })
       count += pos.length / 3
       requireValue(count <= mesh.index.length * 16, '模型顶点过多。')
     }
@@ -341,14 +440,12 @@ export function readGarment(data: ArrayBuffer, mesh: MeshData) {
         ? Float32Array.from({ length: pos.length / 3 }, (_, i) => i)
         : values(prim.indices, 1)
     requireValue(
-      pos.length / 3 === uv.length / 2 &&
-        idx.length % 3 === 0 &&
-        idx.every((i) => i < pos.length / 3),
-      '三角形数量或顶点索引已更改。请勿重新建模。',
+      idx.length % 3 === 0 && idx.every((i) => i < pos.length / 3),
+      '三角形顶点索引无效。',
     )
     requireValue(total + idx.length <= mesh.index.length * 16, '模型细分过密。')
     const material = g.materials?.[prim.material]
-    requireValue(prim.material == null || !!material)
+    requireValue(prim.material == null || (integer(prim.material) && !!material))
     requireValue(
       !material?.extensions?.KHR_materials_pbrSpecularGlossiness,
       '请使用标准基础色材质。',
@@ -365,61 +462,114 @@ export function readGarment(data: ArrayBuffer, mesh: MeshData) {
     const dim = g.accessors?.[att.COLOR_0]?.type === 'VEC4' ? 4 : 3
     const color = att.COLOR_0 == null ? undefined : values(att.COLOR_0, dim, true)
     requireValue(!color || color.length === dim * (pos.length / 3), '顶点色数量不匹配。')
-    let texture: number | undefined
+    let texture: number | undefined,
+      uv: Float32Array | undefined,
+      matrix: number[] | undefined,
+      wrap: number | undefined
     if (tex) {
+      const name = textureSet(tex)
+      requireValue(att[name] != null, '模型缺少材质引用的 UV 通道 ' + name + '。')
+      uv = values(att[name], 2)
+      requireValue(pos.length / 3 === uv.length / 2, 'UV 坐标数量与顶点不符。')
+      matrix = textureTransform(tex)
+      const descriptor = g.textures?.[tex.index]
+      requireValue(integer(tex.index) && !!descriptor)
       requireValue(
-        !tex.extensions?.KHR_texture_transform && !(tex.texCoord ?? 0),
-        '请保留原 UV，不要使用纹理变换。',
+        descriptor.sampler == null ||
+          (integer(descriptor.sampler) && !!g.samplers?.[descriptor.sampler]),
       )
-      const image = g.images?.[g.textures?.[tex.index]?.source]
+      wrap = samplerMode(g.samplers?.[descriptor.sampler])
+      const id = descriptor.extensions?.EXT_texture_webp?.source ?? descriptor.source
+      const image = g.images?.[id]
       requireValue(
-        image && !image.uri && ['image/png', 'image/jpeg'].includes(image.mimeType),
-        '需要内嵌 PNG 或 JPEG 基础色贴图。',
+        integer(id) &&
+          image &&
+          !image.uri &&
+          ['image/png', 'image/jpeg', 'image/webp'].includes(image.mimeType),
+        '请在 GLB 内嵌 PNG、JPEG 或 WebP 基础色贴图。',
       )
-      texture = imageIds.get(image.bufferView)
+      const v = view(image.bufferView),
+        key = v.offset + '/' + v.size
+      texture = imageIds.get(key)
       if (texture === undefined) {
-        const { offset, size } = view(image.bufferView)
         texture = images.length
-        imageIds.set(image.bufferView, texture)
-        images.push(new Blob([data.slice(offset, offset + size)], { type: image.mimeType }))
+        images.push(imageBlob(v, image.mimeType))
+        imageIds.set(key, texture)
       }
     }
     if (texture !== 0 || color || !identity(factor, [1, 1, 1, 1])) identityPaint = false
-    corners.push({ idx, offset: blocks.get(key)!.offset, uv, color, dim, factor })
-    groups.push({ start: total, count: idx.length, texture })
+    corners.push({ idx, offset: blocks.get(att.POSITION)!.offset, uv, matrix, color, dim, factor })
+    groups.push({ start: total, count: idx.length, texture, wrap })
     total += idx.length
   }
-  const pos = new Float32Array(count * 3),
-    uv = new Float32Array(count * 2)
-  for (const b of blocks.values()) {
-    pos.set(b.pos, b.offset * 3)
-    uv.set(b.uv, b.offset * 2)
-  }
+  const pos = blocks.size === 1 ? blocks.values().next().value!.pos : new Float32Array(count * 3)
+  if (blocks.size > 1) for (const b of blocks.values()) pos.set(b.pos, b.offset * 3)
   const index = new Uint32Array(total)
   let cursor = 0
   for (const b of corners) for (const i of b.idx) index[cursor++] = b.offset + i
-  const { coverage, parentOf, local } = verify(mesh, pos, uv, index)
-  // A shared bitmap on unchanged UVs already is the full atlas. Preserve
-  // every native texel (including artwork outside the mesh triangles).
-  if (identityPaint) return { image: images[0], coverage }
+  const { coverage, parentOf, local } = verify(mesh, pos, index)
   const vertices = new Float32Array(total * 6)
   cursor = 0
-  for (const b of corners)
+  for (const b of corners) {
     for (const i of b.idx) {
-      vertices[cursor++] = b.uv[2 * i]
-      vertices[cursor++] = b.uv[2 * i + 1]
+      const offset = cursor * 6
+      // Untextured material geometry lives in the template atlas only for
+      // display. Textured corners retain their own material coordinates.
+      const base = 3 * (parentOf?.[Math.floor(cursor / 3)] ?? Math.floor(cursor / 3))
+      const x = local?.[2 * cursor] ?? Number(cursor % 3 === 1)
+      const y = local?.[2 * cursor + 1] ?? Number(cursor % 3 === 2)
+      for (let d = 0; d < 2; d++) {
+        const standard =
+          (1 - x - y) * mesh.uv[2 * mesh.index[base] + d] +
+          x * mesh.uv[2 * mesh.index[base + 1] + d] +
+          y * mesh.uv[2 * mesh.index[base + 2] + d]
+        const v =
+          b.uv && b.matrix
+            ? b.matrix[3 * d] * b.uv[2 * i] +
+              b.matrix[3 * d + 1] * b.uv[2 * i + 1] +
+              b.matrix[3 * d + 2]
+            : standard
+        vertices[offset + d] = v
+        requireValue(Number.isFinite(vertices[offset + d]), '贴图坐标无效。')
+        if (Math.abs(v - standard) > 1e-6) identityPaint = false
+      }
       for (let c = 0; c < 4; c++)
-        vertices[cursor++] = b.factor[c] * (b.color && c < b.dim ? b.color[b.dim * i + c] : 1)
+        vertices[offset + 2 + c] = b.factor[c] * (b.color && c < b.dim ? b.color[b.dim * i + c] : 1)
+      cursor++
     }
+  }
   const labels = facePanels(mesh)
+  if (images.length) {
+    // Draw the preview on the canonical body, using exactly one parent
+    // triangle per template face. A custom UV island never changes its
+    // position here. The shader chooses its child / material independently.
+    const vertices2 = new Float32Array(mesh.index.length * 6)
+    const spans: InkMesh['groups'] = []
+    for (let i = 0; i < mesh.index.length; i++) {
+      const f = Math.floor(i / 3)
+      if (coverage && !coverage[f]) continue
+      const addr = mesh.index[i] * 2
+      vertices2[i * 6] = mesh.rasterUV[addr]
+      vertices2[i * 6 + 1] = mesh.rasterUV[addr + 1]
+      vertices2[i * 6 + 2] = Number(i % 3 === 1)
+      vertices2[i * 6 + 3] = Number(i % 3 === 2)
+      const last = spans.at(-1)
+      if (last && last.start + last.count === i) last.count++
+      else spans.push({ start: i, count: 1 })
+    }
+    const preview = { vertices: vertices2, groups: spans, panels: labels }
+    const surface = { vertices, parentOf, local, groups }
+    return {
+      image: identityPaint ? images[0] : undefined,
+      coverage,
+      paint: { ...preview, raster: preview, images, surface },
+    }
+  }
   const panels = parentOf ? Uint8Array.from(parentOf, (i) => labels[i]) : labels
   const original = { vertices, groups, panels }
   const paint = parentOf && local ? conformSubdivision(mesh, original, parentOf, local) : original
-  // Display vertex colours on their original 3D faces, so filtering a
-  // downscaled atlas cannot mix in the backdrop at UV boundaries.
-  const binding = !images.length && !coverage ? { vertices, parentOf, local } : undefined
+  const binding = !coverage ? { vertices, parentOf, local } : undefined
   const support = { ...original, vertices: rasterCorners(mesh, vertices, parentOf, local) }
   const raster = parentOf && local ? conformSubdivision(mesh, support, parentOf, local) : support
-  const surface = images.length ? { vertices, parentOf, local, groups } : undefined
-  return { coverage, binding, paint: { ...paint, images, raster, surface } }
+  return { coverage, binding, paint: { ...paint, images, raster, surface: undefined } }
 }

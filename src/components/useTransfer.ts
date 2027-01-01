@@ -8,7 +8,7 @@ import { type Format, type PrintJob as Job, nativePrintSize, plan } from '../pri
 import { useAllowance } from './Allowance'
 
 type Ready = Awaited<ReturnType<typeof checkPrint>>
-type Result = { job: Job; output: Ready }
+type Result = { draft: Job; job: Job; output: Ready }
 
 export function useTransfer(
   mesh: MeshData,
@@ -55,8 +55,9 @@ export function useTransfer(
   const [status, note] = useState<{ target: Job; job: Job; progress: number; error?: string }>()
   const [retry, again] = useState(0)
   const controller = useRef<AbortController | undefined>(undefined)
-  const output =
-    result && (result.job === draft || result.job === target) ? result.output : undefined
+  // The same design and cloth can reuse their last display when changing
+  // size or format. Only the exact new file may be approved or saved.
+  const output = result && result.draft === draft ? result.output : undefined
   const done = result && result.job === target ? result.output : undefined
   const running = status && status.target === target ? status : undefined
   const active = running && !running.error ? running : undefined
@@ -76,7 +77,8 @@ export function useTransfer(
     const job = new AbortController()
     controller.current = job
     const { signal } = job
-    const first = result && result.job === draft && draft !== target ? undefined : draft
+    const first = output ? undefined : draft
+    const currentDraft = draft
     async function renderFile(page: Job) {
       const progress = (v: number) => {
         if (!signal.aborted) note({ target: next, job: page, progress: v })
@@ -85,7 +87,7 @@ export function useTransfer(
       try {
         const value = await checkPrint(page, mesh, design.binding, { signal, progress })
         signal.throwIfAborted()
-        setResult({ job: page, output: value })
+        setResult({ draft: currentDraft, job: page, output: value })
         return true
       } catch (e) {
         if (!signal.aborted && page === next)
@@ -104,7 +106,7 @@ export function useTransfer(
       if (first && first !== next) await renderFile(first)
       if (!signal.aborted && (await renderFile(next)) && !signal.aborted) note(undefined)
     }
-    if (!result || result.job !== draft) setResult(undefined)
+    if (!output) setResult(undefined)
     void start()
     return () => job.abort()
   }, [draft, target, retry])

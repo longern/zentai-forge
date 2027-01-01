@@ -57,8 +57,8 @@ export default function ArtworkViewer({
     import('openseadragon')
       .then(({ default: OS }) => {
         if (disposed) return
-        const native = directInk(art.source)
-        const size = native ? maxSize : art.previewSize
+        const native = !!art.source.model
+        const size = directInk(art.source) ? maxSize : art.previewSize
         const { width, height } = size,
           depth = levels(size)
         const paths = guidePaths(art.fitted)

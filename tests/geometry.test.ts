@@ -11,7 +11,10 @@ import { readGLB, readGarment, writeGLB } from '../src/engine/glb.ts'
 const { validateBytes } = createRequire(import.meta.url)('gltf-validator')
 const template = readFileSync(new URL('../public/garment.bin', import.meta.url))
 const makeSuit = await createTemplate(
-  template.buffer.slice(template.byteOffset, template.byteOffset + template.byteLength) as ArrayBuffer,
+  template.buffer.slice(
+    template.byteOffset,
+    template.byteOffset + template.byteLength,
+  ) as ArrayBuffer,
 )
 const mesh = await makeSuit(defaults)
 const ink = Buffer.from(
@@ -48,12 +51,17 @@ test('all UV triangles are non-degenerate and oriented consistently', async () =
     const a = 2 * index[i],
       b = 2 * index[i + 1],
       c = 2 * index[i + 2]
-    const det = (uv[b] - uv[a]) * (uv[c + 1] - uv[a + 1]) - (uv[b + 1] - uv[a + 1]) * (uv[c] - uv[a])
+    const det =
+      (uv[b] - uv[a]) * (uv[c + 1] - uv[a + 1]) - (uv[b + 1] - uv[a + 1]) * (uv[c] - uv[a])
     assert.ok(det < 0, 'triangle ' + i / 3)
   }
 })
 test('standing fit preserves the published ZF-Atlas-6 UV, welds and face order', () => {
-  const digest = createHash('sha256').update(mesh.uv).update(mesh.weld).update(mesh.index).digest('hex')
+  const digest = createHash('sha256')
+    .update(mesh.uv)
+    .update(mesh.weld)
+    .update(mesh.index)
+    .digest('hex')
   assert.equal(digest, 'b48b9d9c683303d98c7aa5b35eee09384ef163d772e052437c02d8b891d27fd3')
 })
 
@@ -205,13 +213,16 @@ test('Khronos validates the GLB and the texture survives import byte for byte', 
   const output = await readGLB(glb, mesh).arrayBuffer()
   assert.deepEqual(Buffer.from(output), ink)
 })
-test('rejects truncation, incompatible measurements and UV changes', async () => {
+test('rejects truncation and incompatible measurements, preserves edited UV on the 3D surface', async () => {
   assert.throws(() => readGLB(glb.slice(0, 8), mesh))
   const other = await makeSuit({ ...defaults, hip: 106 })
   assert.throws(() => readGLB(glb, other), /尺寸/)
   const uv = mesh.uv.slice()
   uv[2] += 0.025
-  assert.throws(() => readGLB(writeGLB({ ...mesh, uv }, ink), mesh), /UV/)
+  const edited = writeGLB({ ...mesh, uv }, ink)
+  assert.equal(readGarment(edited, mesh).paint.surface!.vertices[6 * mesh.index.indexOf(1)], uv[2])
+  // Extracting the unmodified PNG would discard its new addresses.
+  assert.throws(() => readGLB(edited, mesh), /UV/)
 })
 test('accepts reordered triangles', async () => {
   const index = mesh.index.slice()
@@ -243,7 +254,7 @@ test('four linear children of each triangle recover the correct original face ac
   assert.ok(parentOf.every((face, i) => face === Math.floor(i / 4)))
   assert.ok(covered.every((v) => v === 1))
 })
-test('import accepts a subdivided face but rejects gaps, duplicate area, and altered positions or UV', async () => {
+test('subdivision supports custom UV and rejects gaps, duplicate area and changed positions', async () => {
   const [a, b, c] = mesh.index
   const d = mesh.positions.length / 3
   function midpoint(buffer: Float32Array, dim: number) {
@@ -268,9 +279,10 @@ test('import accepts a subdivided face but rejects gaps, duplicate area, and alt
     )
   const valid = [a, d, c, c, b, d]
   assert.deepEqual(Buffer.from(await readGLB(model(valid), mesh).arrayBuffer()), ink)
-  assert.throws(() => readGLB(model([a, d, c]), mesh), /UV/)
-  assert.throws(() => readGLB(model([a, d, c, a, d, c]), mesh), /UV/)
+  assert.throws(() => readGLB(model([a, d, c]), mesh), /网格/)
+  assert.throws(() => readGLB(model([a, d, c, a, d, c]), mesh), /网格/)
   uv[2 * d] += 0.02
+  assert.ok(readGarment(model(valid), mesh).paint.surface)
   assert.throws(() => readGLB(model(valid), mesh), /UV/)
   uv[2 * d] -= 0.02
   positions[3 * d] += 0.005
@@ -285,6 +297,8 @@ test('an open suit retains a per-face preview mask and is excluded from full-she
   const { coverage } = readGarment(open, mesh)
   assert.ok(coverage)
   assert.equal(coverage.length, mesh.index.length / 3)
-  assert.ok(coverage.every((v, i) => Boolean(v) === mesh.positions[mesh.index[i * 3] * 3 + 1] < 1.51))
+  assert.ok(
+    coverage.every((v, i) => Boolean(v) === mesh.positions[mesh.index[i * 3] * 3 + 1] < 1.51),
+  )
   assert.throws(() => readGLB(open, mesh), /缺片/)
 })
