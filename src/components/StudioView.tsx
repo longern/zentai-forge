@@ -109,6 +109,7 @@ interface Props {
   focus?: Key
   editing?: boolean
   simple?: boolean
+  split?: boolean
   onDisplay?: (view?: Artwork) => void
   select?: (k?: Key) => void
   onPick: (k: Key) => void
@@ -156,6 +157,7 @@ export default function StudioView({
   focus,
   editing,
   simple = false,
+  split = false,
   onDisplay,
   select,
   onPick,
@@ -463,7 +465,7 @@ export default function StudioView({
   )
   const fullscreen = (
     <button
-      class={bodyToggle ? 'circle' : 'glass circle'}
+      class={split ? undefined : bodyToggle ? 'circle' : 'glass circle'}
       aria-label={expanded ? '退出全屏' : '全屏预览'}
       title={expanded ? '退出全屏' : '全屏预览'}
       onClick={expand}
@@ -487,7 +489,7 @@ export default function StudioView({
             {fullscreen}
           </div>
         ) : (
-          fullscreen
+          !split && fullscreen
         )}
         {menu && (!simple || expanded) && (
           <>
@@ -534,7 +536,7 @@ export default function StudioView({
             {sample}
           </button>
         )}
-        {inputs && !simulation && !failed && !art && labels && (
+        {inputs && !simulation && !failed && !art && (labels || split) && (
           <div class={'markers' + (focus ? ' focused' : '')}>
             <svg width="100%" height="100%" aria-hidden="true">
               {marked.map((k) => (
@@ -595,7 +597,7 @@ export default function StudioView({
           </div>
         )}
         <div class="glass modes">
-          {inputs && !simulation && !art && !guide && (
+          {inputs && !split && !simulation && !art && !guide && (
             <button
               aria-label="尺寸标注"
               title="尺寸标注"
@@ -625,6 +627,7 @@ export default function StudioView({
           <button title="复位视角" aria-label="复位视角" onClick={() => choose(0)}>
             <RotateCcw />
           </button>
+          {split && fullscreen}
         </div>
       </div>
     </section>

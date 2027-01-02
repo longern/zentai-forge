@@ -139,6 +139,95 @@ def check_proof(page, model):
     print("GLB import, automatic layout, proof review and download passed", flush=True)
 
 
+def check_split_editor(page, values):
+    def button(label):
+        return page.get_by_role("button", name=label, exact=True)
+
+    def check_selection(label, key):
+        page.locator(f'.viewport [data-guide="{key}"]').wait_for(state="attached")
+        assert page.locator(".inline h2").inner_text() == label
+        assert active.inner_text().startswith(label)
+        row, box = active.bounding_box(), column.bounding_box()
+        assert row["y"] >= box["y"] - 1
+        assert row["y"] + row["height"] <= box["y"] + box["height"] + 1
+
+    column = page.locator(".measure-scroll")
+    active = column.locator(".measure-row[aria-current=true]")
+    button("全部 28").click()
+    assert not page.locator("input[type=search]").count()
+    column.evaluate("el => el.scrollTop = el.scrollHeight")
+    check_selection("胸围", "chest")
+    assert abs(active.bounding_box()["y"] - column.bounding_box()["y"]) < 1
+    active.click()
+    assert active.bounding_box()["y"] > column.bounding_box()["y"] + 1
+    column.evaluate("el => el.scrollTop = el.scrollHeight")
+    column.locator(".measure-row").last.click()
+    column.evaluate("el => el.scrollTop = 0")
+    check_selection("前脚掌围", "ball")
+
+    # Search previews a tape, but cancelling restores the prior selection.
+    button("搜索尺寸").click()
+    field = page.get_by_role("searchbox", name="搜索尺寸")
+    assert field.evaluate("el => el === document.activeElement")
+    field.fill("腰")
+    assert column.locator(".measure-row").count() == 2
+    button("取消搜索").click()
+    check_selection("前脚掌围", "ball")
+    button("常用").click()
+    button("搜索尺寸").click()
+    field.fill("腰高")
+    column.locator(".measure-row").click()
+    check_selection("腰高", "waistHeight")
+    assert button("全部 28").get_attribute("aria-pressed") == "true"
+    # Finishing without changes must not convert an estimate into an input.
+    button("完成").click()
+    button("编辑腰高").click()
+    check_selection("腰高", "waistHeight")
+    button("常用").click()
+    button("胸围，已填写94 cm").click()
+    unit = page.get_by_label("尺寸单位", exact=True)
+    unit.select_option("in")
+    assert page.locator(".entry input").input_value() == "37"
+    unit.select_option("cm")
+
+    # Simulate a keyboard that covers the bottom of the layout viewport.
+    page.locator(".entry input").fill("94.5")
+    page.evaluate("""() => {
+        Object.defineProperty(visualViewport, 'height', {value: 365, configurable: true})
+        visualViewport.dispatchEvent(new Event('resize'))
+    }""")
+    try:
+        page.locator(".app[data-keyboard]").wait_for()
+        assert page.locator(".measure-filters").is_hidden()
+        assert "94.5" in active.inner_text()
+        done = button("完成").bounding_box()
+        assert done["y"] + done["height"] <= 365
+        assert page.evaluate("JSON.parse(localStorage.getItem('zf-measures-v2'))") == values
+        button("完成").click()
+    finally:
+        page.evaluate("""() => {
+            delete visualViewport.height
+            visualViewport.dispatchEvent(new Event('resize'))
+        }""")
+    button("编辑胸围").wait_for()
+    assert page.evaluate("JSON.parse(localStorage.getItem('zf-measures-v2'))") == dict(
+        values, chest=94.5
+    )
+    button("编辑胸围").click()
+    button("减小胸围").click()
+    button("完成").click()
+    button("编辑胸围").click()
+    assert page.evaluate("JSON.parse(localStorage.getItem('zf-measures-v2'))") == values
+    button("全屏预览").click()
+    button("显示常用标注").click()
+    assert page.locator(".viewport [data-guide]").count() == 4
+    button("尺寸标注").click()
+    assert not page.locator(".viewport [data-guide]").count()
+    button("退出全屏").click()
+    check_selection("胸围", "chest")
+    print("Split selection, search, units, keyboard and draft persistence passed", flush=True)
+
+
 def check(page, proof=False):
     # Serve only the local build. No live site, account or real user data.
     files = {"/" + p.relative_to(dist).as_posix(): p for p in dist.rglob("*") if p.is_file()}
@@ -171,6 +260,7 @@ def check(page, proof=False):
     page.locator(".viewport.ready").wait_for()
     check_turntable(page)
     assert page.locator(".measure-row").count() == 8
+    check_split_editor(page, values)
     click("已填 4")
     assert page.locator(".measure-row").count() == len(values)
     click("腰围，已填写81 cm")
@@ -201,7 +291,10 @@ def check(page, proof=False):
     visible_body(page)
     page.set_viewport_size({"width": 390, "height": 750})
     click("取消")
-    with page.expect_download() as save:
+    # A fresh profile starts its first fitting worker after confirming the
+    # download. The page may already be network-idle before the worker starts.
+    # Wait for that script before navigating, or WebKit can abort its fetch.
+    with page.expect_worker(), page.expect_download() as save:
         click("确认并下载标准 GLB")
     with save.value.path().open("rb") as model:
         assert model.read(4) == b"glTF"
@@ -210,11 +303,6 @@ def check(page, proof=False):
     if proof:
         check_proof(page, save.value.path().read_bytes())
         page.on("worker", lambda worker: workers.append(worker.url))
-    else:
-        # The measurement-only test reloads immediately after download.
-        # Let the background fitting worker finish loading first. WebKit
-        # reports a resource error if navigation cancels that script.
-        page.wait_for_load_state("networkidle")
     page.reload()
     page.locator(".design-file").wait_for()
     if proof:

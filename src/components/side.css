@@ -1,11 +1,21 @@
+/* Portrait measurements. The canvas and the scrollable list share the same
+   top and bottom edges. Only the visible controls intercept canvas gestures. */
 .app.split:not(.expanded) {
-  --pad: 17px;
-  --sidelist: clamp(145px, 43vw, 210px);
-  --sideright: clamp(10px, 3.2vw, 20px);
-  --chooser: 58px;
-  --inline: calc(clamp(218px, 29dvh, 252px) + var(--bottom));
+  --outer: clamp(12px, 3.8vw, 20px);
+  --sidelist: clamp(145px, 44vw, 226px);
+  --chooser: 54px;
+  --gutter: 14px;
+  --editor-height: calc(clamp(194px, 26dvh, 214px) + var(--bottom));
+  --inline: var(--editor-height);
   --sheet: var(--inline);
-  background: radial-gradient(ellipse at 25% 36%, #fcfdff, #e9eef7 64%, #e9edf4);
+  --motion: 0.3s cubic-bezier(0.21, 0.8, 0.26, 1);
+  background: radial-gradient(ellipse 66% 53% at 23% 42%, #fcfdff, transparent), #f2f2f7;
+}
+.app.split:not(.expanded):has(.measure-summary) {
+  --inline: calc(62px + var(--bottom));
+}
+.app.split:not(.expanded):has(.search-strip, .measure-empty) {
+  --inline: var(--bottom);
 }
 .app.split:not(.expanded) .panel {
   position: absolute;
@@ -23,13 +33,16 @@
   height: 100%;
 }
 .app.split:not(.expanded) .studio {
-  inset: var(--chooser) calc(var(--sidelist) + var(--sideright) + 8px) var(--inline) 5px;
+  /* Translate the canvas as the editor folds. Its backing surface and
+     camera stay the same size throughout the transition. */
+  inset: var(--chooser) calc(var(--sidelist) + var(--outer)) var(--editor-height) 0;
 }
 .app.split:not(.expanded) .studio .viewport {
-  inset: 0 0 49px;
+  inset: 0 0 calc(44px + var(--gutter));
+  translate: 0 calc((var(--editor-height) - var(--inline)) / 2);
+  transition: translate var(--motion);
 }
-.app.split:not(.expanded) .studio .markers :is(.marker, .origin, .leader),
-.app.split:not(.expanded) .modes button[aria-label='尺寸标注'] {
+.app.split:not(.expanded) .studio .markers :is(.marker, .origin, .leader) {
   display: none;
 }
 .app.split:not(.expanded) .studio .markers .tape {
@@ -37,97 +50,181 @@
   stroke: #97f6ff;
 }
 .app.split:not(.expanded) .studio .bottom-tools {
-  left: calc(50% - 72px);
-  height: 42px;
+  left: 50%;
+  bottom: var(--gutter);
+  transform: translateX(-50%);
+  translate: 0 calc(var(--editor-height) - var(--inline));
+  transition: translate var(--motion);
+  padding-inline: 4px;
+  height: 44px;
 }
 .app.split:not(.expanded) .studio .modes .spin {
   display: inline-flex;
 }
-.app.split:not(.expanded) .studio:not(.flat) .tools {
-  inset: auto auto 16px calc(50% + 29px);
+.app.split:not(.expanded) .studio .modes button {
+  color: #25262c;
 }
+.app.split:not(.expanded) .studio .modes button[aria-pressed='true'] {
+  color: var(--blue);
+}
+
+/* The search field takes the place of the segment control, leaving the
+   full column width for measurements even on the smallest phones. */
 .app.split:not(.expanded) .measure-list {
   height: calc(100% - var(--inline));
-  padding-bottom: 14px;
+  padding-bottom: var(--gutter);
 }
-.app.split .measure-filters {
+.app.split :is(.measure-filters, .search-strip) {
   pointer-events: auto;
+  display: flex;
+  align-items: center;
   flex: none;
   height: var(--chooser);
-  margin: 0 var(--pad);
+  margin: 0 var(--outer);
+  gap: 10px;
+  padding-bottom: 4px;
 }
 .app.split .measure-tabs {
-  background: #dfe4ee;
+  background: #7676801f;
 }
-.app.split .measure-scroll,
+.app.split .measure-tabs button {
+  font-size: 14px;
+  color: #1c1c1e;
+}
+.app.split .find-measurement {
+  width: 38px;
+  height: 38px;
+  position: relative;
+  border-radius: 50%;
+  background: #ffffffef;
+  box-shadow: 0 2px 6px #1726440b;
+}
+.app.split .find-measurement::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+}
+.app.split .search-strip {
+  animation: slide 0.2s ease-out;
+}
+.app.split .search-strip > button {
+  color: #0072ee;
+  font-size: 17px;
+  height: 44px;
+  min-width: 44px;
+}
 .app.split .measure-search {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  background: #7676801f;
+  border-radius: 12px;
+  color: #727279;
+}
+.app.split .measure-search:focus-within {
+  box-shadow: none;
+}
+.app.split .measure-search input {
+  height: 38px;
+  font-size: 17px;
+  appearance: none;
+}
+.app.split .measure-search button {
+  width: 40px;
+  height: 40px;
+  margin: -1px -10px;
+}
+
+/* Keep one actual selected row. Let it travel across section boundaries
+   and pin to either edge while the other items scroll underneath. */
+.app.split .measure-scroll {
+  --cell: calc(100% / var(--page-rows, 8));
   margin-left: auto;
-  margin-right: var(--sideright);
+  margin-right: var(--outer);
   width: var(--sidelist);
   pointer-events: auto;
+  border-radius: 20px;
+  padding: 0;
+  scroll-snap-type: y proximity;
+  scroll-padding-block: var(--cell);
+  overflow-anchor: none;
 }
-.app.split .measure-scroll {
-  border-radius: 22px;
-  background: #ffffffd9;
-  padding: 6px;
-  box-shadow: 0 0.5px 1px #25375504;
+.app.split .measure-scroll :is(.measure-row, section h2) {
+  height: var(--cell);
+  flex: none;
+  scroll-snap-align: start;
 }
 .app.split .measure-scroll .measure-row > svg,
 .app.split .measure-scroll .measure-row small {
   display: none;
 }
 .app.split .measure-scroll section {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-}
-.app.split .measure-scroll .estimate-key {
-  line-height: 1.4;
-  padding: 10px 8px;
-}
-.app.split .measure-scroll.frequent .estimate-key {
-  display: none;
-}
-.app.split .measure-scroll.frequent section {
-  min-height: 100%;
-}
-.app.split .frequent .measure-row {
-  height: auto;
-  flex: 1;
-}
-.app.split .measure-row {
-  min-height: 44px;
-  border-radius: 15px;
-  font-size: 16px;
-  padding: 0 10px;
-  gap: 2px;
-  white-space: nowrap;
+  display: contents;
 }
 .app.split .measure-scroll section h2 {
-  font-size: 12px;
-  background: #fafbfe;
-  font-weight: 520;
-  padding: 9px 9px 2px;
+  position: static;
+  z-index: auto;
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  line-height: 18px;
+  background: #f9f9fc;
+  color: #65656c;
+  font-weight: 500;
+  padding: 0 14px;
+}
+.app.split .measure-row {
+  font-size: 16px;
+  line-height: 1.2;
+  min-height: 44px;
+  padding: 0 14px;
+  gap: 3px;
+  white-space: nowrap;
+  color: #1c1c1e;
+  background: white;
+  letter-spacing: -0.2px;
+}
+.app.split .measure-scroll.frequent .measure-row {
+  flex-grow: 1;
+}
+.app.split .measure-scroll section:last-of-type .measure-row:last-child {
+  border-radius: 0 0 20px 20px;
 }
 .app.split .measure-row::after {
-  left: 11px;
-  right: -6px;
-  background: #3c3c4320;
+  left: 14px;
+  right: 0;
+  background: #3c3c432b;
 }
 .app.split .measure-row span {
-  color: #434b57;
+  color: #29292f;
+  font-size: inherit;
   font-weight: 500;
-  font-size: 16px;
+  letter-spacing: -0.3px;
 }
 .app.split .measure-row .estimated {
-  color: #697280;
+  color: #73737b;
   font-size: 15px;
+  font-weight: 400;
 }
 .app.split .measure-row[aria-current] {
-  color: white;
-  background: #087aff;
-  font-weight: 600;
+  position: sticky;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  color: #0066d6;
+  background: white;
+  border-radius: 0;
+  font-weight: 620;
   box-shadow: none;
+}
+.app.split .measure-row[aria-current]::before {
+  content: '';
+  position: absolute;
+  inset: 2px 5px;
+  z-index: -1;
+  background: #e6f1ff;
+  border-radius: 12px;
+  animation: pop 0.18s ease-out;
 }
 .app.split .measure-row:has(+ [aria-current])::after {
   display: none;
@@ -136,26 +233,46 @@
   color: inherit;
   font-weight: 600;
 }
-.app.split .measure-search {
-  flex: none;
-  margin-bottom: 6px;
-  padding-inline: 8px;
-  background: #ffffffdc;
+.app.split .measure-empty {
+  margin: auto;
+  text-align: center;
+  padding: 14px 4px;
 }
-.app.split .measure-search input {
-  width: 100%;
-}
-.app.split .measure-editor.inline {
+
+/* The current reading stays centred over the fixed ruler tick, including
+   when the estimate symbol or the number of digits changes. */
+.app.split :is(.measure-editor.inline, .measure-summary) {
+  position: absolute;
+  bottom: 0;
   pointer-events: auto;
   height: var(--inline);
-  padding: 9px 0 calc(8px + var(--bottom));
   width: 100%;
   flex: none;
-  border-radius: 30px 30px 0 0;
+  border-radius: 26px 26px 0 0;
   background: white;
-  box-shadow: 0 -3px 26px #2946750b;
+  box-shadow: 0 -3px 22px #1d2b490a;
   overflow: hidden;
-  --pad: 22px;
+  --pad: 21px;
+}
+.app.split .measure-editor.inline {
+  padding: 5px 0 calc(8px + var(--bottom));
+  animation: present-measure var(--motion);
+}
+.app.split .measure-summary {
+  justify-content: start;
+  padding: 0 var(--pad) var(--bottom);
+  font-size: 17px;
+  font-weight: 600;
+  border-radius: 20px 20px 0 0;
+  animation: present-measure var(--motion);
+}
+.app.split .measure-summary span {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: #006ce0;
+}
+.app.split .measure-summary svg {
+  color: #53545c;
 }
 .app.split .inline .entry-block {
   margin: 0;
@@ -165,81 +282,85 @@
   height: 44px;
   margin: 0;
 }
-.app.split .inline .sizing-title {
-  display: flex;
-  justify-content: space-between;
-}
-.app.split .inline .sizing-title h2 {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  color: #171a23;
-  font-size: 20px;
-}
-.app.split .inline .sizing-title h2 svg {
-  color: #31445d;
-}
-.app.split .inline .sizing-title button {
-  font-size: 15px;
+.app.split .inline header button {
+  justify-self: start;
+  min-width: 44px;
   gap: 5px;
-  font-weight: 450;
+  color: #0071e8;
+}
+.app.split .inline header button:last-child {
+  justify-self: end;
+}
+.app.split .inline .panel-scroll {
+  justify-content: space-evenly;
 }
 .app.split .inline .measure-tip {
   order: 1;
   font-size: 14px;
-  padding: 0;
-  line-height: 1.47;
+  padding: 0 4px;
+  line-height: 1.45;
   margin: 0;
   text-wrap: balance;
-  color: #636a77;
-}
-.app.split .inline .panel-scroll {
-  justify-content: space-evenly;
+  color: #686872;
 }
 .app.split .inline .entry {
   padding-inline: 7px;
 }
 .app.split .inline .entry button {
-  background: #eef2f8;
+  background: #f2f2f7;
   color: #007aff;
 }
-.app.split .inline .measure-ruler {
-  height: 52px;
-  margin: 2px -10px 1px;
+.app.split .inline .measurement-value {
+  position: relative;
+  min-width: 0;
+  max-width: calc(100% - 182px);
+}
+.app.split .inline .measurement-value > label:not(.unit-picker) {
+  padding-inline: 0;
+  box-shadow: none;
+}
+.app.split .inline .measurement-value input {
+  max-width: 100%;
+}
+.app.split .inline .unit-picker {
+  position: absolute;
+  left: 100%;
+  top: calc(50% - 17px);
+  min-width: 44px;
+  align-items: center;
+  padding: 0;
+  font-size: 17px;
+  gap: 2px;
+  justify-content: center;
+  color: #63636c;
+}
+.app.split .inline .unit-picker:has(select:disabled) svg {
+  visibility: hidden;
+}
+.app.split .inline .approx {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  right: 100%;
+  font-size: 21px;
 }
 .app.split .inline .entry input {
-  height: 46px;
-  font-size: 36px;
+  height: 48px;
+  font-size: clamp(34px, 10vw, 42px);
+  color: #111114;
+  font-weight: 630;
 }
-.app.split .shade {
-  pointer-events: auto;
+.app.split .inline .entry input::placeholder {
+  color: #63636c;
+  font-weight: 530;
 }
-@media (max-height: 630px), (max-width: 359px) {
-  .app.split:not(.expanded) {
-    --inline: calc(177px + var(--bottom));
-    --chooser: 50px;
-  }
-  .app.split .measure-row {
-    font-size: 15px;
-    padding-inline: 7px;
-  }
-  .app.split .measure-row span {
-    font-size: 15px;
-  }
-  .app.split .inline .measure-tip {
-    display: none;
-  }
-  .app.split .inline .entry input {
-    font-size: 31px;
-  }
-  .app.split .inline .entry {
-    padding: 0;
-  }
-  .app.split .inline .measure-ruler {
-    margin-top: 2px;
-  }
+.app.split .inline .entry input:focus {
+  color: #006ce0;
 }
-
+.app.split .inline .measure-ruler {
+  height: 51px;
+  margin: 3px -12px 1px;
+}
 .app.split .inline:has(.error) .measure-tip {
   display: none;
 }
@@ -253,42 +374,73 @@
   outline-offset: -2px;
   border-radius: 8px;
 }
-.app.split[data-keyboard] {
-  --inline: 135px;
-  --chooser: 0px;
-  --bottom: 0px;
+.app.split .shade {
+  pointer-events: auto;
 }
-.app.split[data-keyboard] .inline:not(:has(input:focus)) .measure-tip,
-.app.split[data-keyboard] .inline .measure-ruler {
-  display: none;
+@media (max-width: 359px) {
+  .app.split .measure-row {
+    padding-inline: 11px;
+    font-size: 15px;
+  }
+  .app.split .inline .entry {
+    padding-inline: 0;
+  }
+  .app.split .inline .entry input {
+    font-size: 30px;
+  }
+  .app.split .inline .measure-tip {
+    font-size: 13px;
+  }
 }
-.app.split[data-keyboard]:has(.measure-search input:focus) {
-  --inline: 0px;
-}
-.app.split[data-keyboard]:has(.measure-search input:focus) .inline {
-  display: none;
+@media (max-height: 645px) {
+  .app.split:not(.expanded) {
+    --editor-height: calc(164px + var(--bottom));
+    --chooser: 48px;
+    --gutter: 10px;
+  }
+  .app.split .inline .measure-tip {
+    display: none;
+  }
+  .app.split:not(.expanded):has(.inline .error) {
+    --editor-height: calc(196px + var(--bottom));
+  }
 }
 
-/* The numeric keyboard leaves room for the tape and one value. Keep the
-   list in place and hide the controls until the keyboard closes. */
-.app.split[data-keyboard]:not(.expanded) :is(.studio .bottom-tools, .studio .tools) {
+/* Safari resizes the visual viewport without changing the layout viewport.
+   Keep the focused control and its actions above either software keyboard. */
+.app.split[data-keyboard]:not(.expanded) {
+  --bottom: 0px;
+  --gutter: 8px;
+  --motion: 0s;
+}
+.app.split[data-keyboard]:not(.expanded) .studio {
+  bottom: var(--inline);
+}
+.app.split[data-keyboard]:not(.expanded) .studio .bottom-tools {
   display: none;
 }
 .app.split[data-keyboard]:not(.expanded) .studio .viewport {
-  inset: 0 0 10px;
+  inset: 0 0 var(--gutter);
+  translate: none;
 }
-.app.split[data-keyboard]:not(:has(.measure-search input:focus)) .flow-header {
+.app.split[data-keyboard]:not(.expanded):has(.inline) {
+  --chooser: calc(8px + env(safe-area-inset-top));
+  --inline: 113px;
+}
+.app.split[data-keyboard] .measure-filters,
+.app.split[data-keyboard] .flow-header {
   display: none;
 }
-.app.split[data-keyboard]:not(:has(.measure-search input:focus)) {
-  --chooser: calc(10px + env(safe-area-inset-top));
+.app.split[data-keyboard]:not(.expanded):has(.search-strip) {
+  --chooser: calc(54px + env(safe-area-inset-top));
 }
-.app.split[data-keyboard]:not(:has(.measure-search input:focus)) .measure-list {
+.app.split[data-keyboard] .search-strip {
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: 0;
+}
+.app.split[data-keyboard]:has(.inline) .measure-list {
   padding-top: var(--chooser);
 }
-.app.split[data-keyboard]:has(.inline .error) {
+.app.split[data-keyboard]:not(.expanded):has(.inline .error) {
   --inline: 153px;
-}
-.app.split .measure-row[aria-current] .estimated {
-  font-weight: 550;
 }

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import {
   ChevronRight,
+  ChevronUp,
   ChevronDown,
   ChevronLeft,
   Download,
@@ -28,6 +29,39 @@ import type { Detent } from './sheet'
 import MeasureIcon from './MeasureIcon'
 import MeasureRuler from './MeasureRuler'
 import MeasurementDiagram from './MeasurementDiagram'
+
+// A single landmark to glance at while holding a tape. The diagram keeps
+// the complete positioning and posture instructions from fields.
+const hints: Record<Key, string> = {
+  height: '赤脚站直，量头顶到地面的距离。',
+  head: '经过眉弓上方和后脑最突出的位置。',
+  neck: '沿颈根绕一圈，留出呼吸的空间。',
+  shoulder: '水平量两侧肩端骨点之间的距离。',
+  chest: '自然呼吸，沿胸部最丰满处水平绕一圈。',
+  underbust: '沿胸部下缘贴紧肋骨，水平绕一圈。',
+  waist: '腹部放松，沿自然腰线水平绕一圈。',
+  waistHeight: '从身体侧面量自然腰线到地面的距离。',
+  abdomen: '腹部放松，经过肚脐水平绕一圈。',
+  highHip: '沿胯骨上缘水平绕一圈。',
+  hip: '双脚并拢，沿臀部最丰满处水平绕一圈。',
+  arm: '手臂伸直，从肩端骨点量到腕骨。',
+  upperArm: '手臂伸直，从肩端骨点量到肘关节中心。',
+  bicep: '手臂放松，沿上臂最粗处绕一圈。',
+  elbow: '手臂伸直，经过肘尖绕一圈。',
+  forearm: '沿肘部下方前臂最粗处绕一圈。',
+  wrist: '沿腕骨附近最细处绕一圈。',
+  hand: '手掌张平，从腕横纹中点量到中指尖。',
+  inseam: '赤脚站直，垂直量裆底到地面的距离。',
+  thigh: '沿大腿根部最粗处水平绕一圈。',
+  midThigh: '在裆底和膝盖的中间水平绕一圈。',
+  knee: '双膝伸直，经过膝盖中心水平绕一圈。',
+  kneeHeight: '赤脚站直，量膝盖中心到地面的距离。',
+  calf: '沿小腿最粗处水平绕一圈。',
+  ankle: '沿踝骨上方最细处水平绕一圈。',
+  foot: '从脚跟量到最长脚趾的尖端。',
+  footWidth: '量前脚掌最宽处两侧的直线距离。',
+  ball: '经过大脚趾和小脚趾根部，绕过脚底。',
+}
 
 interface Props {
   mobile: boolean
@@ -57,6 +91,28 @@ interface Props {
   fitting: boolean
 }
 
+function UnitPicker({
+  unit,
+  setUnit,
+  disabled,
+}: Pick<Props, 'unit' | 'setUnit'> & { disabled?: boolean }) {
+  return (
+    <label class="unit-picker">
+      {unit}
+      <ChevronDown size={14} />
+      <select
+        aria-label="尺寸单位"
+        value={unit}
+        disabled={disabled}
+        onChange={(e) => setUnit(e.currentTarget.value as Unit)}
+      >
+        <option value="cm">厘米 (cm)</option>
+        <option value="in">英寸 (in)</option>
+      </select>
+    </label>
+  )
+}
+
 function Editor({
   inline = false,
   setDrafting,
@@ -69,12 +125,21 @@ function Editor({
   pin,
   showBody,
   unit,
+  setUnit,
   focus,
   pick,
   change,
   fitting,
   order,
-}: Props & { focus: Key; order: Key[]; inline?: boolean }) {
+  onReading,
+  collapse,
+}: Props & {
+  focus: Key
+  order: Key[]
+  inline?: boolean
+  onReading: (reading?: number) => void
+  collapse: () => void
+}) {
   const [name, min, max, tip] = fields[focus]
   const index = order.indexOf(focus)
   const input = useRef<HTMLInputElement>(null)
@@ -86,6 +151,7 @@ function Editor({
   const saved = inputs[focus]
   const factor = unit === 'cm' ? 1 : 2.54
   const value = draft ?? (saved === undefined ? '' : String(amount(saved, unit)))
+  const placeholder = (inline ? '' : '≈ ') + estimate
   const numeric = Number(value.trim().replace(',', '.'))
   const step = unit === 'cm' ? 0.5 : 0.1
 
@@ -99,6 +165,10 @@ function Editor({
   const parsed = /^\d*([.,]\d*)?$/.test(value.trim()) && Number.isFinite(numeric)
   const inRange = parsed && numeric >= amount(min, unit) && numeric <= amount(max, unit)
   const cm = Math.min(max, Math.max(min, Math.round(numeric * factor * 10) / 10))
+  // The row and ruler share the draft even while the body is being fitted.
+  useLayoutEffect(() => {
+    onReading(inline && draft !== undefined && inRange ? numeric : undefined)
+  }, [inline, draft, inRange, numeric])
   useEffect(() => {
     if (draft === undefined || (value.trim() && !inRange)) return
     const updated = { ...inputs }
@@ -156,8 +226,10 @@ function Editor({
       pin(focus)
       if (mobile) setSheet('medium')
     }
-    if (inline) discard()
-    else pick(next)
+    if (inline) {
+      discard()
+      collapse()
+    } else pick(next)
   }
   return (
     <div
@@ -169,64 +241,62 @@ function Editor({
         }
       }}
     >
-      {inline && !active ? (
-        <header class="sizing-title">
-          <h2>
-            <MeasureIcon name={focus} />
-            {name}
-          </h2>
+      <header>
+        {inline && !active ? (
           <button onClick={() => pick(focus)}>
-            <Info size={17} />
+            <Info size={18} />
             量法
           </button>
-        </header>
-      ) : (
-        <header>
+        ) : (
           <button onClick={() => (inline ? discard() : pick())} disabled={fitting}>
             取消
           </button>
-          <h2>{name}</h2>
-          <button onClick={() => finish()} disabled={fitting}>
-            完成
-          </button>
-        </header>
-      )}
+        )}
+        <h2>{name}</h2>
+        <button onClick={() => finish()} disabled={fitting}>
+          完成
+        </button>
+      </header>
       <div class="panel-scroll">
         {!inline && <MeasurementDiagram name={focus} mesh={mesh} showBody={showBody} />}
-        <p class="measure-tip">{tip}</p>
+        <p class="measure-tip">{inline ? hints[focus] : tip}</p>
         <div class="entry-block">
           <div class="entry">
             <button aria-label={'减小' + name} onClick={() => adjust(-1)}>
               <Minus />
             </button>
-            <label>
-              <input
-                ref={input}
-                id={'measure-' + focus}
-                style={{
-                  width: Math.min(7, Math.max(2, (value || '≈ ' + estimate).length) + 0.35) + 'ch',
-                }}
-                aria-label={name}
-                inputMode="decimal"
-                autoComplete="off"
-                enterKeyHint="done"
-                spellcheck={false}
-                value={value}
-                placeholder={'≈ ' + estimate}
-                onFocus={(e) => {
-                  if (inline) setTyping(true)
-                  e.currentTarget.select()
-                }}
-                onInput={(e) => edit(e.currentTarget.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault()
-                    finish()
-                  }
-                }}
-              />
-              {unit}
-            </label>
+            <div class="measurement-value">
+              <label>
+                {inline && !value && !typing && <span class="approx">≈</span>}
+                <input
+                  ref={input}
+                  id={'measure-' + focus}
+                  style={{
+                    width: Math.min(7, Math.max(2, (value || placeholder).length) + 0.35) + 'ch',
+                  }}
+                  aria-label={name}
+                  inputMode="decimal"
+                  autoComplete="off"
+                  enterKeyHint="done"
+                  spellcheck={false}
+                  value={value}
+                  placeholder={placeholder}
+                  onFocus={(e) => {
+                    if (inline) setTyping(true)
+                    e.currentTarget.select()
+                  }}
+                  onInput={(e) => edit(e.currentTarget.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      finish()
+                    }
+                  }}
+                />
+                {!inline && unit}
+              </label>
+              {inline && <UnitPicker unit={unit} setUnit={setUnit} disabled={active} />}
+            </div>
             <button aria-label={'增加' + name} onClick={() => adjust(1)}>
               <Plus />
             </button>
@@ -286,22 +356,37 @@ function Editor({
 }
 
 export function Inspector(props: Props) {
-  const { inputs, mesh, change, unit, setUnit, focus, pick, download, busy, fitting } = props
+  const { inputs, mesh, unit, setUnit, focus, pick, download, busy, fitting, split } = props
+  const highlighted = props.selected
+  const initial = focus ?? highlighted
   const [tab, setTab] = useState(() =>
-    props.warning ? 2 : focus && !common.includes(focus) ? 1 : 0,
+    props.warning ? 2 : initial && !common.includes(initial) ? 1 : 0,
   )
+  const [collapsed, setCollapsed] = useState(false)
+  const [reading, setReading] = useState<number>()
   const [search, searchFor] = useState('')
+  const [searchOrigin, setSearchOrigin] = useState<Key>()
+  const searchInput = useRef<HTMLInputElement>(null)
+  const searching = split && !!searchOrigin
+  const filter = searching ? 1 : tab
+  const query = split && !searching ? '' : search
   const { mobile, reset, setReset } = props
   const filled = keys.filter((k) => inputs[k] !== undefined)
   const sections: [string, Key[]][] =
-    tab === 0
+    filter === 0
       ? [['常用', common]]
-      : tab === 1
-        ? matchingSizes(search)
+      : filter === 1
+        ? matchingSizes(query)
         : groups.map(([title, items]) => [title, items.filter((k) => inputs[k] !== undefined)])
   const order = sections.flatMap(([, items]) => items)
-  const editor = focus ?? (props.split ? props.selected : undefined)
-  const highlighted = props.selected
+  const editor = focus ?? (split && !searching && order.length ? highlighted : undefined)
+  useLayoutEffect(() => {
+    if (searching) searchInput.current?.focus()
+    else if (searchOrigin) {
+      setTab(1)
+      setSearchOrigin(undefined)
+    } else if (split) searchFor('')
+  }, [split, searching, searchOrigin])
   useLayoutEffect(() => {
     if (
       props.split &&
@@ -312,28 +397,49 @@ export function Inspector(props: Props) {
     ) {
       props.pin(order[0])
     }
-  }, [props.split, focus, props.drafting, highlighted, tab, search, inputs])
+  }, [split, focus, props.drafting, highlighted, filter, search, inputs])
   // Keep the list mounted to preserve the scroll position when returning.
   const list = useRef<HTMLDivElement>(null)
-  // Keep the selected row visible after Done. Use the
-  // scroll container only, so this never moves the page under the keyboard.
-  useLayoutEffect(() => {
+  function revealSelection() {
     const box = list.current
-    if (!box || focus || !props.selected) return
-    const row = box.querySelector<HTMLElement>('[aria-current="true"]')
-    if (!row) return
-    const observer = new ResizeObserver(() => {
-      const bounds = box.getBoundingClientRect()
-      const item = row.getBoundingClientRect()
-      if (bounds.height < item.height || box.closest('.peek, [data-dragging]')) return
-      const top =
-        bounds.top + (tab === 0 ? 0 : Math.min(35, Math.max(0, bounds.height - item.height)))
+    const row = box?.querySelector<HTMLElement>('[aria-current="true"]')
+    if (!box || !row || box.closest('.peek, [data-dragging]')) return
+    const bounds = box.getBoundingClientRect()
+    const item = row.getBoundingClientRect()
+    if (bounds.height < item.height) return
+    if (split) {
+      // The selected button can stick to either edge while browsing. Its
+      // preceding row or group title still marks its actual place in the list.
+      const y =
+        row.previousElementSibling?.getBoundingClientRect().bottom ?? bounds.top - box.scrollTop
+      if (y < bounds.top || y + item.height > bounds.bottom) {
+        const before = Math.floor((bounds.height / item.height - 1) / 2)
+        const heading = row.parentElement?.querySelector('h2')?.getBoundingClientRect()
+        // Start on a complete row or on the heading of a short group.
+        box.scrollTop += Math.max(heading?.top ?? -Infinity, y - before * item.height) - bounds.top
+      }
+    } else {
+      const top = bounds.top + (filter === 0 ? 0 : Math.min(35, bounds.height - item.height))
       if (item.bottom > bounds.bottom) box.scrollTop += item.bottom - bounds.bottom
       else if (item.top < top) box.scrollTop -= top - item.top
-    })
+    }
+  }
+  useLayoutEffect(() => {
+    const box = list.current
+    if (!box || focus) return
+    const layout = () => {
+      // Divide the available height into whole rows. Section headings use
+      // the same rhythm, so a pinned selection never covers half a label.
+      if (split) {
+        box.style.setProperty('--page-rows', String(Math.max(1, Math.floor(box.clientHeight / 44))))
+      }
+      revealSelection()
+    }
+    layout()
+    const observer = new ResizeObserver(layout)
     observer.observe(box)
     return () => observer.disconnect()
-  }, [focus, props.selected, tab, search])
+  }, [focus, highlighted, filter, search, searching, split, collapsed, inputs])
   // Mobile Safari keeps the layout viewport tall while the keyboard covers
   // it. Keep Done, the focused field and the next-item control reachable.
   useLayoutEffect(() => {
@@ -364,6 +470,21 @@ export function Inspector(props: Props) {
     searchFor('')
     if (list.current) list.current.scrollTop = 0
   }
+  function closeSearch(result?: Key) {
+    searchInput.current?.blur()
+    searchFor('')
+    setSearchOrigin(undefined)
+    if (result) setTab(1)
+    const key = result ?? searchOrigin
+    if (key) props.pin(key)
+  }
+  function choose(k: Key) {
+    if (!split) return pick(k)
+    setCollapsed(false)
+    if (searching) closeSearch(k)
+    else if (k === highlighted) revealSelection()
+    else props.pin(k)
+  }
   return (
     <>
       <div class="measure-list" hidden={!!focus} inert={props.split && props.drafting}>
@@ -379,89 +500,97 @@ export function Inspector(props: Props) {
             </div>
           </header>
         )}
-        <div class="measure-filters">
-          <div class="measure-tabs" role="group" aria-label="尺寸筛选" style={{ '--tab': tab }}>
-            {['常用', '全部 ' + keys.length, '已填 ' + filled.length].map((label, i) => (
-              <button key={i} aria-pressed={tab === i} onClick={() => select(i)}>
-                {label}
-              </button>
-            ))}
-          </div>
-          {mobile && (
-            <label class="unit-picker">
-              {unit}
-              <ChevronDown size={14} />
-              <select
-                aria-label="尺寸单位"
-                value={unit}
-                onChange={(e) => setUnit(e.currentTarget.value as Unit)}
+        {!searching && (
+          <div class="measure-filters">
+            <div class="measure-tabs" role="group" aria-label="尺寸筛选" style={{ '--tab': tab }}>
+              {['常用', '全部 ' + keys.length, '已填 ' + filled.length].map((label, i) => (
+                <button key={i} aria-pressed={tab === i} onClick={() => select(i)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            {split ? (
+              <button
+                class="find-measurement"
+                aria-label="搜索尺寸"
+                onClick={() => setSearchOrigin(highlighted)}
               >
-                <option value="cm">厘米 (cm)</option>
-                <option value="in">英寸 (in)</option>
-              </select>
-            </label>
-          )}
-        </div>
-        {tab === 1 && (
-          <div class="measure-search">
-            <Search size={18} />
-            <input
-              type="search"
-              aria-label="搜索尺寸"
-              enterKeyHint="search"
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') e.currentTarget.blur()
-                if (e.key === 'Escape') {
-                  e.stopPropagation()
-                  searchFor('')
-                  e.currentTarget.blur()
-                }
-              }}
-              placeholder={props.split ? '搜索' : '搜索尺寸或部位'}
-              value={search}
-              onFocus={() => mobile && !props.split && props.setSheet('full')}
-              onInput={(e) => {
-                const text = e.currentTarget.value
-                searchFor(text)
-                const query = text.trim().toLowerCase()
-                if (query) {
-                  const matches = matchingSizes(query).flatMap(([, items]) => items)
-                  const first =
-                    matches.find((k) => fields[k][0] === query || k.toLowerCase() === query) ??
-                    matches[0]
-                  if (first) props.pin(first)
-                }
-                if (list.current) list.current.scrollTop = 0
-              }}
-            />
-            {search && (
-              <button aria-label="清除搜索" onClick={() => searchFor('')}>
-                <CircleX size={18} />
+                <Search size={20} />
+              </button>
+            ) : (
+              mobile && <UnitPicker unit={unit} setUnit={setUnit} />
+            )}
+          </div>
+        )}
+        {(searching || (!split && tab === 1)) && (
+          <div class="search-strip">
+            <div class="measure-search">
+              <Search size={18} />
+              <input
+                ref={searchInput}
+                type="search"
+                aria-label="搜索尺寸"
+                enterKeyHint="search"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur()
+                  if (e.key === 'Escape') {
+                    e.stopPropagation()
+                    closeSearch()
+                  }
+                }}
+                placeholder="搜索尺寸或部位"
+                value={search}
+                onFocus={() => mobile && !props.split && props.setSheet('full')}
+                onInput={(e) => {
+                  const text = e.currentTarget.value
+                  searchFor(text)
+                  const query = text.trim().toLowerCase()
+                  if (query) {
+                    const matches = matchingSizes(query).flatMap(([, items]) => items)
+                    const first =
+                      matches.find((k) => fields[k][0] === query || k.toLowerCase() === query) ??
+                      matches[0]
+                    if (first) props.pin(first)
+                  }
+                  if (list.current) list.current.scrollTop = 0
+                }}
+              />
+              {search && (
+                <button
+                  aria-label="清除搜索"
+                  onClick={() => {
+                    searchFor('')
+                    searchInput.current?.focus()
+                  }}
+                >
+                  <CircleX size={18} />
+                </button>
+              )}
+            </div>
+            {searching && (
+              <button aria-label="取消搜索" onClick={() => closeSearch()}>
+                取消
               </button>
             )}
           </div>
         )}
-        <div ref={list} class={'panel-scroll measure-scroll' + (tab === 0 ? ' frequent' : '')}>
+        <div ref={list} class={'panel-scroll measure-scroll' + (filter === 0 ? ' frequent' : '')}>
           {sections.map(
             ([title, items]) =>
               items.length > 0 && (
                 <section key={title}>
-                  {tab !== 0 && <h2>{title}</h2>}
+                  {filter !== 0 && <h2>{title}</h2>}
                   {items.map((k) => {
                     const label = fields[k][0]
-                    const shown = amount(inputs[k] ?? mesh.values[k], unit)
-                    const auto = inputs[k] === undefined
+                    const preview = props.drafting && k === highlighted ? reading : undefined
+                    const shown = preview ?? amount(inputs[k] ?? mesh.values[k], unit)
+                    const auto = inputs[k] === undefined && preview === undefined
                     return (
                       <button
                         class="measure-row"
                         aria-current={props.selected === k ? 'true' : undefined}
                         key={k}
-                        onClick={() => {
-                          if (props.split) {
-                            props.pin(k)
-                            list.current?.parentElement?.querySelector('input')?.blur()
-                          } else pick(k)
-                        }}
+                        onClick={() => choose(k)}
                         disabled={busy}
                         aria-label={
                           label + '，' + (auto ? '自动估算' : '已填写') + shown + ' ' + unit
@@ -482,15 +611,17 @@ export function Inspector(props: Props) {
           )}
           {!order.length && (
             <div class="measure-empty">
-              {tab === 2 ? <Ruler /> : <Search />}
-              <h2>{tab === 2 ? '还没有填写尺寸' : '未找到相关尺寸'}</h2>
-              <button onClick={() => select(tab === 2 ? 0 : 1)}>
-                {tab === 2 ? '查看常用尺寸' : '清除搜索'}
-              </button>
+              {filter === 2 ? <Ruler /> : <Search />}
+              <h2>{filter === 2 ? '还没有填写尺寸' : '未找到相关尺寸'}</h2>
+              {!searching && (
+                <button onClick={() => select(filter === 2 ? 0 : 1)}>
+                  {filter === 2 ? '查看常用尺寸' : '清除搜索'}
+                </button>
+              )}
             </div>
           )}
 
-          {mobile && !props.warning && order.length > 0 && (
+          {mobile && !split && !props.warning && order.length > 0 && (
             <p class="estimate-key">≈ 表示自动估算。尺寸只保存在本机。</p>
           )}
         </div>
@@ -521,14 +652,31 @@ export function Inspector(props: Props) {
           </footer>
         )}
       </div>
-      {editor && (
-        <Editor
-          {...props}
-          inline={!focus}
-          focus={editor}
-          order={focus ? (order.includes(focus) ? order : common) : []}
-        />
-      )}
+      {editor &&
+        (collapsed && !focus ? (
+          <button
+            class="measure-summary"
+            aria-label={'编辑' + fields[editor][0]}
+            onClick={() => choose(editor)}
+          >
+            <MeasureIcon name={editor} />
+            {fields[editor][0]}
+            <span>
+              {inputs[editor] === undefined && '≈ '}
+              {amount(inputs[editor] ?? mesh.values[editor], unit)} {unit}
+            </span>
+            <ChevronUp size={18} />
+          </button>
+        ) : (
+          <Editor
+            {...props}
+            onReading={setReading}
+            collapse={() => setCollapsed(true)}
+            inline={!focus}
+            focus={editor}
+            order={focus ? (order.includes(focus) ? order : common) : []}
+          />
+        ))}
       {reset && (
         <div class="shade" onClick={() => setReset(false)}>
           <div

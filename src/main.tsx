@@ -58,11 +58,11 @@ function Details({ close }: { close: () => void }) {
         <h2>填写身体尺寸</h2>
         <p>
           只填量过的尺寸，带「≈」的数值由模型估算。选中一项，滑动刻度尺或直接输入数值，点「完成」保存。
-          手机分栏时，点「量法」查看局部示意。拖动人台可旋转，双击复位。
+          手机分栏时，点「量法」查看测量位置，点数值旁的单位切换厘米和英寸。拖动人台可旋转，双击复位。
         </p>
         <p>
-          确认时会下载标准
-          GLB，并在本机准备版型。再次打开可以继续上传。要删除保存的记录，在尺寸页的「更多」里选择「清空尺寸和版型」。
+          尺寸只保存在本机。下载标准 GLB 后，版型会在本机准备好。再次打开可以继续上传。
+          如需删除记录，在「更多」里选择「清空尺寸和版型」。
         </p>
         <h2>给模型上色</h2>
         <p>
@@ -464,6 +464,7 @@ function App({
                   detailView={review ? proofArt?.zoom : undefined}
                   simulation={!!drape}
                   simple={!guide && (!measuring || mobile)}
+                  split={split && !focus && !expanded}
                   onDisplay={review ? onDisplay : undefined}
                   guide={guide ? cuts.active : undefined}
                   onSurfacePick={(point) => cuts.select(point, true)}
@@ -476,7 +477,12 @@ function App({
                   inputs={measuring ? (live?.inputs ?? (warning ? undefined : inputs)) : undefined}
                   onPick={setFocus}
                   expanded={expanded}
-                  expand={() => setExpanded(!expanded)}
+                  expand={() => {
+                    // Start in the current measurement, then allow the full
+                    // view to explicitly switch back to all four callouts.
+                    if (split && !expanded) setPinned(pinned)
+                    setExpanded(!expanded)
+                  }}
                 />
               ) : (
                 <ArtworkViewer
