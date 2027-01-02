@@ -1,0 +1,176 @@
+/* A native modal floats above the unchanged app. Only its own viewport
+   follows the software keyboard. */
+html:has(.modal-sheet[open]) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+.modal-sheet {
+  --bottom: env(safe-area-inset-bottom);
+  --pad: clamp(16px, 5.25vw, 24px);
+  --headroom: calc(env(safe-area-inset-top) + 56px);
+  position: fixed;
+  inset: auto 0 0;
+  margin: 0 auto;
+  padding: 0 0 var(--bottom);
+  width: min(100%, 568px);
+  height: min(822px, calc(var(--visible-height, 100dvh) - var(--headroom)));
+  max-width: none;
+  max-height: none;
+  border: 0;
+  border-radius: 28px 28px 0 0;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: white;
+  color: #1c1c1e;
+  transform: translateY(100%);
+  transition: transform 245ms cubic-bezier(0.4, 0, 0.65, 0.2);
+}
+.modal-sheet[open] {
+  display: flex;
+  flex-direction: column;
+}
+.modal-sheet::backdrop {
+  opacity: 0;
+  background: rgb(13 18 32 / 30%);
+  transition: opacity 230ms ease-in;
+}
+.modal-sheet[data-presented] {
+  transform: translateY(var(--pull, 0));
+  transition: transform 350ms cubic-bezier(0.21, 0.85, 0.23, 1);
+}
+.modal-sheet[data-presented]::backdrop {
+  opacity: var(--dim, 1);
+  transition: opacity 300ms ease-out;
+}
+.modal-sheet[data-dragging],
+.modal-sheet[data-dragging]::backdrop {
+  transition: none;
+}
+.modal-sheet .sheet-pull,
+.modal-sheet .measure-editor header {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.sheet-pull {
+  flex: 0 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+}
+.sheet-pull::before {
+  content: '';
+  width: 36px;
+  height: 5px;
+  border-radius: 8px;
+  background: #c5c5cb;
+}
+.modal-sheet :is(h2, .method-body)[tabindex='-1'] {
+  outline: none;
+}
+.modal-sheet .measure-editor {
+  height: auto;
+  min-height: 0;
+  flex: 1;
+  animation: none;
+}
+.modal-sheet .measure-editor header {
+  height: 44px;
+  margin-bottom: 12px;
+}
+.modal-sheet .measure-editor header button {
+  min-width: 44px;
+  justify-self: start;
+}
+.modal-sheet .measure-editor header button:last-child {
+  justify-self: end;
+}
+.modal-sheet .measure-editor .panel-scroll {
+  overscroll-behavior-y: contain;
+}
+.modal-sheet .measure-tip {
+  text-wrap: balance;
+  line-height: 1.5;
+  margin-block: 12px;
+}
+.modal-sheet .see-body {
+  min-height: 38px;
+}
+.modal-sheet .measure-editor footer {
+  padding-block: 4px;
+}
+.modal-sheet .measure-editor footer button {
+  min-width: 0;
+}
+.modal-sheet[data-keyboard] {
+  --headroom: calc(env(safe-area-inset-top) + 4px);
+  --bottom: 0px;
+}
+.modal-sheet[data-keyboard] :is(.measure-ruler, .measure-tip, .automatic, .estimate-note) {
+  display: none;
+}
+.modal-sheet[data-keyboard] .measure-diagram {
+  flex: 1 1 110px;
+  min-height: 0;
+  margin-bottom: 8px;
+}
+
+@media (max-height: 630px) {
+  .modal-sheet .measure-diagram {
+    flex-basis: 132px;
+  }
+  .modal-sheet .measure-editor header {
+    margin-bottom: 6px;
+  }
+  .modal-sheet .measure-tip {
+    margin-block: 6px;
+    font-size: 14px;
+  }
+  .modal-sheet .entry-block {
+    padding: 0;
+  }
+}
+@media (min-width: 550px) and (max-height: 550px) {
+  .modal-sheet {
+    --pad: max(18px, env(safe-area-inset-left), env(safe-area-inset-right));
+    --headroom: 48px;
+    width: 100%;
+  }
+  .modal-sheet .measure-editor footer {
+    padding-block: 0;
+  }
+  .modal-sheet[data-keyboard] .sheet-pull {
+    display: none;
+  }
+}
+@media (min-width: 550px) and (max-height: 359px) {
+  .modal-sheet {
+    --headroom: 0px;
+    border-radius: 0;
+  }
+}
+
+/* Full-body inspection stays inside the modal, so only that view receives
+   gestures. The user's original camera is untouched. */
+.modal-sheet[data-expanded] {
+  height: 100dvh;
+  width: 100%;
+  border-radius: 0;
+  padding: 0;
+  background: radial-gradient(ellipse at 35% 41%, #fcfdff, #edf1f7 55%, #f4f6fb 94%);
+}
+.modal-sheet[data-expanded] :is(.sheet-pull, .measure-editor) {
+  display: none;
+}
+.method-body .studio {
+  position: absolute;
+  inset: env(safe-area-inset-top) env(safe-area-inset-right) calc(var(--bottom) + 14px)
+    env(safe-area-inset-left);
+}
+@media (prefers-reduced-motion: reduce) {
+  .modal-sheet::backdrop {
+    transition: none !important;
+  }
+}

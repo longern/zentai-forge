@@ -1,6 +1,6 @@
 import type { Field } from '../simulation/field'
 import type { ComponentChildren } from 'preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import {
   Box,
   Check,
@@ -110,6 +110,7 @@ interface Props {
   editing?: boolean
   simple?: boolean
   split?: boolean
+  paused?: boolean
   onDisplay?: (view?: Artwork) => void
   select?: (k?: Key) => void
   onPick: (k: Key) => void
@@ -158,6 +159,7 @@ export default function StudioView({
   editing,
   simple = false,
   split = false,
+  paused = false,
   onDisplay,
   select,
   onPick,
@@ -356,6 +358,14 @@ export default function StudioView({
   useEffect(() => {
     stage.current?.refresh()
   }, [labels, focus, unit, art, editing, expanded, simple])
+  // A modal covers this viewport. Suspend the continuous draw loop, but
+  // keep the user's camera and rotation preference for their return.
+  useLayoutEffect(() => {
+    const s = stage.current
+    if (!s) return
+    s.state.spin = spin && !paused
+    if (s.state.spin) s.refresh()
+  }, [spin, paused])
   const priorMeasurement = useRef(false)
   useEffect(() => {
     if (focus) setLabels(true)
@@ -616,8 +626,6 @@ export default function StudioView({
               const s = stage.current
               if (!s) return
               s.stop()
-              s.state.spin = !spin
-              s.refresh()
               setSpin(!spin)
               setView(0)
             }}

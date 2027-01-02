@@ -228,6 +228,105 @@ def check_split_editor(page, values):
     print("Split selection, search, units, keyboard and draft persistence passed", flush=True)
 
 
+def check_method_dialog(page, values):
+    sheet = page.locator("dialog.modal-sheet")
+    launch = page.locator(".inline button[aria-haspopup=dialog]")
+    column = page.locator(".measure-scroll")
+
+    def press(label):
+        sheet.get_by_role("button", name=label, exact=True).click()
+
+    def saved():
+        return page.evaluate("JSON.parse(localStorage.getItem('zf-measures-v2'))")
+
+    def background():
+        return page.evaluate("""() => {
+          const box = el => {
+            const {x, y, width, height} = el.getBoundingClientRect()
+            return [x, y, width, height]
+          }
+          const list = document.querySelector('.measure-scroll')
+          return [box(document.querySelector('.app .viewport')), box(list), list.scrollTop,
+                  document.querySelector('.inline input').value]
+        }""")
+
+    # Browse away from the sticky selection before opening the guide.
+    page.get_by_role("button", name="全部 28", exact=True).click()
+    column.evaluate("el => el.scrollTop = el.scrollHeight")
+    before = background()
+    assert before[2] > 0
+    launch.tap()
+    visible_body(page)
+    assert sheet.evaluate("d => d.matches(':modal') && d.contains(document.activeElement)")
+    launch.evaluate("el => el.focus()")
+    assert sheet.evaluate("d => d.contains(document.activeElement)")
+    assert background() == before
+    press("增加腰围")
+    press("下一项")
+    sheet.get_by_role("heading", name="腰高", exact=True).wait_for()
+    press("上一项")
+    sheet.get_by_role("heading", name="腰围", exact=True).wait_for()
+    assert sheet.locator("input").input_value() == "81.5"
+    assert saved() == values and background() == before
+    press("在全身模型上查看")
+    sheet.locator(".viewport.ready").wait_for()
+    page.keyboard.press("Escape")
+    visible_body(page)
+    assert sheet.locator("input").input_value() == "81.5"
+    page.set_viewport_size({"width": 844, "height": 390})
+    visible_body(page)
+    page.set_viewport_size({"width": 390, "height": 750})
+    visible_body(page)
+    press("取消")
+    sheet.wait_for(state="detached")
+    assert background() == before and saved() == values
+    assert launch.evaluate("el => el === document.activeElement")
+
+    # A short pull should spring back. A deliberate pull cancels the draft.
+    launch.tap()
+    press("增加腰围")
+    handle = sheet.locator(".sheet-pull")
+    box = handle.bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    for distance in (18, 115):
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x, y + distance, steps=4)
+        assert abs(handle.bounding_box()["y"] - box["y"] - distance) < 2
+        page.wait_for_timeout(110)  # Release at rest, without flick velocity.
+        page.mouse.up()
+        if distance == 18:
+            visible_body(page)
+            assert abs(handle.bounding_box()["y"] - box["y"]) < 1
+    sheet.wait_for(state="detached")
+    assert background() == before and saved() == values
+
+    page.emulate_media(reduced_motion="reduce")
+    try:
+        launch.tap()
+        sheet.wait_for()
+        page.touchscreen.tap(8, 8)
+        sheet.wait_for(state="detached")
+        assert background() == before
+        launch.tap()
+        press("增加腰围")
+        press("下一项")
+        sheet.get_by_role("heading", name="腰高", exact=True).wait_for()
+        press("完成")
+        sheet.wait_for(state="detached")
+        assert saved() == dict(values, waist=81.5)
+        page.locator('.measure-row[aria-current=true][aria-label^="腰高，"]').wait_for()
+        launch.tap()
+        press("上一项")
+        press("减小腰围")
+        press("完成")
+        sheet.wait_for(state="detached")
+        assert saved() == values
+    finally:
+        page.emulate_media(reduced_motion="no-preference")
+    print("Native measurement sheet, rotation, dismissal and staged changes passed", flush=True)
+
+
 def check(page, proof=False):
     # Serve only the local build. No live site, account or real user data.
     files = {"/" + p.relative_to(dist).as_posix(): p for p in dist.rglob("*") if p.is_file()}
@@ -283,14 +382,7 @@ def check(page, proof=False):
     page.locator(".measure-editor.inline").wait_for()
     assert page.locator(".entry input").input_value() == "81"
     assert page.evaluate("JSON.parse(localStorage.getItem('zf-measures-v2'))") == values
-    click("量法")
-    visible_body(page)
-    click("下一项")
-    assert page.locator(".measure-editor h2").inner_text() == "臀围"
-    page.set_viewport_size({"width": 844, "height": 390})
-    visible_body(page)
-    page.set_viewport_size({"width": 390, "height": 750})
-    click("取消")
+    check_method_dialog(page, values)
     # A fresh profile starts its first fitting worker after confirming the
     # download. The page may already be network-idle before the worker starts.
     # Wait for that script before navigating, or WebKit can abort its fetch.

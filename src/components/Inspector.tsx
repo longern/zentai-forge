@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import type { Ref } from 'preact'
 import {
   ChevronRight,
   ChevronUp,
@@ -24,7 +25,9 @@ import {
   type Inputs,
 } from '../engine/measurements'
 import type { MeshData } from '../engine/mesh'
-import { amount, type Unit } from './StudioView'
+import StudioView, { amount, type Unit } from './StudioView'
+import ModalSheet from './ModalSheet'
+import useBodyPreview, { type MakeSuit } from './useBodyPreview'
 import type { Detent } from './sheet'
 import MeasureIcon from './MeasureIcon'
 import MeasureRuler from './MeasureRuler'
@@ -63,7 +66,15 @@ const hints: Record<Key, string> = {
   ball: '经过大脚趾和小脚趾根部，绕过脚底。',
 }
 
+export interface MeasurementMethod {
+  key: Key
+  order: Key[]
+}
+
 interface Props {
+  makeSuit: MakeSuit
+  method?: MeasurementMethod
+  setMethod: (value?: MeasurementMethod) => void
   mobile: boolean
   split: boolean
   drafting: boolean
@@ -133,12 +144,20 @@ function Editor({
   order,
   onReading,
   collapse,
+  showMethod,
+  methodButton,
+  apply,
+  full,
 }: Props & {
   focus: Key
   order: Key[]
   inline?: boolean
-  onReading: (reading?: number) => void
-  collapse: () => void
+  onReading?: (reading?: number) => void
+  collapse?: () => void
+  showMethod?: () => void
+  methodButton?: Ref<HTMLButtonElement>
+  apply?: (values: Inputs, next?: Key) => Promise<boolean>
+  full?: boolean
 }) {
   const [name, min, max, tip] = fields[focus]
   const index = order.indexOf(focus)
@@ -167,7 +186,7 @@ function Editor({
   const cm = Math.min(max, Math.max(min, Math.round(numeric * factor * 10) / 10))
   // The row and ruler share the draft even while the body is being fitted.
   useLayoutEffect(() => {
-    onReading(inline && draft !== undefined && inRange ? numeric : undefined)
+    onReading?.(inline && draft !== undefined && inRange ? numeric : undefined)
   }, [inline, draft, inRange, numeric])
   useEffect(() => {
     if (draft === undefined || (value.trim() && !inRange)) return
@@ -206,8 +225,9 @@ function Editor({
   }
   async function finish(next?: Key, clear = false) {
     if (fitting) return
+    let updated = inputs
     if (clear || draft !== undefined) {
-      const updated = { ...inputs }
+      updated = { ...inputs }
       if (clear || !value.trim()) delete updated[focus]
       else {
         if (!parsed) return setError('请输入有效的数字')
@@ -220,15 +240,17 @@ function Editor({
       }
       const message = invalid(updated)
       if (message && !warning) return setError(message)
-      if (!(await change(updated))) return setError('与其他尺寸不匹配，请检查测量位置和数值。')
     }
+    const valid = apply ? await apply(updated, next) : updated === inputs || (await change(updated))
+    if (!valid) return setError('与其他尺寸不匹配，请检查测量位置和数值。')
+    if (apply) return
     if (!next) {
       pin(focus)
       if (mobile) setSheet('medium')
     }
     if (inline) {
       discard()
-      collapse()
+      collapse?.()
     } else pick(next)
   }
   return (
@@ -243,7 +265,7 @@ function Editor({
     >
       <header>
         {inline && !active ? (
-          <button onClick={() => pick(focus)}>
+          <button ref={methodButton} aria-haspopup="dialog" onClick={showMethod}>
             <Info size={18} />
             量法
           </button>
@@ -252,13 +274,13 @@ function Editor({
             取消
           </button>
         )}
-        <h2>{name}</h2>
+        <h2 tabIndex={apply && !full ? -1 : undefined}>{name}</h2>
         <button onClick={() => finish()} disabled={fitting}>
           完成
         </button>
       </header>
       <div class="panel-scroll">
-        {!inline && <MeasurementDiagram name={focus} mesh={mesh} showBody={showBody} />}
+        {!inline && !full && <MeasurementDiagram name={focus} mesh={mesh} showBody={showBody} />}
         <p class="measure-tip">{inline ? hints[focus] : tip}</p>
         <div class="entry-block">
           <div class="entry">
@@ -270,7 +292,7 @@ function Editor({
                 {inline && !value && !typing && <span class="approx">≈</span>}
                 <input
                   ref={input}
-                  id={'measure-' + focus}
+                  id={(apply ? 'method-' : 'measure-') + focus}
                   style={{
                     width: Math.min(7, Math.max(2, (value || placeholder).length) + 0.35) + 'ch',
                   }}
@@ -319,10 +341,14 @@ function Editor({
             </p>
           )}
           {!inline &&
-            (saved === undefined ? (
+            (saved === undefined || (apply && !value.trim()) ? (
               <p class="estimate-note">留空时根据其他尺寸自动估算</p>
             ) : (
-              <button class="automatic" disabled={fitting} onClick={() => finish(undefined, true)}>
+              <button
+                class="automatic"
+                disabled={fitting}
+                onClick={() => (apply ? edit('') : finish(undefined, true))}
+              >
                 <RotateCcw size={15} />
                 恢复自动估算
               </button>
@@ -355,6 +381,97 @@ function Editor({
   )
 }
 
+function MeasurementSheet({
+  props,
+  method,
+  close,
+}: {
+  props: Props
+  method: MeasurementMethod
+  close: () => void
+}) {
+  const [draft, setDraft] = useState({ key: method.key, inputs: props.inputs, mesh: props.mesh })
+  const [trial, setTrial] = useState<Inputs>()
+  const live = useBodyPreview(trial, props.makeSuit)
+  const mesh = live?.mesh ?? draft.mesh
+  const [full, expand] = useState(false)
+  const [pending, setPending] = useState(false)
+  const [exit, setExit] = useState<'done' | 'cancel'>()
+
+  function dismiss() {
+    if (full) expand(false)
+    else if (!pending && !exit) setExit('cancel')
+  }
+  // Next and Previous stage their changes in the sheet. Only Done can
+  // update storage, the background body and its associated print pattern.
+  async function apply(inputs: Inputs, next?: Key) {
+    if (pending || exit) return false
+    setPending(true)
+    try {
+      if (next) {
+        const fitted =
+          inputs === draft.inputs
+            ? draft.mesh
+            : live && keys.every((k) => live.inputs[k] === inputs[k])
+              ? live.mesh
+              : await props.makeSuit(inputs)
+        if (!Number.isFinite(fitted.residual) || fitted.residual > 1) return false
+        setTrial(undefined)
+        setDraft({ key: next, inputs, mesh: fitted })
+      } else {
+        if (!(await props.change(inputs))) return false
+        setExit('done')
+      }
+      return true
+    } catch {
+      return false
+    } finally {
+      setPending(false)
+    }
+  }
+  return (
+    <ModalSheet
+      label={fields[draft.key][0] + (full ? '全身预览' : '量法')}
+      open={!exit}
+      expanded={full}
+      onDismiss={dismiss}
+      onClosed={() => {
+        if (exit === 'done') props.pin(draft.key)
+        close()
+      }}
+    >
+      <Editor
+        {...props}
+        inputs={draft.inputs}
+        mesh={mesh}
+        focus={draft.key}
+        order={method.order}
+        fitting={pending || !!exit}
+        preview={setTrial}
+        apply={apply}
+        pick={dismiss}
+        full={full}
+        showBody={() => expand(true)}
+      />
+      {full && (
+        <div class="method-body expanded" tabIndex={-1}>
+          <StudioView
+            mesh={mesh}
+            m={mesh.values}
+            inputs={live?.inputs ?? draft.inputs}
+            unit={props.unit}
+            focus={draft.key}
+            editing
+            expanded
+            onPick={dismiss}
+            expand={dismiss}
+          />
+        </div>
+      )}
+    </ModalSheet>
+  )
+}
+
 export function Inspector(props: Props) {
   const { inputs, mesh, unit, setUnit, focus, pick, download, busy, fitting, split } = props
   const highlighted = props.selected
@@ -363,6 +480,8 @@ export function Inspector(props: Props) {
     props.warning ? 2 : initial && !common.includes(initial) ? 1 : 0,
   )
   const [collapsed, setCollapsed] = useState(false)
+  const { method, setMethod } = props
+  const methodButton = useRef<HTMLButtonElement>(null)
   const [reading, setReading] = useState<number>()
   const [search, searchFor] = useState('')
   const [searchOrigin, setSearchOrigin] = useState<Key>()
@@ -400,6 +519,7 @@ export function Inspector(props: Props) {
   }, [split, focus, props.drafting, highlighted, filter, search, inputs])
   // Keep the list mounted to preserve the scroll position when returning.
   const list = useRef<HTMLDivElement>(null)
+  const savedScroll = useRef<number | undefined>(undefined)
   function revealSelection() {
     const box = list.current
     const row = box?.querySelector<HTMLElement>('[aria-current="true"]')
@@ -433,19 +553,22 @@ export function Inspector(props: Props) {
       if (split) {
         box.style.setProperty('--page-rows', String(Math.max(1, Math.floor(box.clientHeight / 44))))
       }
-      revealSelection()
+      // Rotation can shrink the list while the modal is open. Keep its
+      // original offset until the user returns or chooses another item.
+      if (savedScroll.current !== undefined) box.scrollTop = savedScroll.current
+      else revealSelection()
     }
     layout()
     const observer = new ResizeObserver(layout)
     observer.observe(box)
     return () => observer.disconnect()
-  }, [focus, highlighted, filter, search, searching, split, collapsed, inputs])
+  }, [focus, highlighted, filter, search, searching, split, collapsed, order.length])
   // Mobile Safari keeps the layout viewport tall while the keyboard covers
   // it. Keep Done, the focused field and the next-item control reachable.
   useLayoutEffect(() => {
     const viewport = window.visualViewport
     const app = list.current?.closest<HTMLElement>('.app')
-    if (!viewport || !app) return
+    if (!viewport || !app || method) return
     const update = () => {
       const keyboard = viewport.scale === 1 && window.innerHeight - viewport.height > 100
       app.toggleAttribute('data-keyboard', keyboard)
@@ -458,7 +581,7 @@ export function Inspector(props: Props) {
       app.removeAttribute('data-keyboard')
       app.style.removeProperty('--visible-height')
     }
-  }, [])
+  }, [method])
   function checkDraft() {
     select(2)
     const named = filled.find((k) => props.warning.includes(fields[k][0]))
@@ -672,11 +795,28 @@ export function Inspector(props: Props) {
             {...props}
             onReading={setReading}
             collapse={() => setCollapsed(true)}
+            methodButton={methodButton}
+            showMethod={() => {
+              savedScroll.current = list.current?.scrollTop
+              setMethod({ key: editor, order })
+            }}
             inline={!focus}
             focus={editor}
             order={focus ? (order.includes(focus) ? order : common) : []}
           />
         ))}
+      {method && (
+        <MeasurementSheet
+          props={props}
+          method={method}
+          close={() => {
+            savedScroll.current = undefined
+            // Rotation may have replaced the original trigger.
+            methodButton.current?.focus({ preventScroll: true })
+            setMethod(undefined)
+          }}
+        />
+      )}
       {reset && (
         <div class="shade" onClick={() => setReset(false)}>
           <div

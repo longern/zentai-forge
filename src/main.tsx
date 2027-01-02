@@ -9,13 +9,14 @@ import type { Controls } from './print/client'
 import Simulation from './components/Simulation'
 import { PatternGuide, useCutGuide } from './components/PatternGuide'
 import usePattern from './components/usePattern'
+import useBodyPreview, { type MakeSuit } from './components/useBodyPreview'
 import { forgetSession } from './components/useFitting'
 import useNavigation from './components/useNavigation'
 import type { Page } from './components/flow'
 import { render } from 'preact'
 import { useState, useEffect, useRef } from 'preact/hooks'
 import { X } from 'lucide-preact'
-import { Inspector } from './components/Inspector'
+import { Inspector, type MeasurementMethod } from './components/Inspector'
 import StudioView, { type Unit } from './components/StudioView'
 import {
   loadMeasures,
@@ -34,6 +35,7 @@ import './components/simulation.css'
 import './components/flow.css'
 import './components/compact.css'
 import './components/side.css'
+import './components/modal-sheet.css'
 
 const sideLayout = matchMedia('(max-width: 549px) and (min-height: 555px)')
 const mobileLayout = matchMedia('(max-width: 800px), (max-height: 550px)')
@@ -101,7 +103,7 @@ function App({
   initialWarning,
 }: {
   initialWarning: string
-  makeSuit: Awaited<ReturnType<typeof createTemplate>>
+  makeSuit: MakeSuit
   first: MeshData
   initial: Inputs
 }) {
@@ -118,6 +120,7 @@ function App({
     [selected, setPinned] = useState<Key>()
   const [phonePortrait, setPhonePortrait] = useState(sideLayout.matches)
   const [drafting, setDrafting] = useState<Key>()
+  const [method, setMethod] = useState<MeasurementMethod>()
   useEffect(() => {
     const resize = () => {
       // Keep the same editor mounted if a phone is turned during entry.
@@ -170,6 +173,7 @@ function App({
     measure()
   }
   function leave(next: Page) {
+    setMethod(undefined)
     setExpanded(false)
     setProofArt(undefined)
     onDisplay(undefined)
@@ -213,27 +217,7 @@ function App({
   // A valid draft can be examined on both models, but never reaches storage,
   // simulation or download until the user confirms this measurement.
   const [trial, setTrial] = useState<Inputs>()
-  const [preview, setPreview] = useState<{ inputs: Inputs; mesh: MeshData }>()
-  useEffect(() => {
-    if (!editKey || !trial) {
-      setPreview(undefined)
-      return
-    }
-    let current = true
-    const timer = window.setTimeout(async () => {
-      try {
-        const body = await makeSuit(trial)
-        if (current && body.residual <= 1) setPreview({ inputs: trial, mesh: body })
-      } catch {
-        // Keep the saved mesh. Confirmation reports any fit error inline.
-      }
-    }, 140)
-    return () => {
-      current = false
-      clearTimeout(timer)
-    }
-  }, [editKey, trial, makeSuit])
-  const live = editKey && trial && preview?.inputs === trial ? preview : undefined
+  const live = useBodyPreview(editKey ? trial : undefined, makeSuit)
   const viewMesh = live?.mesh ?? wearer
   function toast(msg: string) {
     setNotice(msg)
@@ -379,7 +363,7 @@ function App({
   }, [])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
+      if (e.key !== 'Escape' || method) return
       if (reset) setReset(false)
       else if (help) setHelp(false)
       else if (expanded) setExpanded(false)
@@ -465,6 +449,7 @@ function App({
                   simulation={!!drape}
                   simple={!guide && (!measuring || mobile)}
                   split={split && !focus && !expanded}
+                  paused={!!method}
                   onDisplay={review ? onDisplay : undefined}
                   guide={guide ? cuts.active : undefined}
                   onSurfacePick={(point) => cuts.select(point, true)}
@@ -499,6 +484,9 @@ function App({
                     <PatternGuide cuts={cuts} mesh={wearer} toast={toast} close={() => tools()} />
                   ) : page === 'body' ? (
                     <Inspector
+                      makeSuit={makeSuit}
+                      method={method}
+                      setMethod={setMethod}
                       mesh={viewMesh}
                       warning={warning}
                       mobile={mobile}
