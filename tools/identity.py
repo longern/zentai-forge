@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import scipy.sparse as sp
 from scipy.spatial import cKDTree
-from stance import pose_shell
+from stance import pose_surface
 
 weights, garment, dest = sys.argv[1:]
 n, k, l = map(int, np.fromfile(garment, dtype="<u4", count=3))
@@ -60,7 +60,9 @@ bind = smooth @ smooth @ bind
 # Keep the UV cuts in bind space. Fit lengths and circumferences only after
 # the skeleton and all shape directions have been posed together.
 with np.load(weights, allow_pickle=False) as d:
-    rest, basis = pose_shell(d, skin, bind, unposed, basis)
+    rest, basis = pose_surface(d, skin, bind, unposed, basis)
+floor = rest[:, 1].min()
+rest[:, 1] -= floor
 x, y, z = rest.T
 # Linear measurement functionals: exact distances for landmarks, analytic
 # derivative of the section perimeter for girths. Ring intersections use
@@ -250,3 +252,30 @@ with open(out / "basis.bin", "wb") as file:
     rest.astype("<f4").tofile(file)
     assert np.max(np.abs(modes)) < 4
     np.round(modes * 8191).astype("<i2").tofile(file)
+
+# Use the very same fitted identity for a second surface. No voxelization,
+# garment UV cuts or smoothing on the skin. Keep the outer eyes so that
+# looking through an open hood does not expose empty eye sockets.
+with np.load(weights, allow_pickle=False) as d:
+    exterior = skin | (
+        d["vertex_groups"][list(d["vertex_group_names"]).index("eye_exteriors")] > 0.5
+    )
+    triangles = d["triangles"]
+    faces = (exterior.cumsum() - 1)[triangles[exterior[triangles].all(axis=1)]]
+    body, directions = pose_surface(
+        d,
+        exterior,
+        sp.eye(exterior.sum(), format="csr"),
+        p[exterior].astype(float),
+        d["vertex_identity_basis"][:, exterior, :] * 100,
+    )
+body[:, 1] -= floor
+changes = project.T @ directions.reshape(len(directions), -1)
+assert len(body) < 65536 and len(np.unique(faces)) == len(body)
+assert np.max(np.abs(changes)) < 4
+with open(out / "mannequin.bin", "wb") as file:
+    file.write(b"ZFSKIN1 ")
+    np.array([len(body), faces.size, len(project.T)], dtype="<u4").tofile(file)
+    body.astype("<f4").tofile(file)
+    np.round(changes * 8191).astype("<i2").tofile(file)
+    faces.astype("<u2").tofile(file)

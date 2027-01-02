@@ -7,12 +7,13 @@ import regions from './regions.json'
 import { maxFile, writeGLB } from './glb.ts'
 import type { SurfaceBinding } from './surface.ts'
 import type { MeshData } from './mesh.ts'
+import type { Mannequin } from './mannequin.ts'
 
 export const hints =
   '请把参考图的服装设计画到我上传的 Zentai 标准模型上，交付未压缩的静态 GLB，文件不超过 512 MiB。保留原尺寸、站姿和表面，允许重新展开 UV、拆分顶点、重排三角面和在原面内线性细分。可以使用多个材质、不同的 UV 通道和不同尺寸的高清基础色贴图。若按材质拆成多个网格，请保持原坐标，避免重复面。将所有贴图嵌入 GLB，使用 sRGB，优先用非交错 8 位 RGB 或 RGBA PNG。也可使用材质基础色和 COLOR_0 顶点色。不要改变体型、添加配件、移动原有顶点或烘焙光影、缝线和 UV 网格。仅交付图片时，必须按我提供的原 UV 模板排布，导出 3∶4 高清 PNG 或原样保留 layout.json、文件名和尺寸的 11 分区 ZIP。请保留真实细节，勿放大低清图。'
 export type Artwork = {
   canvas: HTMLCanvasElement
-  surface?: HTMLCanvasElement
+  body?: Mannequin
   readback?: Readback
   name: string
   blank?: boolean

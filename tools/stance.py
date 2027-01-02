@@ -56,8 +56,8 @@ def transforms(names, parents, joints, angles):
     return rotations, offsets
 
 
-def pose_shell(data, skin, bind, rest, basis):
-    """Transfer GNM weights onto the closed garment and skin it offline.
+def pose_surface(data, skin, bind, rest, basis):
+    """Pose either the garment or the original GNM surface in the same frame.
 
     With fixed rotations and weights, skinning is linear in both vertices
     and joint positions. The same transform therefore applies to all 352
@@ -80,7 +80,6 @@ def pose_shell(data, skin, bind, rest, basis):
         ).transpose(1, 0, 2)
 
     posed = apply(rest[None], offsets[:1])[0]
-    posed[:, 1] -= posed[:, 1].min()
     # Batch to keep memory bounded during template generation.
     modes = np.empty((len(basis), len(rest), 3))
     for i in range(0, len(basis), 16):

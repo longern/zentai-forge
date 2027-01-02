@@ -2,6 +2,7 @@ import type { PageStore } from './transfer/cache.ts'
 import type { Proof } from './proof.ts'
 import type { SurfaceBinding } from '../engine/surface.ts'
 import type { MeshData } from '../engine/mesh.ts'
+import type { Mannequin } from '../engine/mannequin.ts'
 import type { Blank, Registration } from './transfer/template.ts'
 import type { Lines } from './transfer/layout.ts'
 import { width, height } from '../engine/atlas.ts'
@@ -15,7 +16,7 @@ export const presets = [
   { label: '18000', scale: 15 },
 ] as const
 export type Size = { width: number; height: number }
-export type Readback = Size & { rgba: Uint8Array<ArrayBuffer> }
+export type Readback = Size & { rgba: Uint8Array<ArrayBuffer>; fabric?: Uint8Array<ArrayBuffer> }
 export type FittedReadback = Readback & {
   net: Float32Array
   print: Size & { cm: number; allowanceMm: number; checked: boolean }
@@ -54,6 +55,8 @@ export type Source = Size & {
   model?: InkMesh
   // Set only after comparing the entire imported alpha plane to the UV cut.
   alpha?: 'uv-coverage'
+  // Preview only. The actual GNM skin is never sent to the printer.
+  openings?: boolean
 }
 export type Format = 'png' | 'zip'
 export type Layout = Record<string, string>
@@ -68,10 +71,12 @@ export type Job = {
 export type PrintJob = Job & { blank: Blank }
 export type ModelInput = { mesh: MeshData }
 export type Request =
+  | { exposed: Uint8Array; mesh: MeshData }
   | { guides: Size; cm: number; inferred: boolean; lines?: Lines }
   | { input: Blob; pack: boolean; model?: ModelInput }
   | { job: PrintJob; mesh: MeshData; binding?: SurfaceBinding; placement?: Registration }
 export type Reply =
+  | { mannequin: Mannequin }
   | { guides: Blob }
   | { error: string }
   | { progress: number }
@@ -82,6 +87,7 @@ export type Reply =
       tiles: Tiles
       coverage?: Uint8Array
       binding?: SurfaceBinding
+      body?: Mannequin
     }
   | {
       file?: Blob

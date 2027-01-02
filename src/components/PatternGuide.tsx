@@ -2,6 +2,8 @@ import { ChevronLeft, ChevronRight, Download, Plus, RotateCcw, Upload, X } from 
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { download } from '../engine/art'
 import type { MeshData } from '../engine/mesh'
+import type { Mannequin } from '../engine/mannequin'
+import { previewBody } from '../print/client'
 import { along, bodyPath, boundaryRuns, type BoundaryRun } from '../cut/seams'
 import { decodeCut, encodeCut } from '../cut/file'
 import {
@@ -30,6 +32,7 @@ export function useCutGuide(open: boolean, mesh: MeshData, toast: (message: stri
   const [active, setActive] = useState<Selection>()
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [skin, show] = useState<{ mesh: MeshData; piece: Cut['piece']; body: Mannequin }>()
   const request = useRef(0)
   async function load(file?: File) {
     const ticket = ++request.current
@@ -60,6 +63,22 @@ export function useCutGuide(open: boolean, mesh: MeshData, toast: (message: stri
   useEffect(() => {
     if (open && !active && !loading) void load()
   }, [open])
+  const piece = active?.cut.piece
+  const body = skin?.mesh === mesh && skin.piece === piece ? skin.body : undefined
+  useEffect(() => {
+    if (!open || body || !piece?.includes(uncovered)) return
+    const request = new AbortController()
+    previewBody(
+      mesh,
+      Uint8Array.from(piece, (p) => (p === uncovered ? 2 : 0)),
+      request.signal,
+    )
+      .then((body) => show({ mesh, piece, body }))
+      .catch((e) => {
+        if (!request.signal.aborted) setError(reason(e))
+      })
+    return () => request.abort()
+  }, [open, mesh, piece, body])
   const runs = useMemo(() => (active ? boundaryRuns(active.cut) : []), [active?.cut])
   function select(point: Anchor, manual = false, run?: BoundaryRun, percent?: number) {
     if (active?.cut.piece[point.face] === uncovered) {
@@ -91,10 +110,11 @@ export function useCutGuide(open: boolean, mesh: MeshData, toast: (message: stri
     const dots = onSheet(active.cut, active.point)
     return {
       ...active,
+      body,
       dots,
       edges: active.run?.edges ?? sharedEdges(active.cut, dots),
     }
-  }, [active])
+  }, [active, body])
   return { active: view, load, select, add, error, loading, runs }
 }
 

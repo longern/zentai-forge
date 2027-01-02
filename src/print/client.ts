@@ -1,7 +1,6 @@
 import type { Lines } from './transfer/layout.ts'
 import type { SurfaceBinding } from '../engine/surface.ts'
 import type { MeshData } from '../engine/mesh.ts'
-import { mannequinColor } from '../engine/atlas.ts'
 import {
   checkOutput,
   type Reply,
@@ -45,6 +44,12 @@ function run(request: Request, controls?: Controls) {
   })
 }
 
+export async function previewBody(mesh: MeshData, exposed: Uint8Array, signal: AbortSignal) {
+  const result = await run({ exposed, mesh }, { signal, progress() {} })
+  if (!('mannequin' in result)) throw Error('无法预览人体模型。')
+  return result.mannequin
+}
+
 export async function exportGuides(
   guides: Size,
   cm: number,
@@ -67,16 +72,6 @@ export async function prepare(input: Blob, pack = false, controls?: Controls, mo
   const g = canvas.getContext('2d')!
   g.drawImage(preview, 0, 0)
   preview.close()
-  let surface: HTMLCanvasElement | undefined
-  if (source.model && !result.binding) {
-    surface = document.createElement('canvas')
-    surface.width = canvas.width
-    surface.height = canvas.height
-    const ctx = surface.getContext('2d')!
-    ctx.fillStyle = mannequinColor
-    ctx.fillRect(0, 0, surface.width, surface.height)
-    ctx.drawImage(canvas, 0, 0)
-  }
   const check = document.createElement('canvas').getContext('2d')!
   check.drawImage(canvas, 0, 0, 60, 80)
   const pixels = check.getImageData(0, 0, 60, 80).data
@@ -85,7 +80,7 @@ export async function prepare(input: Blob, pack = false, controls?: Controls, mo
     source,
     tiles,
     canvas,
-    surface,
+    body: result.body,
     previewSize: result.previewSize,
     blank,
     coverage: result.coverage,

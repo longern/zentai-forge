@@ -1,4 +1,4 @@
-import { reviewTexture } from './transfer/preview.ts'
+import { fabricFaces, reviewBand, reviewTexture } from './transfer/preview.ts'
 import { loadBlock } from '../simulation/sewn/template.ts'
 import { solvedCharts } from './transfer/template.ts'
 import { project } from './transfer/project.ts'
@@ -6,7 +6,9 @@ import { guideFile } from './guides.ts'
 import { rimPixels, verifyFile } from './proof.ts'
 import { readDesign } from '../engine/glb.ts'
 import { materialSource, previewInk } from './ink.ts'
-import { mannequinColor } from '../engine/atlas.ts'
+import { fitMannequin } from '../engine/mannequin.ts'
+import { textureOpenings, vertexOpenings } from '../engine/surface.ts'
+import regions from '../engine/regions.json' with { type: 'json' }
 import { inspect, mask, materialLayer } from './source.ts'
 import { pyramid, pyramidSink } from './pyramid.ts'
 import { produce } from './export.ts'
@@ -23,6 +25,16 @@ function progress(value: number) {
 }
 self.onmessage = async ({ data }: MessageEvent<Request>) => {
   try {
+    if ('exposed' in data) {
+      const mannequin = await fitMannequin(data.mesh, data.exposed)
+      if (!mannequin) throw Error('这份剪裁没有露肤区域。')
+      send({ mannequin }, [
+        mannequin.positions.buffer,
+        mannequin.normals.buffer,
+        mannequin.index.buffer,
+      ])
+      return
+    }
     if ('guides' in data) {
       send({
         guides: await guideFile(data.guides, data.cm, data.inferred, progress, data.lines),
@@ -57,11 +69,34 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
             source,
             source.model.textures.length ? (v) => progress(0.72 + 0.28 * v) : progress,
           )
-        : await pyramid(source, progress)
+        : await pyramid(source, progress, !!imported)
       if (onlyCoverage) source.alpha = 'uv-coverage'
       const binding = imported?.binding
+      let body
+      if (data.model && imported) {
+        const { mesh } = data.model
+        const { width, height } = preview
+        let open
+        if (binding) open = vertexOpenings(mesh, binding)
+        else if (!onlyCoverage) {
+          const size = { width, height }
+          const ctx = new OffscreenCanvas(width, height).getContext('2d')!
+          ctx.drawImage(preview, 0, 0)
+          const rgba = ctx.getImageData(0, 0, width, height).data
+          const paper = mask(Object.values(regions), { x: 0, y: 0, ...size }, size)
+          open = textureOpenings(mesh, width, height, rgba, paper)
+        } else open = new Uint8Array(mesh.index.length / 3)
+        imported.coverage?.forEach((present, f) => {
+          if (!present) open[f] = 2
+        })
+        body = await fitMannequin(mesh, open)
+        if (body) source.openings = true
+      }
       const transfer = new Set<Transferable>([preview])
       for (const field of [
+        body?.positions,
+        body?.normals,
+        body?.index,
         binding?.vertices,
         binding?.local,
         binding?.parentOf,
@@ -76,6 +111,7 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
       send(
         {
           source,
+          body,
           binding,
           preview,
           tiles,
@@ -131,8 +167,6 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
     // Build the orbit preview from decoded output bands. Bound GPU texture
     // dimensions without using this reduced image for a single comparison.
     const preview = reviewTexture(job.size)
-    const background = job.source.model ? mannequinColor : '#ffffff'
-    const skin = [1, 3, 5].map((i) => parseInt(background.slice(i, i + 2), 16))
     const net = { uv: job.blank.net, index: block.triangles }
     const rim = Uint32Array.from(rimPixels(net, job.size)).sort()
     let cursor = 0
@@ -147,9 +181,7 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
       (v) => progress(0.64 + 0.36 * v),
       async (y, h, pixels) => {
         await sheet.add(y, h, pixels)
-        // A blank part of a cut is mannequin, but outside the cut has no
-        // surface at all. Weight the preview by the independent path mask.
-        // verifyFile has already gathered the unmodified sample bytes.
+        // verifyFile and the flat sheet above always use the original bytes.
         const paper = mask(
           Object.values(job.outlines),
           { x: 0, y, width: job.size.width, height: h },
@@ -160,23 +192,14 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
           if (!paper[rim[cursor++] - start])
             throw Error('回贴边界超出了裁片覆盖范围。请使用更高的输出分辨率。')
         }
-        for (let i = 0; i < paper.length; i++) {
-          const a = pixels[i * 4 + 3],
-            coverage = paper[i]
-          if (a === coverage) continue
-          if (coverage) {
-            const fraction = Math.min(1, a / coverage)
-            for (let j = 0; j < 3; j++)
-              pixels[i * 4 + j] = Math.round(skin[j] + fraction * (pixels[i * 4 + j] - skin[j]))
-          }
-          pixels[i * 4 + 3] = coverage
-        }
+        reviewBand(pixels, paper, job.source.openings)
         preview.add(y, h, pixels)
       },
       { projection, outlines: job.outlines },
     )
     if (cursor !== rim.length) throw Error('未能完整检查回贴边界。')
     const readback = preview.finish()
+    if (job.source.openings) readback.fabric = fabricFaces(readback, net.uv, net.index)
     const { rgba } = readback
     const flat = sheet.finish()
     const placement = data.placement ? undefined : charts

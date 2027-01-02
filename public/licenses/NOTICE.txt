@@ -12,6 +12,10 @@ UV mapping, offline standing pose adjustments, an approximate
 measurement projection, quantization and a spherical registration to
 the sewn garment. The browser bundle includes corresponding surface
 points for fitting across narrow folds of that same reference shell.
+mannequin.bin contains GNM Body v4.0 skin and outer eye surfaces
+with the same offline pose and quantized measurement projection. For
+openings, the viewer retains the exposed subset and adjusts a narrow
+overlap underneath the garment. This preview is optional in review GLBs.
 The generated GLB is a modified surface in a fitted shape. These modifications are not
 maintained or endorsed by Google.
 

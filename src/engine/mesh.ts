@@ -1,11 +1,15 @@
 import { creases, narrowest, creaseStep } from './crease.ts'
 import { openings, clearance, crowded, openingRatio, type Opening } from './openings.ts'
 import { defaults, invalid, type Inputs, type Measures, type Key } from './measurements.ts'
-import { gpuBlend } from './gpu.ts'
+import { shapeBlend } from './gpu.ts'
 import { digest } from './digest.ts'
 import measurements from './landmarks.json' with { type: 'json' }
 export type V3 = [number, number, number]
+// Final fitted GNM identity and the shell's world transform. Keep these
+// in memory only. Neither a design GLB nor print bytes carry measurements.
+export type Identity = { weights: Int32Array<ArrayBuffer>; floor: number; stretch: number }
 export type MeshData = {
+  identity: Identity
   block?: Pick<MeshData, 'positions' | 'values'>
   positions: Float32Array
   /** Topological vertex ID shared by all duplicates at print boundaries. */
@@ -119,18 +123,7 @@ export async function buildTemplate(buffer: ArrayBuffer, map?: OpeningMap) {
   const total = n + extra.length / 6
   if (ids.some((i) => i >= total)) throw Error('模型模板的细分索引无效')
   const faces = index.map((i) => ids[i])
-  let accelerated = await gpuBlend(modes, base.length).catch(() => undefined)
-  // Compatibility path for browsers without a WebGPU adapter. The baked
-  // blend shapes and rounding match the compute shader, including on export.
-  function blend(coefficients: Int32Array) {
-    const deltas = new Int32Array(base.length)
-    coefficients.forEach((weight, key) => {
-      if (!weight) return
-      const offset = key * base.length
-      for (let j = 0; j < base.length; j++) deltas[j] += modes[offset + j] * weight
-    })
-    return deltas
-  }
+  const blend = await shapeBlend(modes, base.length)
   let hinges: ReturnType<typeof creases> = []
   let probes: Opening[] = []
   function interpolate(points: V3[]) {
@@ -163,16 +156,11 @@ export async function buildTemplate(buffer: ArrayBuffer, map?: OpeningMap) {
     let height = 0,
       lo = 0,
       hi = 0,
+      floor = 0,
       stretch = 1
     const coeff = new Int32Array(names.length)
     async function forward() {
-      let deltas: Int32Array
-      try {
-        deltas = accelerated ? await accelerated(coeff) : blend(coeff)
-      } catch {
-        accelerated = undefined
-        deltas = blend(coeff)
-      }
+      const deltas = await blend.evaluate(coeff)
       lo = 0
       hi = 0
       for (let i = 0; i < n; i++) {
@@ -182,6 +170,7 @@ export async function buildTemplate(buffer: ArrayBuffer, map?: OpeningMap) {
       }
       const low = surface[lo][1],
         high = surface[hi][1]
+      floor = low
       stretch = height / (high - low)
       for (let i = 0; i < n; i++) surface[i][1] = ((surface[i][1] - low) * height) / (high - low)
       interpolate(surface)
@@ -316,6 +305,7 @@ export async function buildTemplate(buffer: ArrayBuffer, map?: OpeningMap) {
       }
     }
     const mesh: MeshData = {
+      identity: { weights: coeff, floor, stretch },
       positions,
       normals,
       uv,
@@ -324,7 +314,7 @@ export async function buildTemplate(buffer: ArrayBuffer, map?: OpeningMap) {
       rasterUV,
       ...result,
       residual,
-      backend: accelerated ? 'WebGPU' : 'CPU',
+      backend: blend.backend,
       bodyRevision,
     }
     return { mesh, weights, values: result.values, surface }

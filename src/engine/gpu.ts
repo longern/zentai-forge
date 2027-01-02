@@ -35,10 +35,8 @@ export async function gpuBlend(
   modes: Int16Array<ArrayBuffer>,
   length: number,
 ): Promise<Blend | undefined> {
-  if (!globalThis.navigator?.gpu) return
-  const adapter = await navigator.gpu.requestAdapter()
-  if (!adapter) return
-  const gpu = await adapter.requestDevice()
+  const gpu = await trialDevice()
+  if (!gpu) return
   const input = gpu.createBuffer({
     size: modes.byteLength,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
@@ -63,7 +61,6 @@ export async function gpuBlend(
       resource: { buffer },
     })),
   })
-  remember(gpu)
   return async (weights) => {
     const read = gpu.createBuffer({
       size: length * 4,
@@ -84,6 +81,34 @@ export async function gpuBlend(
     } finally {
       read.destroy()
     }
+  }
+}
+
+// Both GNM surfaces use the same fixed-point blend, including on devices
+// without a GPU and after a lost compute device.
+export async function shapeBlend(modes: Int16Array<ArrayBuffer>, length: number) {
+  let accelerated = await gpuBlend(modes, length).catch(() => undefined)
+  return {
+    get backend() {
+      return accelerated ? 'WebGPU' : 'CPU'
+    },
+    async evaluate(weights: Int32Array<ArrayBuffer>) {
+      if (modes.length !== length * weights.length) throw Error('量体参数与模型不匹配。')
+      if (accelerated) {
+        try {
+          return await accelerated(weights)
+        } catch {
+          accelerated = undefined
+        }
+      }
+      const deltas = new Int32Array(length)
+      weights.forEach((weight, key) => {
+        if (!weight) return
+        const offset = key * length
+        for (let j = 0; j < length; j++) deltas[j] += modes[offset + j] * weight
+      })
+      return deltas
+    },
   }
 }
 

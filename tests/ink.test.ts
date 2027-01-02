@@ -197,20 +197,19 @@ test('the 3D material preview follows the current body without filtering across 
   const { binding } = readGarment(materialFile(start), start)
   assert.ok(binding)
   const body = await fit({ height: 187, chest: 103, waist: 90, hip: 109 })
-  const skin = [0.75, 0.5, 0.25]
-  const { positions, colors } = surfaceAttributes(body, binding, skin)
+  const { positions, colors } = surfaceAttributes(body, binding)
   for (let i = 0; i < body.index.length; i++) {
     const index = body.index[i] * 3
     for (let k = 0; k < 3; k++) assert.equal(positions[i * 3 + k], body.positions[index + k])
   }
-  assert.deepEqual([...colors.slice(0, 3)], [1, 0, 0])
-  assert.deepEqual([...colors.slice(-3)], [0, 0, 1])
+  assert.deepEqual([...colors.slice(0, 4)], [1, 0, 0, 1])
+  assert.deepEqual([...colors.slice(-4)], [0, 0, 1, 1])
   const child = {
     vertices: new Float32Array([0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0.5]),
     parentOf: new Uint32Array([1]),
     local: new Float32Array([0, 0, 0.5, 0, 0, 0.5]),
   }
-  const view = surfaceAttributes(body, child, skin)
+  const view = surfaceAttributes(body, child)
   const a = 3 * body.index[3],
     b = 3 * body.index[4]
   for (let i = 0; i < 3; i++)
@@ -218,6 +217,6 @@ test('the 3D material preview follows the current body without filtering across 
       view.positions[3 + i],
       Math.fround((body.positions[a + i] + body.positions[b + i]) / 2),
     )
-  assert.deepEqual([...view.colors], [...skin, 0, 0, 1, 0.875, 0.25, 0.125])
+  assert.deepEqual([...view.colors], [1, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0.5])
   assert.equal(child.vertices[5], 0)
 })

@@ -10,15 +10,17 @@ export async function pyramid(
   preserveAlpha = false,
 ) {
   const sink = pyramidSink(source, preserveAlpha)
-  const cache = preserveAlpha ? undefined : pageBuilder(source)
-  let onlyCoverage = !preserveAlpha
+  // An aligned GLB needs its true alpha in the design view and the same
+  // full-resolution page cache as a standalone UV image.
+  const cache = pageBuilder(source)
+  let onlyCoverage = true
   for await (const { y, height, pixels } of bands(source, tileSize)) {
     if (onlyCoverage) onlyCoverage = matchesUVMask(source, y, height, pixels)
-    cache?.add(y, height, pixels)
+    cache.add(y, height, pixels)
     await sink.add(y, height, pixels)
     progress((y + height) / source.height)
   }
-  if (cache) source.cache = cache.finish()
+  source.cache = cache.finish()
   return { ...sink.finish(), onlyCoverage }
 }
 

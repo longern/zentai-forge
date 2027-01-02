@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useState, useEffect } from 'preact/hooks'
 import { ChevronDown, Focus, Scan, Shirt, Spline, StretchHorizontal } from 'lucide-preact'
 import type { Artwork, Design } from '../engine/art'
 import type { Readback } from '../print/plan'
-import { sewnField, type PrintedLayer } from '../print/sewn'
+import { sewnField, visibleStitches, type PrintedLayer } from '../print/sewn'
 import {
   locateLoad,
   locateStretch,
@@ -114,6 +114,12 @@ export default function PrintedSuit({
       ? style
       : 'source'
   const compare = layer === 'source' || layer === 'errors' || layer === 'distortion'
+  const ranges = useMemo(
+    () => visibleStitches(trial.block.seams, net, readback),
+    [trial.block, net, readback],
+  )
+  const visible = layer === 'art' ? ranges : undefined
+  const selected = visible && seam >= 0 && !visible[seam].length ? -2 : seam
   const pressure = layer === 'load' && spot ? trial.report.load : undefined
   const reference = compare && seam >= 0
   const close = useMemo(
@@ -132,11 +138,12 @@ export default function PrintedSuit({
       if (layer === 'source') return { art }
       if (layer === 'errors' || layer === 'distortion')
         return { art: { canvas: art.canvas, name: art.name, binding: overlay(proof!, layer) } }
-      const field = sewnField(trial, layer, seam !== -2, seam, frame, net)
+      const field = sewnField(trial, layer, selected !== -2, selected, frame, net, visible)
       return {
         art: {
           canvas: art.canvas,
           name: art.name,
+          body: layer === 'art' ? art.body : undefined,
           readback: layer === 'art' ? readback : undefined,
           field: pressure
             ? locateLoad(trial, field)
@@ -148,7 +155,7 @@ export default function PrintedSuit({
     } catch (e) {
       return { error: e instanceof Error ? e.message : '无法显示试穿效果。' }
     }
-  }, [art, trial, layer, seam, frame, detail, pressure, net, readback, proof])
+  }, [art, trial, layer, selected, visible, frame, detail, pressure, net, readback, proof])
   useLayoutEffect(() => {
     show(
       preview?.art
@@ -188,14 +195,15 @@ export default function PrintedSuit({
   const groups = useMemo(() => {
     const groups: Record<string, { key: string; i: number }[]> = {}
     trial.block.seams.forEach(({ key }, i) => {
+      if (visible && !visible[i].length) return
       const group = seamGroup(key)
       const items = (groups[group] ??= [])
       items.push({ key, i })
     })
     return groups
-  }, [trial.block])
+  }, [trial.block, visible])
   const interval = detail?.row
-  const current = compare ? -2 : (interval?.seam ?? seam)
+  const current = compare ? -2 : (interval?.seam ?? selected)
   const showSeams = current !== -2
   const focused = current >= 0
   const currentSeam = focused
@@ -300,7 +308,11 @@ export default function PrintedSuit({
               </button>
             ) : (
               stage === 1 && (
-                <span class="expert-caption">{seamPlacement(trial.report.routes, -1)}</span>
+                <span class="expert-caption">
+                  {visible
+                    ? '显示布面上的 ' + visible.filter((line) => line.length).length + ' 条缝线'
+                    : seamPlacement(trial.report.routes, -1)}
+                </span>
               )
             )}
           </div>
@@ -318,6 +330,7 @@ export default function PrintedSuit({
         }}
       >
         <summary>更多检查</summary>
+        {art.body && <p>裁片、拉伸和压力按完整纸样计算，不含开口改版。</p>}
         <div class="inspect-tools">
           <label class="pocket">
             <Shirt size={17} />

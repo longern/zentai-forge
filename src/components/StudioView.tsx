@@ -103,6 +103,8 @@ interface Props {
   inputs?: Inputs
   mesh: MeshData
   art?: Artwork
+  showBody?: boolean
+  toggleBody?: () => void
   unit: Unit
   focus?: Key
   editing?: boolean
@@ -110,7 +112,14 @@ interface Props {
   onDisplay?: (view?: Artwork) => void
   select?: (k?: Key) => void
   onPick: (k: Key) => void
-  guide?: { cut: Cut; point: Anchor; manual: boolean; edges?: number[]; run?: { edges: number[] } }
+  guide?: {
+    cut: Cut
+    body?: Artwork['body']
+    point: Anchor
+    manual: boolean
+    edges?: number[]
+    run?: { edges: number[] }
+  }
   onSurfacePick?: (point: Anchor) => void
   simulation?: boolean
   field?: Field
@@ -141,6 +150,8 @@ export default function StudioView({
   inputs,
   mesh,
   art,
+  showBody = true,
+  toggleBody,
   unit,
   focus,
   editing,
@@ -166,7 +177,6 @@ export default function StudioView({
     [labels, setLabels] = useState(true),
     [view, setView] = useState(0),
     [spin, setSpin] = useState(false),
-    [showBody, setShowBody] = useState(true),
     [menu, setMenu] = useState(false),
     [failed, setFailed] = useState(false)
   const gesture = useRef(new Map<number, [number, number]>())
@@ -312,9 +322,9 @@ export default function StudioView({
     edges = guide?.edges,
     run = guide?.run
   useEffect(() => {
-    stage.current?.setGeometry(mesh, m.height, field, art, cut, panel, edges)
+    stage.current?.setGeometry(mesh, m.height, field, art, cut, panel, edges, guide?.body)
     setSample('')
-  }, [mesh, field, art, cut, panel, edges])
+  }, [mesh, field, art, cut, panel, edges, guide?.body])
   const closeUp = field?.focus ?? detailView
   useEffect(() => {
     stage.current?.frameBoundary(
@@ -441,6 +451,26 @@ export default function StudioView({
     g.set(e.pointerId, next)
     s.refresh()
   }
+  const bodyToggle = (art?.body || guide?.body) && toggleBody && (
+    <button
+      aria-label="显示人台"
+      title={showBody ? '隐藏人台' : '显示人台'}
+      aria-pressed={showBody}
+      onClick={toggleBody}
+    >
+      <PersonStanding />
+    </button>
+  )
+  const fullscreen = (
+    <button
+      class={bodyToggle ? 'circle' : 'glass circle'}
+      aria-label={expanded ? '退出全屏' : '全屏预览'}
+      title={expanded ? '退出全屏' : '全屏预览'}
+      onClick={expand}
+    >
+      {expanded ? <Minimize2 /> : <Expand />}
+    </button>
+  )
   return (
     <section class="studio" aria-label="模型预览">
       <div class="tools">
@@ -451,14 +481,14 @@ export default function StudioView({
             <ChevronDown size={14} />
           </button>
         )}
-        <button
-          class="glass circle"
-          aria-label={expanded ? '退出全屏' : '全屏预览'}
-          title={expanded ? '退出全屏' : '全屏预览'}
-          onClick={expand}
-        >
-          {expanded ? <Minimize2 /> : <Expand />}
-        </button>
+        {bodyToggle ? (
+          <div class="glass modes">
+            {bodyToggle}
+            {fullscreen}
+          </div>
+        ) : (
+          fullscreen
+        )}
         {menu && (!simple || expanded) && (
           <>
             <div class="dismiss" onClick={() => setMenu(false)} />
@@ -565,16 +595,6 @@ export default function StudioView({
           </div>
         )}
         <div class="glass modes">
-          {art?.coverage && (
-            <button
-              aria-label="显示人台"
-              title="显示人台"
-              aria-pressed={showBody}
-              onClick={() => setShowBody(!showBody)}
-            >
-              <PersonStanding />
-            </button>
-          )}
           {inputs && !simulation && !art && !guide && (
             <button
               aria-label="尺寸标注"

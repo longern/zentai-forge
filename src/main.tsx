@@ -79,6 +79,10 @@ function Details({ close }: { close: () => void }) {
           上传后自动展开。先检查平面版图，再切换「原设计」和「缝合后」比较同一部位，尤其是手掌、脚底和接缝。缝合后展示的是从印花文件读回的图案。
         </p>
         <p>
+          GLB
+          的露肤处显示按尺寸生成的人台。点人形图标可以隐藏人台，再保存试穿模型就只包含衣服。开口只用于预览，打样前需另定裁线和缝份。
+        </p>
+        <p>
           确认后按原尺寸保存和打样。蓝线用于缝合，粉线用于裁剪，参考线单独保存。面料参数和背面缝法来自估算，实际压力和松紧仍需试穿确认。
         </p>
         <h2>数据与隐私</h2>
@@ -134,6 +138,7 @@ function App({
     [error, setError] = useState(''),
     [notice, setNotice] = useState('')
   const [art, setArt] = useState<Design>(),
+    [showBody, setShowBody] = useState(true),
     [help, setHelp] = useState(false),
     [expanded, setExpanded] = useState(false)
   const [sheet, setSheet] = useState<Detent>('medium')
@@ -344,6 +349,7 @@ function App({
       const result = await loadFile(file, mesh, controls)
       controls.signal.throwIfAborted()
       project.reset()
+      setShowBody(true)
       setArt(result)
       setSheet('medium')
       if (!result.coverage) push('pattern')
@@ -363,6 +369,7 @@ function App({
       controls.signal.throwIfAborted()
       project.reset()
       setExample(body)
+      setShowBody(true)
       setArt(result)
       push('pattern', true)
     })
@@ -451,6 +458,8 @@ function App({
                   m={viewMesh.values}
                   mesh={viewMesh}
                   art={display}
+                  showBody={showBody}
+                  toggleBody={() => setShowBody(!showBody)}
                   field={drape}
                   detailView={review ? proofArt?.zoom : undefined}
                   simulation={!!drape}
@@ -529,6 +538,7 @@ function App({
                   ) : art ? (
                     <PrintPanel
                       project={project}
+                      showBody={showBody}
                       review={review}
                       frame={visible && visible === proofArt ? proofArt : undefined}
                       show={setProofArt}

@@ -1,4 +1,55 @@
 import { nativePrintSize, type Readback, type Size } from '../plan.ts'
+import { fabricCutoff } from '../../engine/surface.ts'
+
+// Subtract *only* the completely clear faces. A triangle may contain a
+// thin printed feature even if all three of its corners are transparent.
+// Include the filter footprint in the test. Mixed triangles are clipped
+// per fragment against the decoded image in the viewer and the GLB.
+export function fabricFaces(
+  { rgba, width, height }: Readback,
+  uv: Float32Array,
+  index: Uint16Array,
+) {
+  const faces = new Uint8Array(index.length / 3)
+  for (let f = 0; f < faces.length; f++) {
+    const a = index[3 * f] * 2,
+      b = index[3 * f + 1] * 2,
+      c = index[3 * f + 2] * 2
+    const x0 = Math.max(0, Math.floor(Math.min(uv[a], uv[b], uv[c]) * width - 0.5))
+    const x1 = Math.min(width - 1, Math.ceil(Math.max(uv[a], uv[b], uv[c]) * width - 0.5))
+    const y0 = Math.max(0, Math.floor(Math.min(uv[a + 1], uv[b + 1], uv[c + 1]) * height - 0.5))
+    const y1 = Math.min(
+      height - 1,
+      Math.ceil(Math.max(uv[a + 1], uv[b + 1], uv[c + 1]) * height - 0.5),
+    )
+    for (let y = y0; y <= y1 && !faces[f]; y++) {
+      for (let x = x0; x <= x1; x++) {
+        if (rgba[4 * (y * width + x) + 3] >= fabricCutoff * 255) {
+          faces[f] = 1
+          break
+        }
+      }
+    }
+  }
+  return faces
+}
+
+// Standalone print art can intentionally leave white fabric unprinted.
+// A model with openings must keep alpha all the way to the depth test.
+export function reviewBand(pixels: Uint8Array, paper: Uint8Array, openings = false) {
+  if (openings) return
+  for (let i = 0; i < paper.length; i++) {
+    const a = pixels[i * 4 + 3],
+      coverage = paper[i]
+    if (a === coverage) continue
+    if (coverage) {
+      const fraction = Math.min(1, a / coverage)
+      for (let j = 0; j < 3; j++)
+        pixels[i * 4 + j] = Math.round(255 + fraction * (pixels[i * 4 + j] - 255))
+    }
+    pixels[i * 4 + 3] = coverage
+  }
+}
 
 // A review texture is a weighted area reduction of the decoded file.
 // Accumulate integer overlaps on the whole sheet so that neither an

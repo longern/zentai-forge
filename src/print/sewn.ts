@@ -3,12 +3,15 @@
 // completely different ink. Never look up colour by nearest body vertex.
 import { width, height } from '../engine/atlas.ts'
 import { profile, texturedMesh } from '../engine/glb.ts'
-import { trialField, type Field } from '../simulation/field.ts'
+import { trialField, type Field, type StitchRanges } from '../simulation/field.ts'
 import { normals4 } from '../simulation/sewn/normals.ts'
+import type { Seam } from '../simulation/sewn/template.ts'
+import { fabricAt } from '../engine/surface.ts'
 import type { Trial } from '../simulation/sewn/trial.ts'
 import type { Frame } from '../simulation/sewn/frames.ts'
+import type { Mannequin } from '../engine/mannequin.ts'
 import { encode, type Bytes } from './png.ts'
-import { validateSize, type FittedReadback } from './plan.ts'
+import { validateSize, type FittedReadback, type Readback } from './plan.ts'
 
 export type PrintedLayer = 'art' | 'pieces' | 'stretch' | 'load'
 
@@ -89,6 +92,47 @@ function corners(r: Trial, layout?: Float32Array) {
   return uv
 }
 
+// Sample both lips in paper coordinates before animating them. A stitch
+// belongs to the garment only where there is visible fabric on both sides.
+// This affects the overlay only, never the seam constraints in the solver.
+export function visibleStitches(
+  seams: Seam[],
+  uv?: Float32Array,
+  print?: Readback,
+): StitchRanges | undefined {
+  if (!uv || !print?.fabric) return
+  const { width, height } = print
+  function length(a: number, b: number) {
+    return Math.hypot((uv![2 * b] - uv![2 * a]) * width, (uv![2 * b + 1] - uv![2 * a + 1]) * height)
+  }
+  function visible(a: number, b: number, t: number) {
+    const u = uv![2 * a] * (1 - t) + uv![2 * b] * t
+    const v = uv![2 * a + 1] * (1 - t) + uv![2 * b + 1] * t
+    return fabricAt(print!, u, v)
+  }
+  return seams.map(({ points: q }) => {
+    const spans: StitchRanges[number] = []
+    for (let i = 0; i + 3 < q.length; i += 2) {
+      const a = q[i],
+        b = q[i + 2],
+        c = q[i + 1],
+        d = q[i + 3]
+      const steps = Math.max(1, Math.ceil(2 * Math.max(length(a, b), length(c, d))))
+      let start = -1
+      for (let k = 0; k <= steps; k++) {
+        const t = (k + 0.5) / steps
+        if (k < steps && visible(a, b, t) && visible(c, d, t)) {
+          if (start < 0) start = k
+        } else if (start >= 0) {
+          spans.push({ offset: i, start: start / steps, end: k / steps })
+          start = -1
+        }
+      }
+    }
+    return spans
+  })
+}
+
 export function sewnField(
   r: Trial,
   layer: PrintedLayer,
@@ -96,6 +140,7 @@ export function sewnField(
   selected = -1,
   frame?: Frame,
   layout?: Float32Array,
+  ranges?: StitchRanges,
 ): Field {
   const printed = layer === 'art'
   const moving = printed ? frame : undefined
@@ -106,6 +151,7 @@ export function sewnField(
     moving,
     printed ? corners(r, layout) : undefined,
     seams,
+    printed ? ranges : undefined,
   )
 }
 
@@ -123,12 +169,41 @@ export function sewnMesh(r: Trial, layout: Float32Array) {
   return { positions, normals, index: b.triangles, uv: checkMaterial(r, layout) }
 }
 
+// Export only the referenced part of the garment. Keeping an unused hood in
+// POSITION would make viewers and editors frame a headless suit as a full one.
+// Preserve the paper IDs separately for tracing seams back to the actual cut.
+function displayMesh(full: ReturnType<typeof sewnMesh>, fabric?: Uint8Array) {
+  if (!fabric) return { mesh: full }
+  if (fabric.length * 3 !== full.index.length || !fabric.some(Boolean))
+    throw Error('试穿模型缺少可显示的布面。')
+  const index = full.index.filter((_, i) => !!fabric[Math.floor(i / 3)])
+  const ids = new Uint16Array(full.positions.length / 3)
+  for (const id of index) ids[id] = 1
+  const originalPaperVertex: number[] = []
+  for (let id = 0; id < ids.length; id++) if (ids[id]) ids[id] = originalPaperVertex.push(id) - 1
+  function gather(data: Float32Array, stride: number) {
+    const result = new Float32Array(originalPaperVertex.length * stride)
+    for (let i = 0; i < originalPaperVertex.length; i++)
+      for (let j = 0; j < stride; j++)
+        result[stride * i + j] = data[stride * originalPaperVertex[i] + j]
+    return result
+  }
+  const mesh = {
+    positions: gather(full.positions, 3),
+    normals: gather(full.normals, 3),
+    uv: gather(full.uv, 2),
+    index: index.map((id) => ids[id]),
+  }
+  return { mesh, originalPaperVertex }
+}
+
 export async function sewnPrintGLB(
   r: Trial,
   readback: FittedReadback,
   cm: number,
   signal: AbortSignal,
   layout: Float32Array,
+  body?: Mannequin,
 ) {
   signal.throwIfAborted()
   const grading = checkPrintScale(r, cm)
@@ -139,8 +214,8 @@ export async function sewnPrintGLB(
   if (print.cm !== cm || print.width * height !== print.height * width || !(print.allowanceMm > 0))
     throw Error('试穿模型与印花尺寸不一致。')
   checkMaterial(r, layout, cm)
-  const mesh = sewnMesh(r, layout)
-  const { width: w, height: h, rgba } = readback
+  const { width: w, height: h, rgba, fabric } = readback
+  const { mesh, originalPaperVertex } = displayMesh(sewnMesh(r, layout), fabric)
   if (rgba.length !== w * h * 4) throw Error('回读图尺寸有误')
   // The viewport uses premultiplied coverage. glTF expects straight sRGB.
   async function* bands() {
@@ -161,28 +236,39 @@ export async function sewnPrintGLB(
   for await (const part of encode(w, h, Math.round((w * 100) / cm), bands())) chunks.push(part)
   const image = new Uint8Array(await new Blob(chunks).arrayBuffer())
   signal.throwIfAborted()
-  return texturedMesh(mesh, image, 'image/png', {
-    format: 'ZF-SEWN-PRINT-2',
-    coordinates: 'sewn-material-v1',
-    template: r.block.id,
-    productionReady: false,
-    printWidthCm: cm,
-    printHeightCm: (cm * height) / width,
-    printSize: [print.width, print.height],
-    seamAllowanceMm: print.allowanceMm,
-    grading,
-    transfer: 'equilibrium-material-v1',
-    source: 'decoded-output-preview',
-    textureSize: [w, h],
-    material: r.report.fabric,
-    bendingRigidityMicroNm: r.report.bendingRigidityMicroNm,
-    transferBackingKPaPerMm: 0,
-    backingKPaPerMm: r.report.backingKPaPerMm,
-    digitalPass: r.report.digitalPass,
-    adjustment: r.report.adjustment,
-    paperToSewn: Array.from(r.block.weld),
-    panels: r.block.panels,
-    panelPerFace: Array.from(r.block.panel),
-    seams: r.block.seams.map(({ key, points }) => ({ key, pairedPaperIds: Array.from(points) })),
-  })
+  return texturedMesh(
+    mesh,
+    image,
+    'image/png',
+    {
+      format: 'ZF-SEWN-PRINT-2',
+      coordinates: 'sewn-material-v1',
+      template: r.block.id,
+      productionReady: false,
+      printWidthCm: cm,
+      printHeightCm: (cm * height) / width,
+      printSize: [print.width, print.height],
+      seamAllowanceMm: print.allowanceMm,
+      grading,
+      transfer: 'equilibrium-material-v1',
+      source: 'decoded-output-preview',
+      textureSize: [w, h],
+      material: r.report.fabric,
+      bendingRigidityMicroNm: r.report.bendingRigidityMicroNm,
+      transferBackingKPaPerMm: 0,
+      backingKPaPerMm: r.report.backingKPaPerMm,
+      digitalPass: r.report.digitalPass,
+      adjustment: r.report.adjustment,
+      paperToSewn: Array.from(r.block.weld),
+      panels: r.block.panels,
+      panelPerFace: Array.from(fabric ? r.block.panel.filter((_, i) => fabric[i]) : r.block.panel),
+      ...(fabric && {
+        openings: 'preview-mask',
+        originalPaperVertex,
+        originalFace: Array.from(fabric.keys()).filter((i) => fabric[i]),
+      }),
+      seams: r.block.seams.map(({ key, points }) => ({ key, pairedPaperIds: Array.from(points) })),
+    },
+    fabric ? { body } : undefined,
+  )
 }

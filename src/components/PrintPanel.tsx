@@ -17,6 +17,7 @@ import './print.css'
 type Props = {
   project: PatternState
   review: boolean
+  showBody: boolean
   frame?: PrintView
   show: (art?: PrintView) => void
   reveal: () => void
@@ -36,6 +37,7 @@ type Props = {
 export default function PrintPanel({
   project,
   review,
+  showBody,
   frame,
   show,
   reveal,
@@ -145,6 +147,7 @@ export default function PrintPanel({
           layout.cm,
           controls.signal,
           layout.blank.net,
+          showBody ? art.body : undefined,
         )
         controls.signal.throwIfAborted()
         download(
@@ -281,6 +284,7 @@ export default function PrintPanel({
                 </p>
               )}
               {!sheet && working && <p>当前显示原设计，展开后会自动显示裁片。</p>}
+              {art.body && sheet && <p>露肤处不印色。纸样保留完整裁片，开口需另行打版。</p>}
             </div>
             {sheet && (
               <>
@@ -394,7 +398,7 @@ export default function PrintPanel({
               onClick={() => save('model')}
             >
               <Box />
-              试穿模型<span>GLB</span>
+              试穿模型<span>{art.body ? (showBody ? '含人台' : '仅成衣') : 'GLB'}</span>
             </button>
           </div>
         )}
@@ -402,7 +406,9 @@ export default function PrintPanel({
           <p class="review-note">
             {!done
               ? '正在生成最终文件。完成后请再核对一次。'
-              : '切换前后效果，检查手掌、脚底和接缝处的图案。'}
+              : art.body
+                ? '点人形图标可隐藏人台。预览中的开口不会改变裁线。'
+                : '切换前后效果，检查手掌、脚底和接缝处的图案。'}
           </p>
         )}
       </div>

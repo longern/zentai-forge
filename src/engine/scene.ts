@@ -1,8 +1,9 @@
 import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js'
-import { texture, vec4, colorSpaceToWorking } from 'three/tsl'
-import { surfaceAttributes } from './surface.ts'
+import { texture, uv, varying, vec4, float, colorSpaceToWorking } from 'three/tsl'
+import { fabricAt, fabricCutoff, surfaceAttributes } from './surface.ts'
 import { mannequinColor } from './atlas.ts'
+import type { Mannequin } from './mannequin.ts'
 import type { Field } from '../simulation/field'
 import { device } from './gpu'
 import { bodyBounds, bodySpan, detailBounds } from './framing.ts'
@@ -45,6 +46,10 @@ export const finishes = [
 ]
 export const initialYaw = -0.24
 export type CameraState = { yaw: number; pitch: number; zoom: number; spin: boolean }
+// At a UV seam an MSAA sample may be inside a triangle even though the
+// pixel centre lies outside its island. Sample within the covered portion
+// so an empty gutter cannot discard the edge of the neighbouring cloth.
+const clothUV = () => varying(uv()).setInterpolation('perspective', 'centroid')
 export class Studio {
   private renderer: WebGPURenderer
   private active = false
@@ -52,21 +57,29 @@ export class Studio {
   private camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 20)
   private scene = new Scene()
   private pivot = new Group()
-  private surface = new MeshStandardMaterial({ side: DoubleSide, metalness: 0.05, roughness: 0.52 })
+  private surface = new MeshStandardNodeMaterial({
+    side: DoubleSide,
+    metalness: 0.05,
+    roughness: 0.52,
+  })
   private printed = new MeshStandardNodeMaterial({
     side: DoubleSide,
     metalness: 0.05,
     roughness: 0.55,
   })
   private paperMap?: DataTexture
-  private mannequin = new MeshStandardMaterial({ color: mannequinColor, roughness: 0.8 })
+  private skin = new Mesh(
+    new BufferGeometry(),
+    new MeshStandardMaterial({ color: mannequinColor, roughness: 0.8 }),
+  )
+  private body?: Mannequin
   private grid = new BufferGeometry()
   private pin = new Mesh(new SphereGeometry(1, 20, 14), new MeshBasicMaterial({ color: 0xff7620 }))
   private thermal = new MeshBasicMaterial({ side: DoubleSide, vertexColors: true })
-  private model = new Mesh<
-    BufferGeometry,
-    MeshStandardMaterial | MeshBasicMaterial | MeshStandardMaterial[] | MeshStandardNodeMaterial
-  >(this.grid, this.surface)
+  private model = new Mesh<BufferGeometry, MeshBasicMaterial | MeshStandardNodeMaterial>(
+    this.grid,
+    this.surface,
+  )
   private stitches?: LineSegments<BufferGeometry, LineBasicMaterial> | LineSegments2
   private stitchOutline?: LineSegments2
 
@@ -107,7 +120,8 @@ export class Studio {
     })
     this.renderer.setPixelRatio(Math.min(2.25, window.devicePixelRatio || 1))
     this.pin.visible = false
-    this.pivot.add(this.model, this.pin)
+    this.skin.visible = false
+    this.pivot.add(this.model, this.skin, this.pin)
     this.scene.add(this.pivot, new HemisphereLight(0xf8faff, 0xc1d1ee, 1.02))
     for (const [x, y, z, power, color] of [
       [-4, 6, 4, 2.05, 0xffffff],
@@ -159,11 +173,37 @@ export class Studio {
   pick(x: number, y: number) {
     const ray = new Raycaster()
     ray.setFromCamera(new Vector2((2 * x) / this.w - 1, 1 - (2 * y) / this.h), this.camera)
-    return ray.intersectObject(this.model, false)[0]
+    const hits = ray.intersectObject(this.model, false)
+    const print = this.design?.readback
+    if (this.model.material !== this.printed || !print?.fabric) return hits[0]
+    // Three's raycaster ignores alpha and numbers faces in draw order.
+    // Keep the first visible fabric hit in front of the skin and map
+    // the expanded corner back to the original trial's face.
+    const skin =
+      this.skin.visible && this.skin.material.visible
+        ? ray.intersectObject(this.skin, false)[0]
+        : undefined
+    for (const hit of hits) {
+      if (skin && hit.distance >= skin.distance) break
+      if (hit.face && hit.uv && fabricAt(print, hit.uv.x, hit.uv.y))
+        return { ...hit, faceIndex: Math.floor(hit.face.a / 3) }
+    }
   }
   showMannequin(show: boolean) {
-    this.mannequin.visible = show
+    this.skin.material.visible = show
     this.refresh()
+  }
+  private setBody(body?: Mannequin) {
+    this.skin.position.y = -this.height / 2
+    if (this.body === body) return
+    this.body = body
+    this.skin.visible = !!body
+    this.skin.geometry.dispose()
+    const geometry = (this.skin.geometry = new BufferGeometry())
+    if (!body) return
+    geometry.setAttribute('position', new BufferAttribute(body.positions, 3))
+    geometry.setAttribute('normal', new BufferAttribute(body.normals, 3))
+    geometry.setIndex(new BufferAttribute(body.index, 1))
   }
   setPin(point?: number[]) {
     this.pin.visible = !!point
@@ -202,11 +242,17 @@ export class Studio {
     cut?: Cut,
     panel?: number,
     shared?: number[],
+    cutBody?: Mannequin,
   ) {
     this.height = height / 100
+    this.setBody(cut ? cutBody : art?.body)
     this.bounds = bodyBounds(data.positions, this.height)
+    const fabric = art?.readback?.fabric
     const sameChart =
-      !!field?.print && !cut && this.grid.getAttribute('uv')?.array === field.print.uv
+      !!field?.print &&
+      !cut &&
+      this.grid.getAttribute('uv')?.array === field.print.uv &&
+      fabric === this.design?.readback?.fabric
     if (!sameChart) {
       this.grid.dispose()
       this.grid = new BufferGeometry()
@@ -216,15 +262,17 @@ export class Studio {
       field && !field.print ? this.thermal : art?.readback ? this.printed : this.surface
     const coverage = art?.coverage
     this.surface.vertexColors = !!cut || !!art?.binding
+    // Both meshes write to the same depth buffer. Discard at the cloth
+    // edge, so the independent skin can occlude the far side of the neck.
+    this.surface.alphaTest = cut || art?.body ? fabricCutoff : 0
     let segments = field?.lines?.slice()
     if (cut) {
       // Use face colours in the cut's own partition. The design UV may have
       // entirely different edges and cannot determine which panel was hit.
       const coords = new Float32Array(data.index.length * 3)
       const normals = new Float32Array(coords.length)
-      const colors = new Float32Array(coords.length)
+      const colors = new Float32Array(data.index.length * 4)
       const active = new Color(0x126cf5),
-        skin = new Color(mannequinColor),
         rest = new Color(0xd1d8e4)
       for (let i = 0; i < data.index.length; i++) {
         const source = data.index[i] * 3
@@ -233,12 +281,13 @@ export class Studio {
           normals[3 * i + j] = data.normals[source + j]
         }
         const region = cut.piece[Math.floor(i / 3)]
-        const color = region === uncovered ? skin : region === panel ? active : rest
-        color.toArray(colors, i * 3)
+        const color = region === panel ? active : rest
+        color.toArray(colors, i * 4)
+        colors[i * 4 + 3] = Number(region !== uncovered)
       }
       this.grid.setAttribute('position', new BufferAttribute(coords, 3))
       this.grid.setAttribute('normal', new BufferAttribute(normals, 3))
-      this.grid.setAttribute('color', new BufferAttribute(colors, 3))
+      this.grid.setAttribute('color', new BufferAttribute(colors, 4))
       if (shared) {
         segments = new Float32Array(shared.length * 3)
         for (let i = 0; i < shared.length; i += 2) {
@@ -261,37 +310,27 @@ export class Studio {
           if (!art?.readback) throw Error('缺少本次印花的回读图')
           this.grid.setAttribute('uv', new BufferAttribute(field.print.uv, 2))
           this.grid.setAttribute('normal', new BufferAttribute(field.print.normals.slice(), 3))
+          if (fabric) {
+            const keep: number[] = []
+            for (let f = 0; f < fabric.length; f++)
+              if (fabric[f]) keep.push(3 * f, 3 * f + 1, 3 * f + 2)
+            this.grid.setIndex(keep)
+          }
         } else this.grid.setAttribute('color', new BufferAttribute(field.colors, 3))
       }
     } else if (art?.binding) {
-      const { positions, normals, colors } = surfaceAttributes(
-        data,
-        art.binding,
-        new Color(mannequinColor).toArray(),
-      )
+      const { positions, normals, colors } = surfaceAttributes(data, art.binding)
       this.grid.setAttribute('position', new BufferAttribute(positions, 3))
       this.grid.setAttribute('normal', new BufferAttribute(normals, 3))
-      this.grid.setAttribute('color', new BufferAttribute(colors, 3))
+      this.grid.setAttribute('color', new BufferAttribute(colors, 4))
     } else {
       this.grid.setAttribute('position', new BufferAttribute(data.positions.slice(), 3))
       this.grid.setAttribute('normal', new BufferAttribute(data.normals.slice(), 3))
       this.grid.setAttribute('uv', new BufferAttribute(data.uv, 2))
-      if (coverage) {
-        // Partition the existing faces. No coincident surfaces or cracks at
-        // the cuff, and no skin material in the original file or artwork.
-        const index = new Uint16Array(data.index.length)
-        let front = 0,
-          back = index.length
-        for (let f = 0; f < coverage.length; f++) {
-          const offset = coverage[f] ? front : (back -= 3)
-          for (let j = 0; j < 3; j++) index[offset + j] = data.index[f * 3 + j]
-          if (coverage[f]) front += 3
-        }
-        this.grid.setIndex(new BufferAttribute(index, 1))
-        this.grid.addGroup(0, front, 0)
-        this.grid.addGroup(front, index.length - front, 1)
-        this.model.material = [this.surface, this.mannequin]
-      } else this.grid.setIndex(new BufferAttribute(data.index, 1))
+      const index = coverage
+        ? data.index.filter((_, i) => !!coverage[Math.floor(i / 3)])
+        : data.index
+      this.grid.setIndex(new BufferAttribute(index, 1))
     }
     if (segments && (field?.focus || (field?.print && !cut))) {
       for (let j = 1; j < segments.length; j += 3) segments[j] -= this.height * 0.5
@@ -359,12 +398,13 @@ export class Studio {
       this.design = art
       this.surface.map?.dispose()
       this.surface.map = null
+      this.surface.colorNode = null
       this.surface.color.set(art || this.surface.vertexColors ? '#ffffff' : finishes[id].color)
       this.paperMap?.dispose()
       this.paperMap = undefined
       this.printed.colorNode = null
       if (art?.readback) {
-        const { width, height, rgba } = art.readback
+        const { width, height, rgba, fabric } = art.readback
         const map = new DataTexture(rgba, width, height)
         map.magFilter = LinearFilter
         map.minFilter = LinearMipmapLinearFilter
@@ -374,18 +414,21 @@ export class Studio {
         this.paperMap = map
         // Divide AFTER filtering so the sheet outside the printed piece
         // contributes neither colour nor weight at any viewing distance.
-        const texel = texture(map)
+        const texel = texture(map, clothUV())
+        this.printed.alphaTest = fabric ? fabricCutoff : 0
         this.printed.colorNode = colorSpaceToWorking(
-          vec4(texel.rgb.div(texel.a.max(1 / 255)), 1),
+          vec4(texel.rgb.div(texel.a.max(1 / 255)), fabric ? texel.level(float(0)).a : float(1)),
           SRGBColorSpace,
         )
         this.printed.needsUpdate = true
       } else if (art && !art.binding) {
-        const map = new CanvasTexture(art.surface ?? art.canvas)
+        const map = new CanvasTexture(art.canvas)
         map.flipY = false
         map.colorSpace = SRGBColorSpace
         map.anisotropy = 4
         this.surface.map = map
+        const texel = texture(map, clothUV())
+        this.surface.colorNode = art.body ? vec4(texel.rgb, texel.level(float(0)).a) : texel
       }
       this.surface.needsUpdate = true
       this.surface.roughness = id === 1 && !art ? 0.49 : 0.55
@@ -540,7 +583,8 @@ export class Studio {
     this.pin.geometry.dispose()
     this.pin.material.dispose()
     this.thermal.dispose()
-    this.mannequin.dispose()
+    this.skin.geometry.dispose()
+    this.skin.material.dispose()
     if (this.active) this.renderer.dispose()
   }
 }

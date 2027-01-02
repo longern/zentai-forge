@@ -108,7 +108,7 @@ export default function UploadPanel({
           </p>
         ) : art?.coverage ? (
           <p role="alert" class="error">
-            模型缺少部分裁片。请保留完整模型，在不印花的区域使用透明贴图。
+            模型缺少部分表面，目前只能预览。要展开印花，请保留完整网格，将露肤处设为透明。
           </p>
         ) : (
           !art && (

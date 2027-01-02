@@ -382,6 +382,64 @@ test('review GLB carries actual decoded ink and trial metadata, with no producti
     assert.deepEqual(px, [31, 14, 3, 255, 0, 0, 0, 0, 199, 100, 20, 128, 7, 81, 93, 255])
   }
   assert.equal(tex.rgba[8], 100)
+  // Hiding the independently fitted skin must remove the node, not close
+  // the fabric hole and not tint the verified texture in either download.
+  const fabric = Uint8Array.from(b.panel, (p) => Number(p !== b.panel[0]))
+  const view = { ...tex, fabric }
+  const mannequin = {
+    positions: new Float32Array([0, 0, 0, 0.1, 0, 0, 0, 0.1, 0]),
+    normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    index: new Uint16Array([0, 1, 2]),
+  }
+  const shirt = await sewnPrintGLB(graded, view, layout.cm, abort.signal, net)
+  const worn = await sewnPrintGLB(graded, view, layout.cm, abort.signal, net, mannequin)
+  function details(file: ArrayBuffer) {
+    const end = 20 + new DataView(file).getUint32(12, true)
+    const doc = JSON.parse(new TextDecoder().decode(file.slice(20, end)))
+    function chunk(i: number) {
+      const v = doc.bufferViews[i],
+        start = end + 8 + v.byteOffset
+      return file.slice(start, start + v.byteLength)
+    }
+    return { doc, chunk }
+  }
+  const plain = details(shirt),
+    full = details(worn)
+  assert.deepEqual(plain.doc.scenes[0].nodes, [0])
+  assert.deepEqual(full.doc.scenes[0].nodes, [0, 1])
+  assert.equal(plain.doc.materials[0].alphaMode, 'MASK')
+  assert.equal(full.doc.materials[0].alphaMode, 'MASK')
+  assert.equal(full.doc.meshes[1].primitives[0].attributes.TEXCOORD_0, undefined)
+  assert.deepEqual(new Float32Array(full.chunk(5)), mannequin.positions)
+  const kept = b.triangles.filter((_, i) => !!fabric[Math.floor(i / 3)])
+  const vertices = full.doc.extras.originalPaperVertex
+  const indices = new Uint16Array(full.chunk(3))
+  assert.deepEqual(
+    indices.map((i) => vertices[i]),
+    kept,
+  )
+  assert.equal(vertices.length, new Set(indices).size)
+  assert.equal(vertices.length, full.doc.accessors[0].count)
+  assert.ok(vertices.length < b.paperNodes)
+  const uv = new Float32Array(full.chunk(2))
+  for (let i = 0; i < uv.length; i++) assert.equal(uv[i], net[2 * vertices[i >> 1] + (i & 1)])
+  assert.deepEqual(full.doc.extras.panelPerFace, Array.from(b.panel.filter((_, i) => fabric[i])))
+  assert.deepEqual(
+    full.doc.extras.originalFace,
+    Array.from(fabric.keys()).filter((i) => fabric[i]),
+  )
+  assert.deepEqual(full.doc.extras.paperToSewn, Array.from(b.weld))
+  for (const invalid of [new Uint8Array(fabric.length), fabric.slice(1)])
+    await assert.rejects(
+      sewnPrintGLB(graded, { ...view, fabric: invalid }, layout.cm, abort.signal, net),
+      /布面/,
+    )
+  for (let i = 0; i < 5; i++) assert.deepEqual(plain.chunk(i), full.chunk(i))
+  assert.deepEqual(
+    full.chunk(4),
+    details(await sewnPrintGLB(graded, tex, layout.cm, abort.signal, net)).chunk(4),
+  )
+  assert.equal(fabric[0], 0)
   abort.abort()
   await assert.rejects(sewnPrintGLB(direct, tex, 150, abort.signal, net), { name: 'AbortError' })
 })

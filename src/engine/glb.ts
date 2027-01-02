@@ -4,6 +4,10 @@ import { facePanels } from '../simulation/pattern.ts'
 import { matchFaces } from './correspondence.ts'
 import type { InkMesh } from '../print/plan.ts'
 import type { MeshData } from './mesh.ts'
+import type { Mannequin } from './mannequin.ts'
+import { Color } from 'three'
+import { mannequinColor } from './atlas.ts'
+import { fabricCutoff } from './surface.ts'
 export const profile = 'ZF-Atlas-6'
 const jsonTag = 0x4e4f534a,
   binTag = 0x004e4942,
@@ -14,30 +18,37 @@ export function writeGLB(mesh: MeshData, image: Uint8Array, mimeType = 'image/pn
   return texturedMesh(mesh, image, mimeType)
 }
 
+function positionAccessor(bufferView: number, positions: Float32Array) {
+  const min = [Infinity, Infinity, Infinity],
+    max = min.map(() => -Infinity)
+  positions.forEach((x, i) => {
+    min[i % 3] = Math.min(min[i % 3], x)
+    max[i % 3] = Math.max(max[i % 3], x)
+  })
+  return { bufferView, componentType: 5126, count: positions.length / 3, type: 'VEC3', min, max }
+}
+
 export function texturedMesh(
   mesh: Pick<MeshData, 'positions' | 'normals' | 'uv' | 'index'>,
   image: Uint8Array,
   mimeType: string,
   review?: Record<string, unknown>,
+  opening?: { body?: Mannequin },
 ) {
   const { positions, normals, uv, index } = mesh
+  const body = opening?.body
   const chunks = [positions, normals, uv, index, image]
+  if (body) chunks.push(body.positions, body.normals, body.index)
   let offset = 0
   const bufferViews = chunks.map((a, i) => {
     const view = {
       buffer: 0,
       byteOffset: offset,
       byteLength: a.byteLength,
-      target: i < 3 ? 34962 : i === 3 ? 34963 : undefined,
+      target: i === 4 ? undefined : i === 3 || i === 7 ? 34963 : 34962,
     }
     offset += align(a.byteLength)
     return view
-  })
-  const min = [Infinity, Infinity, Infinity],
-    max = min.map(() => -Infinity)
-  positions.forEach((x, i) => {
-    min[i % 3] = Math.min(min[i % 3], x)
-    max[i % 3] = Math.max(max[i % 3], x)
   })
   const meta = {
     asset: {
@@ -52,8 +63,11 @@ export function texturedMesh(
       },
     },
     scene: 0,
-    scenes: [{ nodes: [0] }],
-    nodes: [{ mesh: 0, name: review ? '印花试缝成衣' : 'Zentai' }],
+    scenes: [{ nodes: body ? [0, 1] : [0] }],
+    nodes: [
+      { mesh: 0, name: review ? '印花试缝成衣' : 'Zentai' },
+      ...(body ? [{ mesh: 1, name: '量体人台' }] : []),
+    ],
     extras: review,
     meshes: [
       {
@@ -62,17 +76,39 @@ export function texturedMesh(
           { attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, material: 0 },
         ],
       },
+      ...(body
+        ? [
+            {
+              name: 'GNM Body',
+              primitives: [{ attributes: { POSITION: 4, NORMAL: 5 }, indices: 6, material: 1 }],
+            },
+          ]
+        : []),
     ],
     materials: [
       {
         name: 'Fabric',
         doubleSided: true,
+        alphaMode: opening ? 'MASK' : undefined,
+        alphaCutoff: opening ? fabricCutoff : undefined,
         pbrMetallicRoughness: {
           baseColorTexture: { index: 0 },
           metallicFactor: 0,
           roughnessFactor: 0.74,
         },
       },
+      ...(body
+        ? [
+            {
+              name: 'Mannequin',
+              pbrMetallicRoughness: {
+                baseColorFactor: [...new Color(mannequinColor).toArray(), 1],
+                metallicFactor: 0,
+                roughnessFactor: 0.8,
+              },
+            },
+          ]
+        : []),
     ],
     textures: [{ source: 0, sampler: 0 }],
     samplers: [{ wrapS: 33071, wrapT: 33071 }],
@@ -80,10 +116,17 @@ export function texturedMesh(
     buffers: [{ byteLength: offset }],
     bufferViews,
     accessors: [
-      { bufferView: 0, componentType: 5126, count: positions.length / 3, type: 'VEC3', min, max },
+      positionAccessor(0, positions),
       { bufferView: 1, componentType: 5126, count: normals.length / 3, type: 'VEC3' },
       { bufferView: 2, componentType: 5126, count: uv.length / 2, type: 'VEC2' },
       { bufferView: 3, componentType: 5123, count: index.length, type: 'SCALAR' },
+      ...(body
+        ? [
+            positionAccessor(5, body.positions),
+            { bufferView: 6, componentType: 5126, count: body.normals.length / 3, type: 'VEC3' },
+            { bufferView: 7, componentType: 5123, count: body.index.length, type: 'SCALAR' },
+          ]
+        : []),
     ],
   }
   return encodeGLB(meta, chunks)
